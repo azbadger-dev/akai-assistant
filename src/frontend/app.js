@@ -11,6 +11,186 @@
   let isFallbackActive = false;
   let fallbackMessage = '';
   let isDeepFocusActive = false;
+  let isSettingsOpen = false;
+  let settingsToggleInFlight = false;
+  let currentSettingsStatusKey = 'WAITING';
+  let currentSettingsStatusLabel = 'En espera';
+
+  function getSettingsButton() {
+    return document.getElementById('btn-settings-dock');
+  }
+
+  function getSettingsStatusDot() {
+    return document.getElementById('settings-status-dot');
+  }
+
+  function getSettingsStatusLabel() {
+    return document.getElementById('settings-status-label');
+  }
+
+  function getSettingsProfileLabel() {
+    return document.getElementById('settings-profile-label');
+  }
+
+  function syncSettingsStatusIndicator(statusKey, labelText, profileLabelOverride) {
+    const normalizedKey = String(statusKey || currentSettingsStatusKey || 'WAITING').toUpperCase();
+    currentSettingsStatusKey = normalizedKey;
+
+    let effectiveKey = normalizedKey;
+    let effectiveLabel = labelText || currentSettingsStatusLabel || 'En espera';
+
+    if (isFallbackActive && (effectiveKey === 'WAITING' || effectiveKey === 'STANDBY' || effectiveKey === 'FALLBACK')) {
+      effectiveKey = 'FALLBACK';
+      effectiveLabel = 'Modo contingencia [Alexa]';
+    } else if (!labelText) {
+      const labelMap = {
+        STANDBY: 'En espera (reposo)',
+        WAITING: 'En espera',
+        LISTENING: 'Escuchando...',
+        THINKING: 'Procesando...',
+        SPEAKING: 'Hablando...',
+        REASONING_HIGH: 'Razonamiento avanzado',
+        FALLBACK: 'Modo contingencia [Alexa]'
+      };
+      effectiveLabel = labelMap[effectiveKey] || 'En espera';
+    }
+    currentSettingsStatusLabel = effectiveLabel;
+
+    const dot = getSettingsStatusDot();
+    if (dot) {
+      let dotClass = 'dot-waiting';
+      if (effectiveKey === 'FALLBACK') {
+        dotClass = 'dot-fallback';
+      } else if (isDeepFocusActive || effectiveKey === 'REASONING_HIGH') {
+        dotClass = 'dot-deep-focus';
+      } else if (effectiveKey === 'LISTENING') {
+        dotClass = 'dot-listening';
+      } else if (effectiveKey === 'THINKING') {
+        dotClass = 'dot-thinking';
+      } else if (effectiveKey === 'SPEAKING') {
+        dotClass = 'dot-speaking';
+      }
+      dot.className = 'settings-status-dot ' + dotClass;
+    }
+
+    const statusEl = getSettingsStatusLabel();
+    if (statusEl) {
+      statusEl.textContent = effectiveLabel;
+    }
+
+    const profileEl = getSettingsProfileLabel();
+    if (profileEl) {
+      profileEl.textContent = profileLabelOverride || (isDeepFocusActive ? 'Avanzado · Neon' : 'Base · Hydrogen');
+    }
+  }
+
+  function applySettingsOpenState(openState) {
+    isSettingsOpen = !!openState;
+    const container = getDockContainer();
+    const btn = getSettingsButton();
+    if (container) {
+      if (isSettingsOpen && !container.classList.contains('mini-mode')) {
+        container.classList.add('settings-open');
+      } else {
+        container.classList.remove('settings-open');
+        isSettingsOpen = false;
+      }
+    }
+    if (btn) {
+      btn.classList.toggle('is-active', isSettingsOpen);
+      btn.setAttribute('aria-expanded', isSettingsOpen ? 'true' : 'false');
+    }
+  }
+
+  function applySettingsStateSnapshot(state) {
+    if (!state || typeof state !== 'object') {
+      return;
+    }
+    if (typeof state.reasoning_mode === 'string') {
+      isDeepFocusActive = (state.reasoning_mode === 'HIGH');
+      const container = getDockContainer();
+      if (container) {
+        container.classList.toggle('dock-deep-focus', isDeepFocusActive);
+      }
+    }
+    if (typeof state.is_fallback === 'boolean') {
+      isFallbackActive = state.is_fallback;
+      if (state.fallback_reason) {
+        fallbackMessage = state.fallback_reason;
+      }
+    }
+    applySettingsOpenState(!!state.open);
+    syncSettingsStatusIndicator(
+      state.engine_status || currentSettingsStatusKey,
+      state.status_label || '',
+      state.profile_label || ''
+    );
+  }
+
+  window.setSettingsPanelOpen = function(openState) {
+    applySettingsOpenState(openState);
+  };
+
+  async function closeSettingsPanel(syncBackend = true) {
+    if (!isSettingsOpen && !syncBackend) {
+      return;
+    }
+    applySettingsOpenState(false);
+    if (syncBackend && window.pywebview && window.pywebview.api && window.pywebview.api.set_settings_panel_open) {
+      settingsToggleInFlight = true;
+      try {
+        const state = await window.pywebview.api.set_settings_panel_open(false);
+        applySettingsStateSnapshot(state);
+      } catch (_) {
+      } finally {
+        settingsToggleInFlight = false;
+      }
+    }
+  }
+
+  async function toggleSettingsPanel() {
+    if (settingsToggleInFlight || isCollapsing) {
+      return;
+    }
+    const container = getDockContainer();
+    if (container && container.classList.contains('mini-mode')) {
+      applySettingsOpenState(false);
+      return;
+    }
+    if (!(window.pywebview && window.pywebview.api && window.pywebview.api.toggle_settings_panel)) {
+      applySettingsOpenState(!isSettingsOpen);
+      syncSettingsStatusIndicator(currentSettingsStatusKey, currentSettingsStatusLabel);
+      return;
+    }
+
+    settingsToggleInFlight = true;
+    const wasOpen = isSettingsOpen;
+    try {
+      if (wasOpen) {
+        applySettingsOpenState(false);
+        const state = window.pywebview.api.set_settings_panel_open
+          ? await window.pywebview.api.set_settings_panel_open(false)
+          : await window.pywebview.api.toggle_settings_panel();
+        applySettingsStateSnapshot(state);
+      } else {
+        const state = await window.pywebview.api.toggle_settings_panel();
+        applySettingsStateSnapshot(state);
+      }
+    } catch (_) {
+      if (window.pywebview && window.pywebview.api && window.pywebview.api.get_settings_panel_state) {
+        try {
+          const recovered = await window.pywebview.api.get_settings_panel_state();
+          applySettingsStateSnapshot(recovered);
+        } catch (__) {
+          applySettingsOpenState(false);
+        }
+      } else {
+        applySettingsOpenState(false);
+      }
+    } finally {
+      settingsToggleInFlight = false;
+    }
+  }
 
   function applyVizState(state, options = {}) {
     desiredVizState = state;
@@ -47,6 +227,17 @@
     const viz = getVisualizer();
     if (viz && typeof viz.setDeepFocusMode === 'function') {
       viz.setDeepFocusMode(isDeepFocusActive);
+    }
+    if (isDeepFocusActive) {
+      if (currentSettingsStatusKey === 'WAITING' || currentSettingsStatusKey === 'THINKING' || currentSettingsStatusKey === 'REASONING_HIGH') {
+        syncSettingsStatusIndicator('REASONING_HIGH', 'Razonamiento avanzado');
+      } else {
+        syncSettingsStatusIndicator(currentSettingsStatusKey, currentSettingsStatusLabel);
+      }
+    } else if (currentSettingsStatusKey === 'REASONING_HIGH') {
+      syncSettingsStatusIndicator('WAITING', 'En espera');
+    } else {
+      syncSettingsStatusIndicator(currentSettingsStatusKey, currentSettingsStatusLabel);
     }
   };
 
@@ -128,6 +319,11 @@
         title.removeAttribute('title');
       }
     }
+    if (isFallbackActive && (currentSettingsStatusKey === 'WAITING' || currentSettingsStatusKey === 'STANDBY' || currentSettingsStatusKey === 'FALLBACK')) {
+      syncSettingsStatusIndicator('FALLBACK', 'Modo contingencia [Alexa]');
+    } else if (!isFallbackActive && currentSettingsStatusKey === 'FALLBACK') {
+      syncSettingsStatusIndicator('WAITING', 'En espera');
+    }
   };
 
   // Estado: Standby / Reposo
@@ -146,6 +342,7 @@
         title.removeAttribute('title');
       }
     }
+    syncSettingsStatusIndicator('WAITING', 'En espera');
   };
 
   // Estado: Espera Pasiva (Esfera blanca platino 100% lisa)
@@ -164,6 +361,7 @@
         title.removeAttribute('title');
       }
     }
+    syncSettingsStatusIndicator('WAITING', 'En espera');
   };
 
   // Estado: Escuchando (Transición fluida a rojo activo)
@@ -178,6 +376,7 @@
 
     const orbText = getStatusOrbText();
     if (orbText) orbText.textContent = '';
+    syncSettingsStatusIndicator('LISTENING', 'Escuchando...');
   };
 
   // Estado: Streaming reactivo en vivo (Tools, PowerShell, Everything)
@@ -189,6 +388,10 @@
       title.textContent = truncateTitleText(label || 'PENSANDO...');
       title.className = 'status-thinking';
     }
+    syncSettingsStatusIndicator(
+      isDeepFocusActive ? 'REASONING_HIGH' : 'THINKING',
+      isDeepFocusActive ? 'Razonamiento avanzado' : 'Procesando...'
+    );
   };
 
   // Estado: Procesando general
@@ -200,6 +403,10 @@
       title.textContent = truncateTitleText(text || 'PROCESANDO...');
       title.className = 'status-thinking';
     }
+    syncSettingsStatusIndicator(
+      isDeepFocusActive ? 'REASONING_HIGH' : 'THINKING',
+      isDeepFocusActive ? 'Razonamiento avanzado' : 'Procesando...'
+    );
   };
 
   // Estado: Previsualizador Izquierdo (Muestra contenido enriquecido)
@@ -256,6 +463,7 @@
 
     const orbText = getStatusOrbText();
     if (orbText) orbText.textContent = 'Esperando llamado...';
+    syncSettingsStatusIndicator('WAITING', 'En espera');
   };
 
   // Estado: Recuperación silenciosa (#D60B0B feedback)
@@ -265,6 +473,7 @@
       title.textContent = label;
       title.className = 'status-thinking';
     }
+    syncSettingsStatusIndicator('THINKING', 'Restableciendo núcleo...');
   };
 
   // Reproducir Voz Sintetizada de Akai y alimentar el visualizador (Dual-Track: ack o final)
@@ -297,6 +506,7 @@
     const viz = getVisualizer();
     if (viz && b64Audio) {
       desiredVizState = 'SPEAKING';
+      syncSettingsStatusIndicator('SPEAKING', 'Hablando...');
       viz.playBase64Audio(b64Audio, function() {
         if (isAck) {
           // Si la voz final ya está reproduciéndose o en transición de ducking, evitar parpadeo a THINKING
@@ -314,6 +524,10 @@
           if (o) {
             o.textContent = '';
           }
+          syncSettingsStatusIndicator(
+            isDeepFocusActive ? 'REASONING_HIGH' : 'THINKING',
+            isDeepFocusActive ? 'Razonamiento avanzado' : 'Procesando...'
+          );
           if (window.pywebview && window.pywebview.api && window.pywebview.api.on_tts_finished) {
             window.pywebview.api.on_tts_finished('ack');
           }
@@ -335,6 +549,10 @@
               t.removeAttribute('title');
             }
           }
+          syncSettingsStatusIndicator(
+            esperaRespuesta ? 'LISTENING' : 'WAITING',
+            esperaRespuesta ? 'Escuchando...' : 'En espera'
+          );
           if (window.pywebview && window.pywebview.api && window.pywebview.api.on_tts_finished) {
             window.pywebview.api.on_tts_finished(audioType);
           }
@@ -348,11 +566,19 @@
         if (o) {
           o.textContent = '';
         }
+        syncSettingsStatusIndicator(
+          isDeepFocusActive ? 'REASONING_HIGH' : 'THINKING',
+          isDeepFocusActive ? 'Razonamiento avanzado' : 'Procesando...'
+        );
         if (window.pywebview && window.pywebview.api && window.pywebview.api.on_tts_finished) {
           window.pywebview.api.on_tts_finished('ack');
         }
       } else {
         applyVizState(esperaRespuesta ? 'LISTENING' : 'WAITING');
+        syncSettingsStatusIndicator(
+          esperaRespuesta ? 'LISTENING' : 'WAITING',
+          esperaRespuesta ? 'Escuchando...' : 'En espera'
+        );
         if (window.pywebview && window.pywebview.api && window.pywebview.api.on_tts_finished) {
           window.pywebview.api.on_tts_finished(audioType);
         }
@@ -389,6 +615,7 @@
     }
     if (desiredVizState === 'STANDBY') {
       applyVizState('WAITING');
+      syncSettingsStatusIndicator('WAITING', 'En espera');
     } else {
       applyVizState(desiredVizState, desiredVizOptions);
     }
@@ -399,6 +626,7 @@
     if (isCollapsing) return;
     isCollapsing = true;
 
+    applySettingsOpenState(false);
     window.stopAkaiVoice();
 
     const container = getDockContainer();
@@ -420,6 +648,7 @@
 
   // Modo Mini-Visualizador (88 × 88 px) (T8)
   window.enterMiniMode = function() {
+    applySettingsOpenState(false);
     const container = getDockContainer();
     if (container) {
       container.classList.add('mini-mode');
@@ -446,6 +675,36 @@
 
   // Event Listeners
   document.addEventListener('DOMContentLoaded', function() {
+    syncSettingsStatusIndicator(currentSettingsStatusKey, currentSettingsStatusLabel);
+
+    const btnSettingsDock = getSettingsButton();
+    if (btnSettingsDock) {
+      btnSettingsDock.addEventListener('click', function(e) {
+        e.stopPropagation();
+        toggleSettingsPanel();
+      });
+    }
+
+    const btnOpenLogs = document.getElementById('btn-open-logs');
+    if (btnOpenLogs) {
+      btnOpenLogs.addEventListener('click', function(e) {
+        e.stopPropagation();
+        if (window.pywebview && window.pywebview.api && window.pywebview.api.open_logs_folder) {
+          window.pywebview.api.open_logs_folder();
+        }
+      });
+    }
+
+    const btnOpenConfig = document.getElementById('btn-open-config');
+    if (btnOpenConfig) {
+      btnOpenConfig.addEventListener('click', function(e) {
+        e.stopPropagation();
+        if (window.pywebview && window.pywebview.api && window.pywebview.api.open_config_folder) {
+          window.pywebview.api.open_config_folder();
+        }
+      });
+    }
+
     const btnExpand = document.getElementById('btn-expand-dock');
     if (btnExpand) {
       btnExpand.addEventListener('click', function() {
@@ -533,9 +792,15 @@
     }
   });
 
-  // Atajo de teclado físico: Escape cierra la aplicación de emergencia
+  // Atajo de teclado físico: Escape cierra el panel modular si está abierto; si no, cierre de emergencia
   window.addEventListener('keydown', function(e) {
     if (e.key === 'Escape') {
+      if (isSettingsOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeSettingsPanel(true);
+        return;
+      }
       if (window.pywebview && window.pywebview.api && window.pywebview.api.close_all) {
         window.pywebview.api.close_all();
       }

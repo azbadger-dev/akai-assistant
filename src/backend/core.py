@@ -193,19 +193,32 @@ def get_window_scale(window) -> float:
         pass
     return 1.0
 
-def get_dock_physical_geometry(has_left_module: bool = False, scale: float = 1.0):
+DOCK_BASE_WIDTH_RIGHT = 242
+DOCK_BASE_WIDTH_SPLIT = 514
+DOCK_BASE_HEIGHT = 339
+DOCK_SETTINGS_PANEL_HEIGHT = 196
+DOCK_SETTINGS_GAP = 12
+DOCK_SETTINGS_EXTRA_HEIGHT = DOCK_SETTINGS_PANEL_HEIGHT + DOCK_SETTINGS_GAP  # 208
+
+
+def get_dock_physical_geometry(has_left_module: bool = False, scale: float = 1.0, settings_open: bool = False):
     """
     Calcula la posición y dimensiones FÍSICAS exactas del contenedor del Dock Compacto
     sobre el reloj de Windows.
-    - Modo solo columna derecha: 242x339 px lógicos.
-    - Modo previsualizador activo: 514x339 px lógicos.
+    - Modo solo columna derecha: 242x339 px lógicos (242x547 con panel modular abierto).
+    - Modo previsualizador activo: 514x339 px lógicos (514x547 con panel modular abierto).
+    Expande exclusivamente hacia arriba manteniendo fijo el borde inferior y acotando contra rcWork.top.
     """
     left, top, right, bottom = get_work_area()
     margin_phys = int(16 * scale)
-    w_phys = int(514 * scale) if has_left_module else int(242 * scale)
-    h_phys = int(339 * scale)
+    w_phys = int(DOCK_BASE_WIDTH_SPLIT * scale) if has_left_module else int(DOCK_BASE_WIDTH_RIGHT * scale)
+    base_h_phys = int(DOCK_BASE_HEIGHT * scale)
+    extra_h_phys = int(DOCK_SETTINGS_EXTRA_HEIGHT * scale) if settings_open else 0
+    bottom_anchor = bottom - margin_phys
+    available_h_phys = max(1, bottom_anchor - top)
+    h_phys = min(base_h_phys + extra_h_phys, available_h_phys)
     x_phys = right - w_phys - margin_phys
-    y_phys = bottom - h_phys - margin_phys
+    y_phys = bottom_anchor - h_phys
     return int(x_phys), int(y_phys), int(w_phys), int(h_phys)
 
 def get_mini_physical_geometry(scale: float = 1.0):
@@ -263,14 +276,16 @@ def get_default_expanded_physical_geometry(scale: float = 1.0):
     y_phys = max(int(24 * scale), bottom - h_phys - margin_phys)
     return int(x_phys), int(y_phys), int(w_phys), int(h_phys)
 
-def get_dock_geometry(has_left_module: bool = False):
+def get_dock_geometry(has_left_module: bool = False, settings_open: bool = False):
     """Calcula las coordenadas lógicas para create_window."""
     scale = 1.0
     try:
         scale = ctypes.windll.user32.GetDpiForSystem() / 96.0
     except Exception:
         pass
-    x_phys, y_phys, w_phys, h_phys = get_dock_physical_geometry(has_left_module, scale)
+    x_phys, y_phys, w_phys, h_phys = get_dock_physical_geometry(
+        has_left_module, scale, settings_open=settings_open
+    )
     return int(x_phys / scale), int(y_phys / scale), int(w_phys / scale), int(h_phys / scale)
 
 def get_default_expanded_geometry():
@@ -517,50 +532,55 @@ def set_window_visible(window, visible: bool):
 def set_dock_geometry_mode(has_left_module: bool):
     """
     Ajusta dinámicamente la geometría física de dock_window según si está en modo mini,
-    si el previsualizador izquierdo está visible o solo la columna derecha.
+    si el previsualizador izquierdo está visible o solo la columna derecha, y si el
+    panel modular de configuración está desplegado.
     - Modo Mini: 120x120 px lógicos (con 16px de padding para sombra perimetral).
-    - Modo normal solo columna derecha: 242x339 px lógicos (fijado sobre el reloj).
-    - Modo previsualizador activo: 514x339 px lógicos.
+    - Modo normal solo columna derecha: 242x339 px lógicos (242x547 con panel abierto).
+    - Modo previsualizador activo: 514x339 px lógicos (514x547 con panel abierto).
     """
     if not dock_window:
         return
-    try:
-        scale = get_window_scale(dock_window)
-        hwnd = get_hwnd(dock_window)
-        if is_minimized:
-            x_phys, y_phys, w_phys, h_phys = get_mini_physical_geometry(scale)
-        else:
-            x_phys, y_phys, w_phys, h_phys = get_dock_physical_geometry(has_left_module, scale)
-
-        # 1. Actualizar el Form nativo de WinForms en su hilo UI para que WebView2 se redimensione
-        if hasattr(dock_window, 'native') and dock_window.native:
-            from System.Drawing import Size, Point
-            from System import Action
-            form = dock_window.native
-            def _update_native():
-                try:
-                    form.MinimumSize = Size(0, 0)
-                    form.Location = Point(x_phys, y_phys)
-                    form.Size = Size(w_phys, h_phys)
-                    if hasattr(form, 'browser') and form.browser:
-                        form.browser.Size = Size(w_phys, h_phys)
-                except Exception as ex:
-                    print(f"[Backend] Error actualizando Form nativo: {ex}")
-            if form.InvokeRequired:
-                form.Invoke(Action(_update_native))
+    with _dock_geometry_lock:
+        try:
+            scale = get_window_scale(dock_window)
+            hwnd = get_hwnd(dock_window)
+            if is_minimized:
+                x_phys, y_phys, w_phys, h_phys = get_mini_physical_geometry(scale)
             else:
-                _update_native()
+                settings_active = bool(is_settings_open and not is_minimized)
+                x_phys, y_phys, w_phys, h_phys = get_dock_physical_geometry(
+                    has_left_module, scale, settings_open=settings_active
+                )
 
-        # 2. Asegurar TOPMOST y posición Win32
-        if hwnd:
-            ctypes.windll.user32.SetWindowPos(
-                hwnd, HWND_TOPMOST,
-                x_phys, y_phys, w_phys, h_phys,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW
-            )
-            configure_window_transparency(dock_window)
-    except Exception as e:
-        print(f"[Backend] Error ajustando geometría del dock: {e}")
+            # 1. Actualizar el Form nativo de WinForms en su hilo UI para que WebView2 se redimensione
+            if hasattr(dock_window, 'native') and dock_window.native:
+                from System.Drawing import Size, Point
+                from System import Action
+                form = dock_window.native
+                def _update_native():
+                    try:
+                        form.MinimumSize = Size(0, 0)
+                        form.Location = Point(x_phys, y_phys)
+                        form.Size = Size(w_phys, h_phys)
+                        if hasattr(form, 'browser') and form.browser:
+                            form.browser.Size = Size(w_phys, h_phys)
+                    except Exception as ex:
+                        print(f"[Backend] Error actualizando Form nativo: {ex}")
+                if form.InvokeRequired:
+                    form.Invoke(Action(_update_native))
+                else:
+                    _update_native()
+
+            # 2. Asegurar TOPMOST y posición Win32
+            if hwnd:
+                ctypes.windll.user32.SetWindowPos(
+                    hwnd, HWND_TOPMOST,
+                    x_phys, y_phys, w_phys, h_phys,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW
+                )
+                configure_window_transparency(dock_window)
+        except Exception as e:
+            print(f"[Backend] Error ajustando geometría del dock: {e}")
 
 def set_dock_hit_region(has_left_module: bool):
     """Alias para set_dock_geometry_mode para mantener compatibilidad."""
@@ -631,8 +651,28 @@ single_instance_manager: SingleInstanceManager = None
 is_standby = True
 is_minimized = False
 is_expanded_open = False
+is_settings_open: bool = False
+current_engine_status: str = "STANDBY"
+_dock_geometry_lock = threading.Lock()
 current_left_module_html = None
 last_espera_respuesta = False
+
+
+def _format_engine_status_label(status: str, fallback_active: bool = False) -> str:
+    """Traduce el estado operativo del núcleo a una etiqueta compacta legible en el panel modular."""
+    norm = (status or "STANDBY").upper()
+    if fallback_active and norm in ("STANDBY", "WAITING", "FALLBACK"):
+        return "Modo contingencia [Alexa]"
+    labels = {
+        "STANDBY": "En espera (reposo)",
+        "WAITING": "En espera",
+        "LISTENING": "Escuchando...",
+        "THINKING": "Procesando...",
+        "SPEAKING": "Hablando...",
+        "REASONING_HIGH": "Razonamiento avanzado",
+        "FALLBACK": "Modo contingencia [Alexa]",
+    }
+    return labels.get(norm, "En espera")
 
 # Estado de Onboarding / Primera Ejecución (Spec 020)
 onboarding_pending: bool = False
@@ -1218,6 +1258,72 @@ class AkaiApi:
             logging.error(f"Error abriendo '{target_path}': {e}")
             return False
 
+    def toggle_settings_panel(self) -> Dict[str, Any]:
+        """Alterna el despliegue del panel modular superior en el Dock Compacto (Spec 021)."""
+        global is_settings_open
+        if is_minimized or is_standby:
+            is_settings_open = False
+            return self.get_settings_panel_state()
+        is_settings_open = not is_settings_open
+        has_left = bool(current_left_module_html is not None and not is_expanded_open)
+        set_dock_geometry_mode(has_left_module=has_left)
+        return self.get_settings_panel_state()
+
+    def set_settings_panel_open(self, open_state: bool) -> Dict[str, Any]:
+        """Setter idempotente del estado abierto/cerrado del panel modular superior (Spec 021)."""
+        global is_settings_open
+        if is_minimized or is_standby:
+            is_settings_open = False
+            return self.get_settings_panel_state()
+        target = bool(open_state)
+        if is_settings_open != target:
+            is_settings_open = target
+            has_left = bool(current_left_module_html is not None and not is_expanded_open)
+            set_dock_geometry_mode(has_left_module=has_left)
+        return self.get_settings_panel_state()
+
+    def get_settings_panel_state(self) -> Dict[str, Any]:
+        """Retorna la instantánea de estado operativo y perfil cognitivo para el panel modular."""
+        return {
+            "open": bool(is_settings_open and not is_minimized and not is_standby),
+            "reasoning_mode": current_reasoning_mode,
+            "profile_label": "Avanzado · Neon" if current_reasoning_mode == "HIGH" else "Base · Hydrogen",
+            "engine_status": current_engine_status,
+            "status_label": _format_engine_status_label(current_engine_status, is_audio_fallback),
+            "is_fallback": bool(is_audio_fallback),
+            "fallback_reason": audio_fallback_reason or "",
+        }
+
+    def open_logs_folder(self) -> bool:
+        """Abre la carpeta de registros (logs/) en el Explorador de Windows de forma silenciosa."""
+        try:
+            os.makedirs(_log_dir, exist_ok=True)
+            subprocess.Popen(["explorer.exe", os.path.normpath(_log_dir)], creationflags=0x08000000)
+            return True
+        except Exception as e:
+            logging.error(f"[Settings] Error abriendo carpeta de logs '{_log_dir}': {e}")
+            return False
+
+    def open_config_folder(self) -> bool:
+        """Abre la carpeta de configuración en el Explorador seleccionando config.json si existe."""
+        repo_root = os.path.normpath(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
+        config_path = os.path.normpath(os.path.join(repo_root, "config.json"))
+        try:
+            if os.path.exists(config_path):
+                try:
+                    subprocess.Popen(
+                        f'explorer.exe /select,"{config_path}"',
+                        creationflags=0x08000000,
+                    )
+                    return True
+                except Exception as exp_err:
+                    logging.warning(f"[Settings] Fallback a explorer.exe carpeta raíz al seleccionar config.json: {exp_err}")
+            subprocess.Popen(["explorer.exe", repo_root], creationflags=0x08000000)
+            return True
+        except Exception as e:
+            logging.error(f"[Settings] Error abriendo carpeta de configuración '{repo_root}': {e}")
+            return False
+
     def expand_to_large(self):
         """Transición de Previsualizador Compacto a Ventana Grande (RF-12)."""
         global is_expanded_open
@@ -1291,10 +1397,12 @@ class AkaiApi:
     def on_tts_finished(self, audio_type: str = "final"):
         """Notificación de fin de locución emitida por el frontend (RF-8, RF-9, RF-10, RNF-4)."""
         global last_espera_respuesta, ack_audio_playing, ack_finished_event
-        global current_reasoning_mode, awaiting_reasoning_confirmation
+        global current_reasoning_mode, awaiting_reasoning_confirmation, current_engine_status
         print(f"[Backend] Locución TTS culminada. Tipo: '{audio_type}'. Espera respuesta: {last_espera_respuesta} | Modo: {current_reasoning_mode}")
         if audio_type == "ack":
             ack_audio_playing = False
+            if current_engine_status == "SPEAKING":
+                current_engine_status = "REASONING_HIGH" if current_reasoning_mode == "HIGH" else "THINKING"
             if ack_finished_event and backend_async_loop.loop.is_running():
                 backend_async_loop.loop.call_soon_threadsafe(ack_finished_event.set)
         elif audio_type == "final":
@@ -1303,6 +1411,7 @@ class AkaiApi:
             if current_reasoning_mode == "HIGH":
                 if last_espera_respuesta:
                     awaiting_reasoning_confirmation = True
+                    current_engine_status = "LISTENING"
                     print("[Backend] Modo High: espera respuesta activa. Activando awaiting_reasoning_confirmation...")
                     if tray_manager_instance:
                         tray_manager_instance.update_status("LISTENING")
@@ -1312,6 +1421,7 @@ class AkaiApi:
                     print("[Backend] Modo High: tarea de paso único finalizada. Revirtiendo a LOW en segundo plano con --continue (Bias a Base)...")
                     current_reasoning_mode = "LOW"
                     awaiting_reasoning_confirmation = False
+                    current_engine_status = "STANDBY" if is_standby else ("FALLBACK" if is_audio_fallback else "WAITING")
                     set_deep_focus_ui(False)
                     if daemon_instance and backend_async_loop.loop.is_running():
                         backend_async_loop.submit(daemon_instance.switch_reasoning_mode("LOW"))
@@ -1319,10 +1429,12 @@ class AkaiApi:
                         tray_manager_instance.update_status("STANDBY" if is_standby else "LISTENING")
             else:
                 if last_espera_respuesta and audio_engine_instance:
+                    current_engine_status = "LISTENING"
                     if tray_manager_instance:
                         tray_manager_instance.update_status("LISTENING")
                     audio_engine_instance.trigger_auto_mic()
                 else:
+                    current_engine_status = "STANDBY" if is_standby else ("FALLBACK" if is_audio_fallback else "WAITING")
                     if tray_manager_instance:
                         tray_manager_instance.update_status("STANDBY" if is_standby else "LISTENING")
         elif audio_type == "startup":
@@ -1336,25 +1448,31 @@ class AkaiApi:
             if audio_engine_instance:
                 audio_engine_instance.is_processing_locked = False
             if is_standby:
+                current_engine_status = "STANDBY"
                 return
             if last_espera_respuesta and audio_engine_instance:
+                current_engine_status = "LISTENING"
                 if tray_manager_instance:
                     tray_manager_instance.update_status("LISTENING")
                 audio_engine_instance.trigger_auto_mic()
-            elif tray_manager_instance:
-                tray_manager_instance.update_status("LISTENING")
+            else:
+                current_engine_status = "FALLBACK" if is_audio_fallback else "WAITING"
+                if tray_manager_instance:
+                    tray_manager_instance.update_status("LISTENING")
 
     def minimize_to_mini(self):
         """Contrae el Dock a Modo Mini-Visualizador Low-Poly (88 × 88 px) (RF-15)."""
-        global is_minimized, is_expanded_open
+        global is_minimized, is_expanded_open, is_settings_open
         print("[Backend] Minimizando a Modo Mini-Visualizador (88x88)...")
         if tray_manager_instance:
             tray_manager_instance.update_status("MINI_MODE")
+        is_settings_open = False
         is_minimized = True
         if is_expanded_open:
             is_expanded_open = False
             set_window_visible(expanded_window, False)
         if dock_window:
+            dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
             dock_window.evaluate_js("if(typeof window.enterMiniMode === 'function') window.enterMiniMode();")
         set_dock_geometry_mode(has_left_module=False)
 
@@ -1364,13 +1482,15 @@ class AkaiApi:
 
     def restore_from_mini(self):
         """Restaura el Dock Normal exclusivamente en su Posición Oficial sobre el reloj (RF-22, RF-25)."""
-        global is_minimized, _is_dragging_mini, _last_drag_mini_time
+        global is_minimized, is_settings_open, _is_dragging_mini, _last_drag_mini_time
         if _is_dragging_mini or (time.time() - _last_drag_mini_time < 0.35):
             print("[Backend] Ignorando restore_from_mini accidental durante o inmediatamente tras arrastre.")
             return
         print("[Backend] Restaurando de Modo Mini a Dock Normal en Posición Oficial...")
         is_minimized = False
+        is_settings_open = False
         if dock_window:
+            dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
             dock_window.evaluate_js("if(typeof window.exitMiniMode === 'function') window.exitMiniMode();")
 
         has_left = bool(current_left_module_html)
@@ -1384,13 +1504,19 @@ class AkaiApi:
 
     def request_standby(self):
         """Solicita el paso inmediato a Standby desde la UI (ej. botón de cierre 'X')."""
-        global _drag_cancelled, is_minimized, is_standby, global_interaction_id, ack_audio_playing
+        global _drag_cancelled, is_minimized, is_standby, is_settings_open, current_engine_status
+        global global_interaction_id, ack_audio_playing
         print("[Backend] Solicitud de Standby manual recibida desde UI.")
         logging.info("Solicitud de Standby manual recibida desde UI.")
+
+        was_settings_open = is_settings_open
+        was_minimized = is_minimized
 
         # Invalidar inmediatamente cualquier procesamiento en curso (Groq, Gemini, TTS)
         global_interaction_id += 1
         is_standby = True
+        is_settings_open = False
+        current_engine_status = "STANDBY"
         ack_audio_playing = False
 
         global current_reasoning_mode, awaiting_reasoning_confirmation, awaiting_shutdown_confirmation, pending_fast_path_intent
@@ -1427,20 +1553,27 @@ class AkaiApi:
         is_minimized = False
         _drag_cancelled = True
         if dock_window:
+            dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
+            if was_settings_open and not was_minimized:
+                set_dock_geometry_mode(has_left_module=(current_left_module_html is not None and not is_expanded_open))
             dock_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
         if is_expanded_open and expanded_window:
             expanded_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
 
     def standby_completed(self):
         """Notificación de que la animación de colapso a la barra de tareas concluyó."""
-        global is_standby, is_expanded_open, global_interaction_id, ack_audio_playing
+        global is_standby, is_expanded_open, is_settings_open, current_engine_status
+        global global_interaction_id, ack_audio_playing
         global pending_fast_path_intent, awaiting_shutdown_confirmation
         print("[Backend] Dock contraído a la barra de tareas. Pasando a Standby.")
         logging.info("Dock contraído a la barra de tareas. Pasando a Standby.")
 
+        was_settings_open = is_settings_open
         global_interaction_id += 1
         is_standby = True
         is_expanded_open = False
+        is_settings_open = False
+        current_engine_status = "STANDBY"
         ack_audio_playing = False
         pending_fast_path_intent = None
         awaiting_shutdown_confirmation = False
@@ -1459,6 +1592,9 @@ class AkaiApi:
         # Permanece en memoria para que reemerja intacto cuando el usuario vuelva a llamar a Akai.
         try:
             if dock_window:
+                dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
+                if was_settings_open and not is_minimized:
+                    set_dock_geometry_mode(has_left_module=(current_left_module_html is not None and not is_expanded_open))
                 set_window_visible(dock_window, False)
             if expanded_window:
                 set_window_visible(expanded_window, False)
@@ -1470,7 +1606,7 @@ class AkaiApi:
 # MANEJADORES DE CICLO DE VIDA Y EVENTOS DE VOZ
 # ==============================================================================
 def on_wake_word_detected() -> bool:
-    global global_interaction_id, is_standby, ack_audio_playing, ack_finished_event
+    global global_interaction_id, is_standby, is_settings_open, current_engine_status, ack_audio_playing, ack_finished_event
     if onboarding_pending or _onboarding_in_progress:
         print("[Backend] Wake Word interceptado con onboarding pendiente -> Iniciando presentación de bienvenida...")
         if not _onboarding_in_progress:
@@ -1479,6 +1615,7 @@ def on_wake_word_detected() -> bool:
 
     global_interaction_id += 1
     ack_audio_playing = False
+    current_engine_status = "LISTENING"
     if ack_finished_event and backend_async_loop.loop.is_running():
         backend_async_loop.loop.call_soon_threadsafe(ack_finished_event.set)
 
@@ -1495,6 +1632,9 @@ def on_wake_word_detected() -> bool:
     # Si estaba en Standby, emerger desde la barra de tareas preservando el estado minimizado o módulo izquierdo
     if is_standby:
         is_standby = False
+        is_settings_open = False
+        if dock_window:
+            dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
         if is_minimized:
             # RF-15b: Despertar directamente en Modo Mini-Visualizador en su posición de sesión
             if dock_window:
@@ -1595,11 +1735,12 @@ def _dispatch_fast_path_result(
     audio: Optional[AudioEngine],
 ) -> None:
     """Despacha localmente (< 150 ms) una respuesta FastPathResult vía Vivienne sin tocar la nube."""
-    global last_espera_respuesta, current_command_task, pending_fast_path_intent
+    global last_espera_respuesta, current_command_task, pending_fast_path_intent, current_engine_status
     print(
         f"[Backend] Fast-Path Router resolvió localmente (< 150 ms): "
         f"voz='{fp_result.voz}' | orbe='{fp_result.texto_orbe}' | action='{fp_result.action}'"
     )
+    current_engine_status = "THINKING"
     if tray_manager_instance:
         tray_manager_instance.update_status("SPEAKING")
     if dock_window:
@@ -1611,7 +1752,7 @@ def _dispatch_fast_path_result(
     orbe_safe = json.dumps(sanitize_orb_text(fp_result.texto_orbe))
 
     async def execute_fast_path() -> None:
-        global pending_fast_path_intent
+        global pending_fast_path_intent, current_engine_status
         try:
             # Síntesis local in-memory con Vivienne (< 100 ms)
             audio_bytes = await synthesize_speech_bytes(fp_result.voz, rate="+0%")
@@ -1629,6 +1770,7 @@ def _dispatch_fast_path_result(
             b64_safe = json.dumps(b64_audio)
 
             if dock_window:
+                current_engine_status = "SPEAKING"
                 dock_window.evaluate_js(
                     f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({b64_safe}, {orbe_safe}, null, {espera_str}, 'final');"
                 )
@@ -1650,7 +1792,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
     global global_interaction_id, current_left_module_html, last_espera_respuesta, _drag_cancelled
     global ack_audio_playing, ack_finished_event, instant_ack_speaker
     global current_reasoning_mode, awaiting_reasoning_confirmation, awaiting_shutdown_confirmation, current_command_task
-    global fast_path_router, cached_acks_manager, pending_fast_path_intent
+    global fast_path_router, cached_acks_manager, pending_fast_path_intent, is_settings_open, current_engine_status
 
     # Candado de inmunidad de Wake Word activo inmediatamente (RF-23, RF-24)
     if audio:
@@ -1674,6 +1816,9 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
         print(f"[Backend] Comando verbal de Standby detectado: '{texto.strip()}'")
         if audio:
             audio.is_processing_locked = False
+        was_settings_open = is_settings_open
+        is_settings_open = False
+        current_engine_status = "STANDBY"
         current_reasoning_mode = "LOW"
         awaiting_reasoning_confirmation = False
         awaiting_shutdown_confirmation = False
@@ -1697,6 +1842,9 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
             tray_manager_instance.update_status("STANDBY")
         _drag_cancelled = True
         if dock_window:
+            dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
+            if was_settings_open and not is_minimized:
+                set_dock_geometry_mode(has_left_module=(current_left_module_html is not None and not is_expanded_open))
             dock_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
         if is_expanded_open and expanded_window:
             expanded_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
@@ -1721,6 +1869,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
             name_suffix = f", {profile.name}" if profile.name else ""
             voz_despedida = f"Entendido, apagando el equipo. Hasta luego{name_suffix}."
             texto_orbe_despedida = "Apagando equipo"
+            current_engine_status = "SPEAKING"
             if tray_manager_instance:
                 tray_manager_instance.update_status("SPEAKING")
             if dock_window:
@@ -1762,6 +1911,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
             print("[Backend] Confirmación de apagado NEGATIVA o cancelada. Cancelando acción...")
             voz_cancela = "De acuerdo, cancelando el apagado."
             texto_orbe_cancela = "Apagado cancelado"
+            current_engine_status = "SPEAKING"
             if tray_manager_instance:
                 tray_manager_instance.update_status("SPEAKING")
 
@@ -1791,6 +1941,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
             print(f"[Backend] Confirmación afirmativa de razonamiento recibida: sub_cmd='{sub_cmd}'")
             awaiting_reasoning_confirmation = False
             current_reasoning_mode = "HIGH"
+            current_engine_status = "REASONING_HIGH"
             texto = sub_cmd if sub_cmd else "Continúa con el siguiente paso de la tarea con razonamiento avanzado."
         else:
             print("[Backend] Respuesta no afirmativa o negativa ante confirmación. Revirtiendo a modo LOW (Bias a Base)...")
@@ -1803,6 +1954,9 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
             clean_t = unicodedata.normalize('NFKD', texto).encode('ASCII', 'ignore').decode('utf-8').strip().lower()
             if clean_t in NEGATIVE_KEYWORDS or any(neg in clean_t for neg in ['no', 'dejalo ahi', 'asi esta bien', 'para']):
                 print("[Backend] Usuario declinó continuar razonamiento avanzado. Pasando a Standby.")
+                was_settings_open = is_settings_open
+                is_settings_open = False
+                current_engine_status = "STANDBY"
                 if audio:
                     audio.is_processing_locked = False
                 if audio_engine_instance:
@@ -1810,6 +1964,9 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
                 if tray_manager_instance:
                     tray_manager_instance.update_status("STANDBY")
                 if dock_window:
+                    dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
+                    if was_settings_open and not is_minimized:
+                        set_dock_geometry_mode(has_left_module=(current_left_module_html is not None and not is_expanded_open))
                     dock_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
                 return
             # Si era otra orden diferente (ej. "abre la calculadora"), continúa hacia el despacho en LOW
@@ -1845,6 +2002,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
     if detect_reasoning_intent(texto):
         print(f"[Backend] Intención de Razonamiento Avanzado detectada: '{texto}'")
         current_reasoning_mode = "HIGH"
+        current_engine_status = "REASONING_HIGH"
         set_deep_focus_ui(True)
         if tray_manager_instance:
             tray_manager_instance.update_status("REASONING_HIGH")
@@ -1852,6 +2010,8 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
     # Actualizar estado a Pensando / Procesando en UI (RF-3)
     if tray_manager_instance and current_reasoning_mode != "HIGH":
         tray_manager_instance.update_status("THINKING")
+    if current_reasoning_mode != "HIGH":
+        current_engine_status = "THINKING"
     if dock_window:
         texto_safe = json.dumps(texto)
         dock_window.evaluate_js(f"if(typeof window.setProcessing === 'function') window.setProcessing({texto_safe});")
@@ -1859,7 +2019,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
     async def execute_action():
         nonlocal current_id
         global current_left_module_html, last_espera_respuesta, ack_audio_playing, ack_finished_event
-        global current_reasoning_mode
+        global current_reasoning_mode, current_engine_status
 
         is_reasoning_run = (current_reasoning_mode == "HIGH")
         reasoning_fallback_occurred = False
@@ -1872,6 +2032,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
             if ack_b64 and dock_window and global_interaction_id == current_id:
                 print(f"[Backend] Despachando Instant ACK de RAM en < 20 ms (#{current_id}): '{ack_text}'")
                 ack_audio_playing = True
+                current_engine_status = "REASONING_HIGH" if is_reasoning_run else "SPEAKING"
                 b64_safe = json.dumps(ack_b64)
                 ack_orb_label = "[Razonamiento Avanzado]" if is_reasoning_run else ack_text
                 ack_text_safe = json.dumps(ack_orb_label)
@@ -1897,12 +2058,15 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
                     reasoning_fallback_occurred = True
                     current_reasoning_mode = "LOW"
                     is_reasoning_run = False
+                    current_engine_status = "SPEAKING" if ack_audio_playing else "THINKING"
                     set_deep_focus_ui(False)
                     if tray_manager_instance:
                         tray_manager_instance.update_status("SPEAKING" if ack_audio_playing else "THINKING")
 
             def stream_callback(status_label: str):
+                global current_engine_status
                 if dock_window and global_interaction_id == current_id:
+                    current_engine_status = "REASONING_HIGH" if is_reasoning_run else "THINKING"
                     status_safe = json.dumps(status_label)
                     dock_window.evaluate_js(f"if(typeof window.setStreamingStatus === 'function') window.setStreamingStatus({status_safe});")
 
@@ -1947,6 +2111,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
                 audio.is_processing_locked = False
 
             print(f"[Backend] Despachando locución final de Gemini (#{current_id}): '{texto_orbe}'")
+            current_engine_status = "REASONING_HIGH" if is_reasoning_run else "SPEAKING"
             if tray_manager_instance:
                 if is_reasoning_run:
                     tray_manager_instance.update_status("REASONING_HIGH")
@@ -2001,18 +2166,20 @@ fallback_voice_announced: bool = False
 
 def announce_fallback_voice():
     """Sintetiza y emite anuncio auditivo explícito comunicando el estado de contingencia al usuario (Spec 010)."""
-    global fallback_voice_announced, is_standby
+    global fallback_voice_announced, is_standby, current_engine_status
     if fallback_voice_announced:
         return
     fallback_voice_announced = True
 
     async def _speak():
+        global is_standby, current_engine_status
         try:
             text = "Atención: Modo de contingencia activo. El archivo de palabra clave no fue encontrado. Respondiendo a la palabra clave Alexa."
             buffer = await synthesize_speech_bytes(text)
             if buffer and dock_window:
                 b64 = base64.b64encode(buffer).decode('utf-8')
                 is_standby = False
+                current_engine_status = "SPEAKING"
                 set_window_visible(dock_window, True)
                 dock_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
                 dock_window.evaluate_js(
@@ -2025,11 +2192,15 @@ def announce_fallback_voice():
         backend_async_loop.submit(_speak())
 
 def on_audio_fallback(is_fallback: bool, reason: str):
-    global is_audio_fallback, audio_fallback_reason
+    global is_audio_fallback, audio_fallback_reason, current_engine_status
     is_audio_fallback = is_fallback
     audio_fallback_reason = reason
     if is_fallback:
         print(f"[Backend] Estado de contingencia Wake Word activo: {reason}")
+        if current_engine_status in ("STANDBY", "WAITING"):
+            current_engine_status = "FALLBACK"
+    elif current_engine_status == "FALLBACK":
+        current_engine_status = "STANDBY" if is_standby else "WAITING"
     if dock_window:
         js = f"if(typeof window.setFallbackStatus === 'function') window.setFallbackStatus({json.dumps(is_fallback)}, {json.dumps(reason)});"
         dock_window.evaluate_js(js)
@@ -2037,7 +2208,7 @@ def on_audio_fallback(is_fallback: bool, reason: str):
             announce_fallback_voice()
 
 def on_timeout():
-    global current_reasoning_mode, awaiting_reasoning_confirmation, awaiting_shutdown_confirmation, pending_fast_path_intent
+    global current_reasoning_mode, awaiting_reasoning_confirmation, awaiting_shutdown_confirmation, pending_fast_path_intent, current_engine_status
     print("[Backend] Timeout de micrófono detectado.")
     pending_fast_path_intent = None
     awaiting_shutdown_confirmation = False
@@ -2045,18 +2216,23 @@ def on_timeout():
         print("[Backend] Timeout en modo razonamiento extendido. Revirtiendo a modo base LOW (Bias a Base)...")
         current_reasoning_mode = "LOW"
         awaiting_reasoning_confirmation = False
+        current_engine_status = "STANDBY" if is_standby else ("FALLBACK" if is_audio_fallback else "WAITING")
         set_deep_focus_ui(False)
         if daemon_instance and backend_async_loop.loop.is_running():
             backend_async_loop.submit(daemon_instance.switch_reasoning_mode("LOW"))
         if tray_manager_instance:
             tray_manager_instance.update_status("STANDBY")
-    elif tray_manager_instance:
-        tray_manager_instance.update_status("STANDBY" if is_standby else "LISTENING")
+    else:
+        current_engine_status = "STANDBY" if is_standby else ("FALLBACK" if is_audio_fallback else "WAITING")
+        if tray_manager_instance:
+            tray_manager_instance.update_status("STANDBY" if is_standby else "LISTENING")
     if dock_window:
         dock_window.evaluate_js("if(typeof window.setTimeoutFeedback === 'function') window.setTimeoutFeedback();")
 
 def on_audio_processing():
+    global current_engine_status
     print("[Backend] Transcripción de audio en curso...")
+    current_engine_status = "THINKING"
     if tray_manager_instance:
         tray_manager_instance.update_status("THINKING")
     if dock_window:
@@ -2152,7 +2328,7 @@ def _run_onboarding_presentation() -> None:
     `onboarding_completed: true` en `config.json` exclusivamente tras confirmar despacho.
     """
     global onboarding_pending, _onboarding_in_progress
-    global is_standby, is_minimized, current_left_module_html, last_espera_respuesta
+    global is_standby, is_minimized, is_settings_open, current_engine_status, current_left_module_html, last_espera_respuesta
 
     with _onboarding_lock:
         if not onboarding_pending or _onboarding_in_progress:
@@ -2209,6 +2385,8 @@ def _run_onboarding_presentation() -> None:
         onboarding_pending = False
         is_standby = False
         is_minimized = False
+        is_settings_open = False
+        current_engine_status = "SPEAKING"
         current_left_module_html = html_rendered
         last_espera_respuesta = True
 
@@ -2217,6 +2395,7 @@ def _run_onboarding_presentation() -> None:
         if tray_manager_instance:
             tray_manager_instance.update_status("SPEAKING")
 
+        dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
         dock_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
         dock_window.evaluate_js(
             f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice("
@@ -2358,8 +2537,9 @@ def _run_startup_greeting(delay_seconds: float = 0.0):
             logging.warning("[Core] Saludo de inicio no tiene audio sintetizado. Permaneciendo en Standby para no mostrar dock vacío.")
             return
 
-        global is_standby
+        global is_standby, current_engine_status
         is_standby = False
+        current_engine_status = "SPEAKING"
 
         # Asegurar que dock_window esté disponible si la síntesis concluyó antes de que PyWebView inicialice el loop
         wait_dock_loops = 0
@@ -2386,6 +2566,7 @@ def _run_startup_greeting(delay_seconds: float = 0.0):
 
 def wake_up_to_listening():
     """Despierta a Akai inmediatamente a modo LISTENING desplegando el Dock y activando el micrófono."""
+    global current_engine_status
     if onboarding_pending or _onboarding_in_progress:
         print("[Backend] Primera activación detectada con onboarding pendiente -> Iniciando presentación de bienvenida...")
         if not _onboarding_in_progress:
@@ -2393,6 +2574,7 @@ def wake_up_to_listening():
         return
 
     print("[Backend] Despertar a LISTENING solicitado (vía Tray/IPC/CLI)...")
+    current_engine_status = "LISTENING"
     if tray_manager_instance:
         tray_manager_instance.update_status("LISTENING")
 
