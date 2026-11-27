@@ -7,12 +7,12 @@
 
 **Asistente de Sistema Operativo Híbrido, Ultraligero y Audio-Reactivo para Windows 11**
 
-[![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
-[![PyWebView](https://img.shields.io/badge/UI-PyWebView%20%2B%20WebView2-0078D4?style=for-the-badge&logo=windows11&logoColor=white)](https://pywebview.flowrl.com/)
-[![Three.js](https://img.shields.io/badge/3D%20Orb-Three.js-000000?style=for-the-badge&logo=threedotjs&logoColor=white)](https://threejs.org/)
-[![OpenWakeWord](https://img.shields.io/badge/Wake%20Word-OpenWakeWord%20ONNX-D60B0B?style=for-the-badge)](https://github.com/dscripka/openWakeWord)
-[![FastMCP](https://img.shields.io/badge/Dom%C3%B3tica-FastMCP%20Local%20TCP-141418?style=for-the-badge)](https://modelcontextprotocol.io/)
-[![Zero Bloatware](https://img.shields.io/badge/Idle%20CPU-0.00%25%20%7C%200%20MB%20VRAM-D60B0B?style=for-the-badge)](#filosof%C3%ADa-zero-bloatware-y-m%C3%A9tricas-reales)
+[![Python](assets/badges/python.svg)](https://www.python.org/)
+[![PyWebView](assets/badges/pywebview.svg)](https://pywebview.flowrl.com/)
+[![Three.js](assets/badges/threejs.svg)](https://threejs.org/)
+[![OpenWakeWord](assets/badges/openwakeword.svg)](https://github.com/dscripka/openWakeWord)
+[![FastMCP](assets/badges/fastmcp.svg)](https://modelcontextprotocol.io/)
+[![Zero Bloatware](assets/badges/zero-bloatware.svg)](#filosof%C3%ADa-zero-bloatware-y-m%C3%A9tricas-reales)
 
 </div>
 
