@@ -1,0 +1,38 @@
+.venv/
+.vscode/
+logs/
+*.bak
+*.log
+__pycache__/
+*.pyc
+
+# Marcador de frontera de aislamiento cognitivo de Akai
+src/akai_brain/.git
+src/akai_brain/*.bak
+
+# Spec 015: Tuya Smart Lighting MCP y credenciales locales
+src/akai_brain/.venv_mcp/
+src/akai_brain/tuya_devices.json
+src/akai_brain/tuya_devices.json.bak
+src/akai_brain/tinytuya.json
+src/akai_brain/devices.json
+tuya_devices.json
+
+# Spec 020: Configuración local, secretos y estado dinámico por máquina
+config.json
+.env
+src/akai_brain/last_session_context.json
+src/akai_brain/long_term_memory.json
+src/akai_brain/long_term_memory.json.bak
+src/akai_brain/lighting_devices.json
+src/akai_brain/lighting_scenes.json
+
+# Spec 020: Artefactos efímeros, scratch y respaldos de recuperación JSON
+*.tmp
+*.corrupt.bak
+scratch/
+
+# Perfil personal del desarrollador y mapa de historial archivado (solo locales)
+USER.md
+.git-archive-log.md
+

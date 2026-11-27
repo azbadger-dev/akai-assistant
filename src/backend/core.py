@@ -1,0 +1,2766 @@
+import sys
+import os
+
+_bdir = os.path.dirname(os.path.abspath(__file__))
+if _bdir not in sys.path:
+    sys.path.insert(0, _bdir)
+
+from single_instance import SingleInstanceManager
+
+# CONTROL DE INSTANCIA ÚNICA INMEDIATO (LATENCIA < 30ms)
+# Adquiere el Mutex Win32 antes de importar torch, webview o módulos pesados.
+_early_sim = SingleInstanceManager()
+if not _early_sim.acquire_mutex():
+    # Proceso secundario detectado: si no es arranque silencioso, avisar a la instancia primaria y salir
+    if "--startup" not in sys.argv and "--standby" not in sys.argv and "--test-greeting" not in sys.argv:
+        _early_sim.send_wake_signal()
+    sys.exit(0)
+
+import argparse
+from datetime import datetime
+import urllib.request
+import atexit
+import asyncio
+import base64
+import ctypes
+from ctypes import wintypes
+import logging
+
+try:
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("azbadger.akai.assistant.v1")
+except Exception:
+    pass
+import html
+import json
+import math
+import os
+import random
+import re
+import subprocess
+import tempfile
+import threading
+import time
+import sys
+import unicodedata
+from typing import Any, Dict, Tuple, Optional
+import uuid
+import webview
+
+# Asegurar que el directorio src/backend esté en sys.path
+backend_dir = os.path.dirname(os.path.abspath(__file__))
+if backend_dir not in sys.path:
+    sys.path.insert(0, backend_dir)
+
+from antigravity_daemon import AntigravityDaemon
+from audio_engine import AudioEngine
+from search_engine import SearchEngine
+from ltm_manager import LtmManager
+from instant_ack import InstantAckSpeaker, sanitize_ack_orb_text, VOICE_CASCADE, ensure_edge_tts_patched, detect_speech_language
+from fast_path_router import (
+    FastPathRouter,
+    FastPathResult,
+    TRUNCATED_CLARIFY_ACTIONS,
+    normalize_text,
+    get_current_time_natural,
+    number_to_spanish_words,
+)
+from bootstrap import run_bootstrap, mark_onboarding_completed, load_config
+from user_profile import get_user_profile, fetch_local_weather
+from cached_acks import CachedAcksManager
+from single_instance import SingleInstanceManager
+from tray_manager import TrayManager
+
+# Configuración obligatoria para habilitar reproducción programática de audio en WebView2 sin interacción previa
+os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--autoplay-policy=no-user-gesture-required"
+# Fondo 100% transparente sin halo blanco en WebView2 (ARGB: 00000000 = alpha 0, RGB 0)
+os.environ["WEBVIEW2_DEFAULT_BACKGROUND_COLOR"] = "00000000"
+
+# Habilitar reconocimiento DPI por monitor v2 de inmediato para cálculo de coordenadas físicas 1:1
+try:
+    ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+except Exception:
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        pass
+
+# ==============================================================================
+# ESTRUCTURAS Y CONSTANTES WIN32 NATIVAS
+# ==============================================================================
+SPI_GETWORKAREA = 0x0030
+HWND_TOPMOST = -1
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_NOACTIVATE = 0x0010
+SWP_SHOWWINDOW = 0x0040
+SWP_HIDEWINDOW = 0x0080
+
+class RECT(ctypes.Structure):
+    _fields_ = [
+        ("left", wintypes.LONG),
+        ("top", wintypes.LONG),
+        ("right", wintypes.LONG),
+        ("bottom", wintypes.LONG),
+    ]
+
+class POINT(ctypes.Structure):
+    _fields_ = [
+        ("x", wintypes.LONG),
+        ("y", wintypes.LONG)
+    ]
+
+user32 = ctypes.windll.user32
+user32.SetWindowPos.argtypes = [
+    wintypes.HWND,
+    wintypes.HWND,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_uint
+]
+user32.SetWindowPos.restype = wintypes.BOOL
+
+user32.GetWindowRect.argtypes = [
+    wintypes.HWND,
+    ctypes.POINTER(RECT)
+]
+user32.GetWindowRect.restype = wintypes.BOOL
+
+user32.GetCursorPos.argtypes = [
+    ctypes.POINTER(POINT)
+]
+user32.GetCursorPos.restype = wintypes.BOOL
+
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", RECT),
+        ("rcWork", RECT),
+        ("dwFlags", wintypes.DWORD),
+    ]
+
+MONITOR_DEFAULTTONEAREST = 2
+
+user32.MonitorFromPoint.argtypes = [POINT, wintypes.DWORD]
+user32.MonitorFromPoint.restype = wintypes.HMONITOR
+
+user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO)]
+user32.GetMonitorInfoW.restype = wintypes.BOOL
+
+def get_work_area():
+    """Calcula las coordenadas del área de trabajo del monitor (excluyendo la barra de tareas)."""
+    rect = RECT()
+    ctypes.windll.user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(rect), 0)
+    return rect.left, rect.top, rect.right, rect.bottom
+
+def get_monitor_geometry(x: int, y: int):
+    """
+    Obtiene los rectángulos físicos de rcWork y rcMonitor del monitor que contiene
+    (o está más próximo a) las coordenadas físicas (x, y) (HF-007).
+    Retorna (work_rect, monitor_rect, is_primary) como tuplas (left, top, right, bottom).
+    """
+    try:
+        pt = POINT(int(x), int(y))
+        hmon = user32.MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
+        if hmon:
+            mi = MONITORINFO()
+            mi.cbSize = ctypes.sizeof(MONITORINFO)
+            if user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+                w = mi.rcWork
+                m = mi.rcMonitor
+                is_primary = bool(mi.dwFlags & 1)
+                return (w.left, w.top, w.right, w.bottom), (m.left, m.top, m.right, m.bottom), is_primary
+    except Exception:
+        pass
+    wl, wt, wr, wb = get_work_area()
+    return (wl, wt, wr, wb), (wl, wt, wr, wb), True
+
+def get_window_scale(window) -> float:
+    """Obtiene el factor de escala DPI físico/lógico de una ventana pywebview (ej. 1.75 para 175%)."""
+    try:
+        if window and hasattr(window, 'native') and window.native:
+            return float(window.native._scale)
+    except Exception:
+        pass
+    try:
+        hwnd = get_hwnd(window)
+        if hwnd:
+            dpi = ctypes.windll.user32.GetDpiForWindow(hwnd)
+            if dpi > 0:
+                return dpi / 96.0
+    except Exception:
+        pass
+    return 1.0
+
+def get_dock_physical_geometry(has_left_module: bool = False, scale: float = 1.0):
+    """
+    Calcula la posición y dimensiones FÍSICAS exactas del contenedor del Dock Compacto
+    sobre el reloj de Windows.
+    - Modo solo columna derecha: 242x339 px lógicos.
+    - Modo previsualizador activo: 514x339 px lógicos.
+    """
+    left, top, right, bottom = get_work_area()
+    margin_phys = int(16 * scale)
+    w_phys = int(514 * scale) if has_left_module else int(242 * scale)
+    h_phys = int(339 * scale)
+    x_phys = right - w_phys - margin_phys
+    y_phys = bottom - h_phys - margin_phys
+    return int(x_phys), int(y_phys), int(w_phys), int(h_phys)
+
+def get_mini_physical_geometry(scale: float = 1.0):
+    """
+    Calcula la posición y dimensiones FÍSICAS exactas del Mini-Visualizador.
+    Ventana: 120x120 px lógicos (88x88 de módulo visual + 16px de padding perimetral
+    para permitir que la sombra smoked-glass y el resplandor respiren sin recorte).
+    HF-007: Respeta con precisión la memoria multi-monitor en cualquiera de las 3 pantallas.
+    """
+    w_phys = int(120 * scale)
+    h_phys = int(120 * scale)
+    pad_phys = int(16 * scale)
+    box_phys = int(88 * scale)
+
+    # Margen visual deseado del cuadro (88px) respecto a los bordes de la pantalla
+    margin_x_box = int(24 * scale)  # ~42px físicos desde el borde derecho
+    margin_y_box = int(20 * scale)  # ~35px físicos sobre la barra de tareas o borde
+
+    if session_mini_state["has_custom_position"] and session_mini_state["x"] is not None and session_mini_state["y"] is not None:
+        raw_x = session_mini_state["x"]
+        raw_y = session_mini_state["y"]
+        center_x = raw_x + w_phys // 2
+        center_y = raw_y + h_phys // 2
+        work, mon, is_primary = get_monitor_geometry(center_x, center_y)
+
+        # Clamping defensivo dentro del monitor activo donde reside el widget
+        # En monitor primario: permitir posado libre sobre la taskbar si el usuario lo ubicó allí
+        bound_bottom = mon[3] if is_primary else work[3]
+
+        min_x = mon[0] - pad_phys + 10
+        max_x = mon[2] - w_phys + pad_phys - 10
+        min_y = mon[1] - pad_phys + 10
+        max_y = bound_bottom - h_phys + pad_phys - 10
+
+        x_phys = max(min_x, min(max_x, raw_x))
+        y_phys = max(min_y, min(max_y, raw_y))
+    else:
+        # Arranque por defecto: Monitor primario, esquina inferior derecha sobre la taskbar
+        work, mon, _ = get_monitor_geometry(0, 0)
+        x_phys = work[2] - box_phys - margin_x_box - pad_phys
+        y_phys = work[3] - box_phys - margin_y_box - pad_phys
+
+    return int(x_phys), int(y_phys), int(w_phys), int(h_phys)
+
+def get_default_expanded_physical_geometry(scale: float = 1.0):
+    """Calcula la geometría FÍSICA por defecto de la Ventana Grande Desplegada (a la izquierda del Dock)."""
+    left, top, right, bottom = get_work_area()
+    w_phys = int(860 * scale)
+    h_phys = int(520 * scale)
+    margin_phys = int(16 * scale)
+    dock_col_w_phys = int(242 * scale)
+    gap_phys = int(24 * scale)
+    
+    x_phys = max(int(24 * scale), right - dock_col_w_phys - margin_phys - gap_phys - w_phys)
+    y_phys = max(int(24 * scale), bottom - h_phys - margin_phys)
+    return int(x_phys), int(y_phys), int(w_phys), int(h_phys)
+
+def get_dock_geometry(has_left_module: bool = False):
+    """Calcula las coordenadas lógicas para create_window."""
+    scale = 1.0
+    try:
+        scale = ctypes.windll.user32.GetDpiForSystem() / 96.0
+    except Exception:
+        pass
+    x_phys, y_phys, w_phys, h_phys = get_dock_physical_geometry(has_left_module, scale)
+    return int(x_phys / scale), int(y_phys / scale), int(w_phys / scale), int(h_phys / scale)
+
+def get_default_expanded_geometry():
+    """Calcula las coordenadas lógicas para create_window."""
+    scale = 1.0
+    try:
+        scale = ctypes.windll.user32.GetDpiForSystem() / 96.0
+    except Exception:
+        pass
+    x_phys, y_phys, w_phys, h_phys = get_default_expanded_physical_geometry(scale)
+    return int(x_phys / scale), int(y_phys / scale), int(w_phys / scale), int(h_phys / scale)
+
+def get_hwnd(window):
+    """Obtiene de forma infalible el HWND Win32 de una ventana pywebview."""
+    if not window:
+        return 0
+    try:
+        if hasattr(window, 'native') and window.native:
+            if hasattr(window.native, 'Handle'):
+                handle = window.native.Handle
+                return int(handle.ToInt32() if hasattr(handle, 'ToInt32') else handle)
+    except Exception:
+        pass
+    try:
+        hwnd = ctypes.windll.user32.FindWindowW(None, window.title)
+        if hwnd:
+            return hwnd
+    except Exception:
+        pass
+    return 0
+
+def configure_window_transparency(window):
+    """
+    Configura transparencia limpia nativa y elimina el efecto Mica de Windows 11.
+    Evita que la ventana cambie a blanco/gris claro al ganar foco o moverse,
+    y asegura que las esquinas redondeadas y márgenes sean 100% transparentes al escritorio.
+    """
+    if not window:
+        return
+    hwnd = get_hwnd(window)
+    if not hwnd:
+        return
+    try:
+        # Configurar colores del Form WinForms y WebView2 en el hilo UI
+        if hasattr(window, 'native') and window.native:
+            from System.Drawing import Color
+            from System import Action
+            form = window.native
+            def _apply_form_colors():
+                try:
+                    form.BackColor = Color.Black
+                    if hasattr(form, 'browser') and form.browser and hasattr(form.browser, 'webview'):
+                        form.browser.webview.DefaultBackgroundColor = Color.FromArgb(0, 0, 0, 0)
+                except Exception:
+                    pass
+            if form.InvokeRequired:
+                form.Invoke(Action(_apply_form_colors))
+            else:
+                _apply_form_colors()
+
+        # 1. Desactivar Mica incondicionalmente (DWMWA_SYSTEMBACKDROP_TYPE = 38 -> DWMSBT_NONE = 1)
+        val_none = ctypes.c_int(1)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 38, ctypes.byref(val_none), 4)
+
+        # 2. Desactivar redondeo Win32 de marco (DWMWA_WINDOW_CORNER_PREFERENCE = 33 -> DWMWCP_DONOTROUND = 1)
+        val_corner = ctypes.c_int(1)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(val_corner), 4)
+
+        # 3. Extender marco DWM a toda el área (-1) para composición alfa per-pixel limpia
+        class MARGINS(ctypes.Structure):
+            _fields_ = [
+                ("cxLeftWidth", ctypes.c_int),
+                ("cxRightWidth", ctypes.c_int),
+                ("cyTopHeight", ctypes.c_int),
+                ("cyBottomHeight", ctypes.c_int),
+            ]
+        margins = MARGINS(-1, -1, -1, -1)
+        ctypes.windll.dwmapi.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(margins))
+    except Exception as e:
+        print(f"[Backend] Error configurando transparencia de ventana {hwnd}: {e}")
+
+def apply_win32_icon(hwnd: int, icon_path: str):
+    """Aplica WM_SETICON al HWND para conmutador de tareas (Alt+Tab) y Administrador de Tareas."""
+    if not hwnd or not os.path.exists(icon_path):
+        return
+    try:
+        WM_SETICON = 0x0080
+        ICON_SMALL = 0
+        ICON_BIG = 1
+        IMAGE_ICON = 1
+        LR_LOADFROMFILE = 0x00000010
+        LR_DEFAULTSIZE = 0x00000040
+        h_icon = ctypes.windll.user32.LoadImageW(
+            None, icon_path, IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE
+        )
+        if h_icon:
+            ctypes.windll.user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, h_icon)
+            ctypes.windll.user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, h_icon)
+    except Exception as e:
+        print(f"[Backend] Error aplicando icono Win32 en HWND {hwnd}: {e}")
+
+ole32 = ctypes.oledll.ole32
+
+class COM_GUID(ctypes.Structure):
+    _fields_ = [
+        ('Data1', wintypes.DWORD),
+        ('Data2', wintypes.WORD),
+        ('Data3', wintypes.WORD),
+        ('Data4', ctypes.c_byte * 8)
+    ]
+
+class ITaskbarListVtbl(ctypes.Structure):
+    _fields_ = [
+        ('QueryInterface', ctypes.c_void_p),
+        ('AddRef', ctypes.c_void_p),
+        ('Release', ctypes.c_void_p),
+        ('HrInit', ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)),
+        ('AddTab', ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.HWND)),
+        ('DeleteTab', ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.HWND)),
+        ('ActivateTab', ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.HWND)),
+        ('SetActiveAlt', ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.HWND)),
+    ]
+
+class ITaskbarList(ctypes.Structure):
+    _fields_ = [('lpVtbl', ctypes.POINTER(ITaskbarListVtbl))]
+
+_taskbar_list = None
+
+def get_taskbar_list():
+    global _taskbar_list
+    if _taskbar_list is None:
+        try:
+            clsid = COM_GUID()
+            iid = COM_GUID()
+            ole32.CLSIDFromString('{56FDF344-FD6D-11d0-958A-006097C9A090}', ctypes.byref(clsid))
+            ole32.IIDFromString('{56FDF342-FD6D-11d0-958A-006097C9A090}', ctypes.byref(iid))
+            p = ctypes.POINTER(ITaskbarList)()
+            ole32.CoInitialize(None)
+            hr = ole32.CoCreateInstance(ctypes.byref(clsid), None, 1, ctypes.byref(iid), ctypes.byref(p))
+            if hr == 0 and p:
+                _taskbar_list = p
+        except Exception as e:
+            print(f"[Backend] Error inicializando ITaskbarList: {e}")
+    return _taskbar_list
+
+def remove_from_taskbar(hwnd: int):
+    """Remueve la ventana de la barra de tareas de Windows a nivel Win32 (WS_EX_TOOLWINDOW + ITaskbarList::DeleteTab)."""
+    if not hwnd:
+        return
+    try:
+        GWL_EXSTYLE = -20
+        WS_EX_TOOLWINDOW = 0x00000080
+        WS_EX_APPWINDOW = 0x00040000
+        style = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        new_style = (style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW
+        ctypes.windll.user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_style)
+
+        SWP_NOMOVE = 0x0002
+        SWP_NOSIZE = 0x0001
+        SWP_NOZORDER = 0x0004
+        SWP_FRAMECHANGED = 0x0020
+        ctypes.windll.user32.SetWindowPos(
+            hwnd, 0, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED
+        )
+
+        tbl = get_taskbar_list()
+        if tbl:
+            tbl.contents.lpVtbl.contents.DeleteTab(tbl, hwnd)
+    except Exception as e:
+        print(f"[Backend] Error removiendo ventana {hwnd} de la barra de tareas: {e}")
+
+def apply_window_branding_and_taskbar(window):
+    """
+    Suprime el botón en la barra de tareas a nivel Win32 (WS_EX_TOOLWINDOW) e inyecta el icono oficial
+    assets/akai.ico a nivel de WinForms y Win32 (WM_SETICON) para eliminar
+    el icono genérico de Python en Alt+Tab y Task Manager.
+    """
+    if not window:
+        return
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    icon_path = os.path.join(repo_root, "assets", "akai.ico")
+
+    if hasattr(window, 'native') and window.native:
+        from System import Action
+        from System.Drawing import Icon
+        form = window.native
+        def _apply_form():
+            try:
+                if os.path.exists(icon_path):
+                    form.Icon = Icon(icon_path)
+            except Exception as e:
+                print(f"[Backend] Error configurando Form Icon: {e}")
+        if form.InvokeRequired:
+            form.Invoke(Action(_apply_form))
+        else:
+            _apply_form()
+
+    hwnd = get_hwnd(window)
+    if hwnd:
+        remove_from_taskbar(hwnd)
+        apply_win32_icon(hwnd, icon_path)
+
+def set_window_visible(window, visible: bool):
+    """Muestra u oculta una ventana transparente de forma segura en el hilo UI de WinForms."""
+    if not window:
+        return
+    try:
+        if hasattr(window, 'native') and window.native:
+            from System import Action
+            form = window.native
+            def _toggle():
+                if visible:
+                    form.Opacity = 1.0
+                    form.Show()
+                    form.TopMost = True
+                else:
+                    form.Opacity = 0.0
+                    form.Hide()
+            if form.InvokeRequired:
+                form.Invoke(Action(_toggle))
+            else:
+                _toggle()
+            hwnd = get_hwnd(window)
+            if visible and hwnd:
+                configure_window_transparency(window)
+                ctypes.windll.user32.SetWindowPos(
+                    hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+                )
+                tbl = get_taskbar_list()
+                if tbl:
+                    tbl.contents.lpVtbl.contents.DeleteTab(tbl, hwnd)
+            return
+    except Exception:
+        pass
+    try:
+        if visible:
+            window.show()
+        else:
+            window.hide()
+    except Exception:
+        pass
+
+def set_dock_geometry_mode(has_left_module: bool):
+    """
+    Ajusta dinámicamente la geometría física de dock_window según si está en modo mini,
+    si el previsualizador izquierdo está visible o solo la columna derecha.
+    - Modo Mini: 120x120 px lógicos (con 16px de padding para sombra perimetral).
+    - Modo normal solo columna derecha: 242x339 px lógicos (fijado sobre el reloj).
+    - Modo previsualizador activo: 514x339 px lógicos.
+    """
+    if not dock_window:
+        return
+    try:
+        scale = get_window_scale(dock_window)
+        hwnd = get_hwnd(dock_window)
+        if is_minimized:
+            x_phys, y_phys, w_phys, h_phys = get_mini_physical_geometry(scale)
+        else:
+            x_phys, y_phys, w_phys, h_phys = get_dock_physical_geometry(has_left_module, scale)
+
+        # 1. Actualizar el Form nativo de WinForms en su hilo UI para que WebView2 se redimensione
+        if hasattr(dock_window, 'native') and dock_window.native:
+            from System.Drawing import Size, Point
+            from System import Action
+            form = dock_window.native
+            def _update_native():
+                try:
+                    form.MinimumSize = Size(0, 0)
+                    form.Location = Point(x_phys, y_phys)
+                    form.Size = Size(w_phys, h_phys)
+                    if hasattr(form, 'browser') and form.browser:
+                        form.browser.Size = Size(w_phys, h_phys)
+                except Exception as ex:
+                    print(f"[Backend] Error actualizando Form nativo: {ex}")
+            if form.InvokeRequired:
+                form.Invoke(Action(_update_native))
+            else:
+                _update_native()
+
+        # 2. Asegurar TOPMOST y posición Win32
+        if hwnd:
+            ctypes.windll.user32.SetWindowPos(
+                hwnd, HWND_TOPMOST,
+                x_phys, y_phys, w_phys, h_phys,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW
+            )
+            configure_window_transparency(dock_window)
+    except Exception as e:
+        print(f"[Backend] Error ajustando geometría del dock: {e}")
+
+def set_dock_hit_region(has_left_module: bool):
+    """Alias para set_dock_geometry_mode para mantener compatibilidad."""
+    set_dock_geometry_mode(has_left_module)
+
+# ==============================================================================
+# BUCLE ASÍNCRONO DEL BACKEND
+# ==============================================================================
+class BackendAsyncLoop:
+    def __init__(self):
+        self.loop = asyncio.new_event_loop()
+        self._thread = threading.Thread(target=self._run, daemon=True, name="AkaiAsyncLoop")
+
+    def _run(self):
+        asyncio.set_event_loop(self.loop)
+        self.loop.run_forever()
+
+    def start(self):
+        self._thread.start()
+
+    def submit(self, coro):
+        if not self.loop.is_running():
+            return None
+        return asyncio.run_coroutine_threadsafe(coro, self.loop)
+
+    def run_sync(self, coro, timeout=5.0):
+        future = self.submit(coro)
+        if future:
+            try:
+                return future.result(timeout=timeout)
+            except Exception as e:
+                print(f"[BackendAsyncLoop] Error esperando resultado: {e}")
+        return None
+
+    def stop(self):
+        if self.loop.is_running():
+            self.loop.call_soon_threadsafe(self.loop.stop)
+
+# ==============================================================================
+# ESTADO GLOBAL DE SESIÓN Y GESTIÓN DE VENTANAS
+# ==============================================================================
+# Configuración de registro centralizado en logs/akai.log
+_log_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "logs"))
+os.makedirs(_log_dir, exist_ok=True)
+_core_log_path = os.path.join(_log_dir, "akai.log")
+logging.basicConfig(
+    filename=_core_log_path,
+    level=logging.INFO,
+    format="[%(asctime)s] [%(levelname)s] [Core] %(message)s",
+    encoding="utf-8"
+)
+
+global_interaction_id = 0
+current_command_task = None
+daemon_instance: AntigravityDaemon = None
+audio_engine_instance: AudioEngine = None
+search_engine_instance: SearchEngine = None
+instant_ack_speaker: InstantAckSpeaker = None
+fast_path_router: FastPathRouter = None
+cached_acks_manager: CachedAcksManager = None
+backend_async_loop = BackendAsyncLoop()
+
+dock_window: webview.Window = None
+expanded_window: webview.Window = None
+tray_manager_instance: TrayManager = None
+single_instance_manager: SingleInstanceManager = None
+
+is_standby = True
+is_minimized = False
+is_expanded_open = False
+current_left_module_html = None
+last_espera_respuesta = False
+
+# Estado de Onboarding / Primera Ejecución (Spec 020)
+onboarding_pending: bool = False
+_onboarding_in_progress: bool = False
+_onboarding_lock = threading.Lock()
+_dock_loaded_event = threading.Event()
+
+# Memoria de sesión del Mini-Visualizador (RF-21)
+session_mini_state = {
+    "x": None,
+    "y": None,
+    "has_custom_position": False
+}
+_is_dragging_mini = False
+_last_drag_mini_time = 0.0
+
+# Control de Audio Dual y Secuenciador Anti-Colisión (Spec 009)
+ack_audio_playing = False
+ack_finished_event: asyncio.Event = None
+
+def sanitize_orb_text(text: str, max_chars: int = 60) -> str:
+    """Truncamiento defensivo para el orbe de estado (≤ 60 caracteres) con elipsis (RF-5, RNF-5)."""
+    if not text:
+        return ""
+    clean = re.sub(r'[\r\n\t]+', ' ', str(text)).strip()
+    clean = clean.strip('"\'`')
+    if len(clean) > max_chars:
+        return clean[:max_chars - 3].rstrip() + "..."
+    return clean
+
+# ==============================================================================
+# MODO DE RAZONAMIENTO EXTENDIDO (Spec 014 - Extended Reasoning)
+# ==============================================================================
+current_reasoning_mode = "LOW"
+awaiting_reasoning_confirmation = False
+pending_reasoning_instruction: Optional[str] = None
+awaiting_shutdown_confirmation = False
+pending_fast_path_intent: Optional[str] = None
+
+REASONING_PATTERNS = [
+    # 1. Razonamiento / Pensamiento avanzado, extendido o profundo
+    r'\b(razonamiento|pensamiento)\s+(avanzad[ao]|extendid[ao]|profund[ao])\b',
+    r'\bcon\s+(razonamiento|pensamiento)\s+(avanzad[ao]|extendid[ao]|profund[ao])\b',
+    r'\bactiva\s+(el\s+)?(razonamiento|pensamiento)\s+(avanzad[ao]|extendid[ao]|profund[ao])\b',
+    r'\b(usa|utiliza|activa|ponte\s+en)\s+(el\s+)?(razonamiento|pensamiento)\s+(avanzad[ao]|extendid[ao]|profund[ao])\b',
+
+    # 2. Modo razonamiento / inteligencia / avanzado / extendido / profundo / high / deep focus
+    r'\bmodo\s+(de\s+)?(razonamiento|pensamiento)(\s+(avanzad[ao]|extendid[ao]|profund[ao]|high))?\b',
+    r'\bmodo\s+(de\s+)?inteligencia(\s+(avanzad[ao]|extendid[ao]|profund[ao]|high))?\b',
+    r'\bmodo\s+(avanzad[ao]|extendid[ao]|profund[ao]|high)\b',
+    r'\b(modo\s+)?deep\s+focus\b',
+
+    # 3. Inteligencia avanzada / extendida / profunda
+    r'\binteligencia\s+(avanzad[ao]|extendid[ao]|profund[ao])\b',
+
+    # 4. Modelos y alias técnicos (Gemini Flash High, Gemini 3.8 Flash High, Flash High, Gemini High)
+    r'\b(modo\s+)?(gemini\s+)?(flash\s+)?(3\.8\s+)?high\b',
+    r'\b(modo\s+)?(gemini\s+)?(3\.8\s+)?(flash\s+)?high\b',
+    r'\b(modo\s+)?flash\s+(3\.8\s+)?high\b',
+
+    # 5. Máximo nivel / al máximo / elevación cognitiva
+    r'\b(mayor|maxim[ao])\s+(nivel\s+de\s+)?(inteligencia|razonamiento|pensamiento)\b',
+    r'\b(inteligencia|razonamiento|pensamiento)\s+al\s+maxim[ao]\b',
+    r'\beleva\s+(el\s+|tu\s+)?(razonamiento|pensamiento|nivel)\b',
+
+    # 6. Verbos analíticos profundos (con o sin pronombres enclíticos)
+    r'\banaliza(lo|la)?(\s+\w+)?\s+a\s+fondo\b',
+    r'\bpiensa(lo|la)?(\s+\w+)?\s+(muy\s+bien|a\s+fondo)\b',
+    r'\brazona(lo|la)?(\s+\w+)?\s+a\s+fondo\b'
+]
+_COMPILED_REASONING_RE = [re.compile(p, re.IGNORECASE) for p in REASONING_PATTERNS]
+
+def detect_reasoning_intent(texto: str) -> bool:
+    """
+    Pre-filtro léxico síncrono determinista (< 2 ms) para clasificar intenciones
+    de elevación a razonamiento avanzado/extendido (RF-1, RF-2, RNF-3).
+    """
+    if not texto:
+        return False
+    clean = unicodedata.normalize('NFKD', texto).encode('ASCII', 'ignore').decode('utf-8').lower()
+    return any(rx.search(clean) for rx in _COMPILED_REASONING_RE)
+
+AFFIRMATIVE_KEYWORDS = [
+    'si', 'claro', 'por favor', 'porfa', 'continua', 'continualo',
+    'dale', 'adelante', 'procede', 'hazlo', 'seguro', 'obvio',
+    'correcto', 'siguiente paso'
+]
+AFFIRMATIVE_REGEX = re.compile(
+    r'^\s*(?:' + '|'.join(re.escape(w) for w in AFFIRMATIVE_KEYWORDS) + r')(?:\b|\s*[,;.-]?\s*)',
+    re.IGNORECASE
+)
+NEGATIVE_KEYWORDS = {'no', 'dejalo', 'dejalo ahi', 'para', 'asi esta bien', 'cancela', 'cerrar', 'cierrate'}
+
+def is_affirmative_confirmation(texto: str) -> Tuple[bool, Optional[str]]:
+    """
+    Clasifica si la respuesta del usuario ante una pregunta multi-paso confirma
+    continuar en razonamiento avanzado y extrae órdenes secundarias compuestas (RF-11, RF-12).
+    Retorna (is_affirmative, secondary_instruction_or_none).
+    """
+    if not texto:
+        return False, None
+    clean = unicodedata.normalize('NFKD', texto).encode('ASCII', 'ignore').decode('utf-8').strip()
+    match = AFFIRMATIVE_REGEX.search(clean)
+    if not match:
+        return False, None
+
+    remainder = clean[match.end():].strip()
+    if remainder and len(remainder.split()) >= 1:
+        remainder = re.sub(r'^(?:,\s*|;\s*|\s*y\s+|\s*entonces\s+)', '', remainder, flags=re.IGNORECASE).strip()
+        if remainder:
+            return True, remainder
+    return True, None
+
+def set_deep_focus_ui(enabled: bool):
+    """Sincroniza la clase .dock-deep-focus en Dock y Ventana Grande (RF-13, RF-14)."""
+    js_call = f"if(typeof window.setDeepFocus === 'function') window.setDeepFocus({str(enabled).lower()});"
+    try:
+        if dock_window:
+            dock_window.evaluate_js(js_call)
+        if expanded_window:
+            expanded_window.evaluate_js(js_call)
+    except Exception as e:
+        print(f"[Backend] Error sincronizando Deep Focus en UI: {e}")
+
+# Memoria espacial de sesión (RF-17, RF-18)
+session_expanded_state = {
+    "x": None,
+    "y": None,
+    "width": 860,
+    "height": 520,
+    "has_custom_geometry": False
+}
+
+# Control de arrastre y redimensionamiento Win32
+_is_dragging = False
+_is_resizing = False
+_drag_cancelled = False
+
+# ==============================================================================
+# PARSER DE MARKDOWN ENRIQUECIDO
+# ==============================================================================
+def parse_markdown_to_html(md_text: str) -> str:
+    """Convierte Markdown a HTML con tipografía enriquecida, bloques estilo Gemini y cards glassmorphism."""
+    if not md_text or not md_text.strip():
+        return ""
+
+    text = md_text.replace('\r\n', '\n').replace('\r', '\n')
+    code_blocks = []
+
+    def save_code_block(match):
+        lang = match.group(1).strip() if match.group(1) else "código"
+        code = match.group(2)
+        code_escaped = html.escape(code.strip())
+        placeholder = f"@@@CODE_BLOCK_{len(code_blocks)}@@@"
+        block_html = (
+            f'<div class="code-block">'
+            f'<div class="code-header"><span>{lang}</span></div>'
+            f'<pre class="code-content"><code>{code_escaped}</code></pre>'
+            f'</div>'
+        )
+        code_blocks.append(block_html)
+        return placeholder
+
+    text = re.sub(r'```([a-zA-Z0-9_-]*)[ \t]*\n([\s\S]*?)```', save_code_block, text)
+    text = html.escape(text)
+
+    text = re.sub(r'`([^`\n]+)`', r'<code class="inline-code">\1</code>', text)
+    text = re.sub(r'\[([^\]]+)\]\(([^)\s]+)\)', r'<a href="\2" target="_blank" class="akai-link">\1</a>', text)
+    text = re.sub(r'\*\*(.*?)\*\*', r'<b>\1</b>', text)
+    text = re.sub(r'__(.*?)__', r'<b>\1</b>', text)
+    text = re.sub(r'(?<!\*)\*(?!\*)(.*?)(?<!\*)\*(?!\*)', r'<i>\1</i>', text)
+
+    def replace_headers(match):
+        level = len(match.group(1))
+        content = match.group(2).strip()
+        return f'<h{level}>{content}</h{level}>'
+
+    text = re.sub(r'^[ \t]*(#{1,6})[ \t]+(.*)$', replace_headers, text, flags=re.MULTILINE)
+    text = re.sub(r'^[ \t]*([-\*_]){3,}[ \t]*$', r'<hr class="akai-hr">', text, flags=re.MULTILINE)
+
+    lines = text.split('\n')
+    html_lines = []
+    in_cards = False
+    in_ul = False
+    current_p = []
+
+    def flush_p():
+        nonlocal current_p
+        if current_p:
+            html_lines.append(f'<p>{" ".join(current_p)}</p>')
+            current_p = []
+
+    def close_lists():
+        nonlocal in_cards, in_ul
+        if in_cards:
+            html_lines.append('</div>')
+            in_cards = False
+        if in_ul:
+            html_lines.append('</ul>')
+            in_ul = False
+
+    for line in lines:
+        stripped = line.strip()
+        m_ol = re.match(r'^(?:\[?(\d+)\]?[\.\)]?|\b(\d+)\.)\s+(.*)', stripped)
+        m_ul = re.match(r'^[-\*•]\s+(.*)', stripped)
+        m_quote = re.match(r'^(?:&gt;|>)\s*(.*)', stripped)
+
+        if m_ol:
+            flush_p()
+            if in_ul:
+                html_lines.append('</ul>')
+                in_ul = False
+            if not in_cards:
+                html_lines.append('<div class="cards-container">')
+                in_cards = True
+            index = m_ol.group(1) or m_ol.group(2)
+            item_text = m_ol.group(3)
+            html_lines.append(f'<div class="card"><div class="card-index">[{index}]</div><div class="card-content">{item_text}</div></div>')
+        elif m_ul:
+            flush_p()
+            if in_cards:
+                html_lines.append('</div>')
+                in_cards = False
+            if not in_ul:
+                html_lines.append('<ul>')
+                in_ul = True
+            item_text = m_ul.group(1)
+            html_lines.append(f'<li>{item_text}</li>')
+        elif m_quote:
+            flush_p()
+            close_lists()
+            html_lines.append(f'<blockquote class="akai-quote">{m_quote.group(1)}</blockquote>')
+        elif stripped.startswith('<h') or stripped.startswith('<hr') or stripped.startswith('@@@CODE_BLOCK_'):
+            flush_p()
+            close_lists()
+            html_lines.append(stripped)
+        elif not stripped:
+            flush_p()
+            close_lists()
+        else:
+            close_lists()
+            current_p.append(stripped)
+
+    flush_p()
+    close_lists()
+
+    result = "".join(html_lines)
+    for i, block in enumerate(code_blocks):
+        result = result.replace(f"@@@CODE_BLOCK_{i}@@@", block)
+
+    return result
+
+# ==============================================================================
+# HILOS DE CONTROL WIN32 PARA ARRASTRE Y REDIMENSIONAMIENTO (RF-15, RF-16)
+# ==============================================================================
+def _drag_expanded_thread():
+    global _is_dragging, _drag_cancelled
+    if _is_dragging or not expanded_window:
+        return
+    _is_dragging = True
+    _drag_cancelled = False
+
+    hwnd = get_hwnd(expanded_window)
+    if not hwnd:
+        _is_dragging = False
+        return
+
+    pt_start = POINT()
+    ctypes.windll.user32.GetCursorPos(ctypes.byref(pt_start))
+
+    rect = RECT()
+    ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    win_start_x = rect.left
+    win_start_y = rect.top
+    win_w = rect.right - rect.left
+    win_h = rect.bottom - rect.top
+
+    current_x = win_start_x
+    current_y = win_start_y
+
+    while (ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000) and not _drag_cancelled:
+        pt_curr = POINT()
+        ctypes.windll.user32.GetCursorPos(ctypes.byref(pt_curr))
+        dx = pt_curr.x - pt_start.x
+        dy = pt_curr.y - pt_start.y
+        new_x = win_start_x + dx
+        new_y = win_start_y + dy
+
+        if new_x != current_x or new_y != current_y:
+            current_x = new_x
+            current_y = new_y
+            ctypes.windll.user32.SetWindowPos(hwnd, HWND_TOPMOST, new_x, new_y, win_w, win_h, SWP_NOACTIVATE)
+        time.sleep(0.008)  # ~120 FPS
+
+    session_expanded_state["x"] = current_x
+    session_expanded_state["y"] = current_y
+    session_expanded_state["width"] = win_w
+    session_expanded_state["height"] = win_h
+    session_expanded_state["has_custom_geometry"] = True
+    _is_dragging = False
+
+def _resize_expanded_thread(direction: str):
+    global _is_resizing, _drag_cancelled
+    if _is_resizing or not expanded_window:
+        return
+    _is_resizing = True
+    _drag_cancelled = False
+
+    hwnd = get_hwnd(expanded_window)
+    if not hwnd:
+        _is_resizing = False
+        return
+
+    pt_start = POINT()
+    ctypes.windll.user32.GetCursorPos(ctypes.byref(pt_start))
+
+    rect = RECT()
+    ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    start_x = rect.left
+    start_y = rect.top
+    start_w = rect.right - rect.left
+    start_h = rect.bottom - rect.top
+
+    scale = get_window_scale(expanded_window)
+    min_w = int(480 * scale)
+    min_h = int(320 * scale)
+
+    current_x, current_y, current_w, current_h = start_x, start_y, start_w, start_h
+
+    while (ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000) and not _drag_cancelled:
+        pt_curr = POINT()
+        ctypes.windll.user32.GetCursorPos(ctypes.byref(pt_curr))
+        dx = pt_curr.x - pt_start.x
+        dy = pt_curr.y - pt_start.y
+
+        new_x = start_x
+        new_y = start_y
+        new_w = start_w
+        new_h = start_h
+
+        if "e" in direction:
+            new_w = max(min_w, start_w + dx)
+        elif "w" in direction:
+            proposed_w = start_w - dx
+            if proposed_w >= min_w:
+                new_w = proposed_w
+                new_x = start_x + dx
+            else:
+                new_w = min_w
+                new_x = start_x + (start_w - min_w)
+
+        if "s" in direction:
+            new_h = max(min_h, start_h + dy)
+        elif "n" in direction:
+            proposed_h = start_h - dy
+            if proposed_h >= min_h:
+                new_h = proposed_h
+                new_y = start_y + dy
+            else:
+                new_h = min_h
+                new_y = start_y + (start_h - min_h)
+
+        if (new_x != current_x or new_y != current_y or 
+            new_w != current_w or new_h != current_h):
+            current_x, current_y, current_w, current_h = new_x, new_y, new_w, new_h
+            ctypes.windll.user32.SetWindowPos(hwnd, HWND_TOPMOST, new_x, new_y, new_w, new_h, SWP_NOACTIVATE)
+
+        time.sleep(0.008)
+
+    session_expanded_state["x"] = current_x
+    session_expanded_state["y"] = current_y
+    session_expanded_state["width"] = current_w
+    session_expanded_state["height"] = current_h
+    session_expanded_state["has_custom_geometry"] = True
+    _is_resizing = False
+
+def _drag_mini_thread():
+    """Hilo ligero a ~120 Hz para arrastre suave del Mini-Visualizador con Snap Magnético e histéresis multi-monitor (HF-007)."""
+    global _is_dragging_mini, _drag_cancelled
+    if _is_dragging_mini or not dock_window:
+        return
+    _is_dragging_mini = True
+    _drag_cancelled = False
+
+    hwnd = get_hwnd(dock_window)
+    if not hwnd:
+        _is_dragging_mini = False
+        return
+
+    pt_start = POINT()
+    ctypes.windll.user32.GetCursorPos(ctypes.byref(pt_start))
+
+    rect = RECT()
+    ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    win_start_x = rect.left
+    win_start_y = rect.top
+    win_w = rect.right - rect.left
+    win_h = rect.bottom - rect.top
+
+    current_x = win_start_x
+    current_y = win_start_y
+
+    SM_XVIRTUALSCREEN = 76
+    SM_YVIRTUALSCREEN = 77
+    SM_CXVIRTUALSCREEN = 78
+    SM_CYVIRTUALSCREEN = 79
+    v_left = ctypes.windll.user32.GetSystemMetrics(SM_XVIRTUALSCREEN)
+    v_top = ctypes.windll.user32.GetSystemMetrics(SM_YVIRTUALSCREEN)
+    v_width = ctypes.windll.user32.GetSystemMetrics(SM_CXVIRTUALSCREEN)
+    v_height = ctypes.windll.user32.GetSystemMetrics(SM_CYVIRTUALSCREEN)
+    v_right = v_left + v_width
+    v_bottom = v_top + v_height
+
+    min_x = v_left
+    max_x = v_right - win_w
+    min_y = v_top
+    max_y = v_bottom - win_h
+
+    scale = get_window_scale(dock_window)
+    pad_phys = int(16 * scale)
+    box_phys = int(88 * scale)
+    margin_x_box = int(24 * scale)
+    margin_y_box = int(20 * scale)
+    snap_radius = int(40 * scale)
+    break_distance = int(22 * scale)
+
+    active_snap_corner = None
+    snap_anchor_x = 0
+    snap_anchor_y = 0
+    suppressed_corner = None
+
+    while (ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000) and not _drag_cancelled:
+        pt_curr = POINT()
+        ctypes.windll.user32.GetCursorPos(ctypes.byref(pt_curr))
+        dx = pt_curr.x - pt_start.x
+        dy = pt_curr.y - pt_start.y
+        raw_x = win_start_x + dx
+        raw_y = win_start_y + dy
+
+        # Clamping global contra el escritorio virtual multi-monitor
+        raw_x = max(min_x, min(max_x, raw_x))
+        raw_y = max(min_y, min(max_y, raw_y))
+
+        # Determinar monitor activo según el centro del widget
+        center_x = raw_x + win_w // 2
+        center_y = raw_y + win_h // 2
+        work, mon, is_primary = get_monitor_geometry(center_x, center_y)
+        wl, wt, wr, wb = work
+
+        # Esquinas magnéticas calculadas sobre rcWork de la pantalla activa (HF-007)
+        corners = {
+            "br": (wr - box_phys - margin_x_box - pad_phys, wb - box_phys - margin_y_box - pad_phys),
+            "bl": (wl + margin_x_box - pad_phys, wb - box_phys - margin_y_box - pad_phys),
+            "tr": (wr - box_phys - margin_x_box - pad_phys, wt + margin_y_box - pad_phys),
+            "tl": (wl + margin_x_box - pad_phys, wt + margin_y_box - pad_phys),
+        }
+
+        # Lógica de Snap Magnético con Histéresis y desacoplamiento
+        if active_snap_corner is not None:
+            # Comprobar si el usuario movió el cursor más allá de break_distance para romper el imán
+            cursor_dist = math.hypot(pt_curr.x - snap_anchor_x, pt_curr.y - snap_anchor_y)
+            if cursor_dist > break_distance:
+                # Desacoplamiento del imán para permitir micro-ajustes
+                suppressed_corner = active_snap_corner
+                active_snap_corner = None
+                new_x = raw_x
+                new_y = raw_y
+            else:
+                # Retención magnética en la esquina
+                new_x, new_y = corners[active_snap_corner]
+        else:
+            # Buscar la esquina más cercana dentro del radio de atracción
+            closest_corner = None
+            min_dist = 999999.0
+            for c_name, (cx, cy) in corners.items():
+                d = math.hypot(raw_x - cx, raw_y - cy)
+                if d < min_dist:
+                    min_dist = d
+                    closest_corner = (c_name, cx, cy)
+
+            if closest_corner and min_dist <= snap_radius:
+                c_name, cx, cy = closest_corner
+                if c_name != suppressed_corner:
+                    active_snap_corner = c_name
+                    snap_anchor_x = pt_curr.x
+                    snap_anchor_y = pt_curr.y
+                    new_x = cx
+                    new_y = cy
+                else:
+                    new_x = raw_x
+                    new_y = raw_y
+            else:
+                # Fuera de la zona de atracción, rearmar si el usuario se alejó
+                if suppressed_corner is not None and min_dist > snap_radius + 15:
+                    suppressed_corner = None
+                new_x = raw_x
+                new_y = raw_y
+
+        if new_x != current_x or new_y != current_y:
+            current_x = new_x
+            current_y = new_y
+            ctypes.windll.user32.SetWindowPos(
+                hwnd, HWND_TOPMOST, new_x, new_y, win_w, win_h,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW
+            )
+        time.sleep(0.008)
+
+    session_mini_state["x"] = current_x
+    session_mini_state["y"] = current_y
+    session_mini_state["has_custom_position"] = True
+    _is_dragging_mini = False
+    _last_drag_mini_time = time.time()
+
+    if hasattr(dock_window, 'native') and dock_window.native:
+        from System.Drawing import Point
+        from System import Action
+        form = dock_window.native
+        def _sync_loc():
+            try:
+                form.MinimumSize = Size(0, 0)
+                form.Location = Point(current_x, current_y)
+            except Exception:
+                pass
+        if form.InvokeRequired:
+            form.Invoke(Action(_sync_loc))
+        else:
+            _sync_loc()
+
+# ==============================================================================
+# API PYWEBVIEW COMPARTIDA
+# ==============================================================================
+class AkaiApi:
+    def close_all(self):
+        """Cierre de emergencia inmediato de todos los procesos y ventanas (RF-31)."""
+        print("[Backend] Cierre de emergencia invocado (Escape). Finalizando Akai...")
+        global _drag_cancelled, pending_fast_path_intent, awaiting_shutdown_confirmation
+        _drag_cancelled = True
+        pending_fast_path_intent = None
+        awaiting_shutdown_confirmation = False
+        try:
+            if audio_engine_instance:
+                audio_engine_instance.stop()
+        except Exception:
+            pass
+
+        try:
+            if daemon_instance and backend_async_loop.loop.is_running():
+                backend_async_loop.run_sync(daemon_instance.stop(), timeout=1.5)
+        except Exception:
+            pass
+        os._exit(0)
+
+    def close_window(self):
+        self.close_all()
+
+    def open_file_or_url(self, target_path: str) -> bool:
+        """Abre un archivo, carpeta o URL en la aplicación predeterminada de Windows (RF-OS)."""
+        if not target_path:
+            return False
+        print(f"[Backend] Solicitud para abrir archivo/URL: {target_path}")
+        logging.info(f"Solicitud para abrir archivo/URL: {target_path}")
+        try:
+            clean_path = target_path.strip()
+            if clean_path.startswith("file:///"):
+                clean_path = clean_path[8:]
+            elif clean_path.startswith("file://"):
+                clean_path = clean_path[7:]
+            clean_path = urllib.parse.unquote(clean_path)
+            clean_path = os.path.normpath(clean_path)
+
+            if os.path.exists(clean_path):
+                os.startfile(clean_path)
+                return True
+            elif target_path.startswith("http://") or target_path.startswith("https://"):
+                import webbrowser
+                webbrowser.open(target_path)
+                return True
+            else:
+                os.startfile(clean_path)
+                return True
+        except Exception as e:
+            print(f"[Backend] Error abriendo '{target_path}': {e}")
+            logging.error(f"Error abriendo '{target_path}': {e}")
+            return False
+
+    def expand_to_large(self):
+        """Transición de Previsualizador Compacto a Ventana Grande (RF-12)."""
+        global is_expanded_open
+        is_expanded_open = True
+        print("[Backend] Expandiendo a Ventana Grande Desplegada...")
+
+        # 1. En dock_window, ocultar la columna izquierda compacta y recortar región de clic a la derecha
+        dock_window.evaluate_js("if(typeof window.clearSplitView === 'function') window.clearSplitView();")
+        set_dock_hit_region(has_left_module=False)
+
+        # 2. Restaurar posición y tamaño de expanded_window según memoria de sesión (en píxeles físicos)
+        exp_hwnd = get_hwnd(expanded_window)
+        scale = get_window_scale(expanded_window)
+        if session_expanded_state["has_custom_geometry"] and exp_hwnd:
+            exp_x = session_expanded_state["x"]
+            exp_y = session_expanded_state["y"]
+            exp_w = session_expanded_state["width"]
+            exp_h = session_expanded_state["height"]
+        else:
+            exp_x, exp_y, exp_w, exp_h = get_default_expanded_physical_geometry(scale)
+            session_expanded_state["x"] = exp_x
+            session_expanded_state["y"] = exp_y
+            session_expanded_state["width"] = exp_w
+            session_expanded_state["height"] = exp_h
+
+        if exp_hwnd:
+            ctypes.windll.user32.SetWindowPos(exp_hwnd, HWND_TOPMOST, exp_x, exp_y, exp_w, exp_h, SWP_NOACTIVATE | SWP_SHOWWINDOW)
+
+        if current_left_module_html:
+            html_safe = json.dumps(current_left_module_html)
+            expanded_window.evaluate_js(f"if(typeof window.updateExpandedContent === 'function') window.updateExpandedContent({html_safe});")
+
+        set_window_visible(expanded_window, True)
+        expanded_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
+
+    def collapse_to_dock(self):
+        """Retorno de Ventana Grande a Previsualizador Compacto en el Dock (RF-17)."""
+        global is_expanded_open
+        is_expanded_open = False
+        print("[Backend] Colapsando Ventana Grande a Dock Compacto...")
+
+        # 1. Guardar coordenadas físicas actuales de expanded_window en memoria de sesión
+        exp_hwnd = get_hwnd(expanded_window)
+        if exp_hwnd:
+            rect = RECT()
+            if ctypes.windll.user32.GetWindowRect(exp_hwnd, ctypes.byref(rect)):
+                session_expanded_state["x"] = rect.left
+                session_expanded_state["y"] = rect.top
+                session_expanded_state["width"] = rect.right - rect.left
+                session_expanded_state["height"] = rect.bottom - rect.top
+                session_expanded_state["has_custom_geometry"] = True
+
+        set_window_visible(expanded_window, False)
+
+        # 2. Restaurar Previsualizador Izquierdo en dock_window si hay contenido activo
+        if current_left_module_html:
+            set_dock_hit_region(has_left_module=True)
+            html_safe = json.dumps(current_left_module_html)
+            dock_window.evaluate_js(f"if(typeof window.setSplitView === 'function') window.setSplitView({html_safe});")
+        else:
+            set_dock_hit_region(has_left_module=False)
+
+    def start_drag_expanded(self):
+        """Inicia el hilo ligero de arrastre Win32 para la Ventana Grande (RF-15)."""
+        threading.Thread(target=_drag_expanded_thread, daemon=True).start()
+
+    def start_resize_expanded(self, direction: str):
+        """Inicia el hilo ligero de redimensionamiento Win32 para la Ventana Grande (RF-16)."""
+        threading.Thread(target=lambda: _resize_expanded_thread(direction), daemon=True).start()
+
+    def on_tts_finished(self, audio_type: str = "final"):
+        """Notificación de fin de locución emitida por el frontend (RF-8, RF-9, RF-10, RNF-4)."""
+        global last_espera_respuesta, ack_audio_playing, ack_finished_event
+        global current_reasoning_mode, awaiting_reasoning_confirmation
+        print(f"[Backend] Locución TTS culminada. Tipo: '{audio_type}'. Espera respuesta: {last_espera_respuesta} | Modo: {current_reasoning_mode}")
+        if audio_type == "ack":
+            ack_audio_playing = False
+            if ack_finished_event and backend_async_loop.loop.is_running():
+                backend_async_loop.loop.call_soon_threadsafe(ack_finished_event.set)
+        elif audio_type == "final":
+            if audio_engine_instance:
+                audio_engine_instance.is_processing_locked = False
+            if current_reasoning_mode == "HIGH":
+                if last_espera_respuesta:
+                    awaiting_reasoning_confirmation = True
+                    print("[Backend] Modo High: espera respuesta activa. Activando awaiting_reasoning_confirmation...")
+                    if tray_manager_instance:
+                        tray_manager_instance.update_status("LISTENING")
+                    if audio_engine_instance:
+                        audio_engine_instance.trigger_auto_mic()
+                else:
+                    print("[Backend] Modo High: tarea de paso único finalizada. Revirtiendo a LOW en segundo plano con --continue (Bias a Base)...")
+                    current_reasoning_mode = "LOW"
+                    awaiting_reasoning_confirmation = False
+                    set_deep_focus_ui(False)
+                    if daemon_instance and backend_async_loop.loop.is_running():
+                        backend_async_loop.submit(daemon_instance.switch_reasoning_mode("LOW"))
+                    if tray_manager_instance:
+                        tray_manager_instance.update_status("STANDBY" if is_standby else "LISTENING")
+            else:
+                if last_espera_respuesta and audio_engine_instance:
+                    if tray_manager_instance:
+                        tray_manager_instance.update_status("LISTENING")
+                    audio_engine_instance.trigger_auto_mic()
+                else:
+                    if tray_manager_instance:
+                        tray_manager_instance.update_status("STANDBY" if is_standby else "LISTENING")
+        elif audio_type == "startup":
+            def _auto_standby_after_greeting():
+                time.sleep(1.0)
+                print("[Backend] Saludo de inicio culminado. Ocultando Dock y pasando a Standby...")
+                if dock_window:
+                    dock_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
+            threading.Thread(target=_auto_standby_after_greeting, daemon=True).start()
+        elif audio_type == "onboarding":
+            if audio_engine_instance:
+                audio_engine_instance.is_processing_locked = False
+            if is_standby:
+                return
+            if last_espera_respuesta and audio_engine_instance:
+                if tray_manager_instance:
+                    tray_manager_instance.update_status("LISTENING")
+                audio_engine_instance.trigger_auto_mic()
+            elif tray_manager_instance:
+                tray_manager_instance.update_status("LISTENING")
+
+    def minimize_to_mini(self):
+        """Contrae el Dock a Modo Mini-Visualizador Low-Poly (88 × 88 px) (RF-15)."""
+        global is_minimized, is_expanded_open
+        print("[Backend] Minimizando a Modo Mini-Visualizador (88x88)...")
+        if tray_manager_instance:
+            tray_manager_instance.update_status("MINI_MODE")
+        is_minimized = True
+        if is_expanded_open:
+            is_expanded_open = False
+            set_window_visible(expanded_window, False)
+        if dock_window:
+            dock_window.evaluate_js("if(typeof window.enterMiniMode === 'function') window.enterMiniMode();")
+        set_dock_geometry_mode(has_left_module=False)
+
+    def start_drag_mini(self):
+        """Inicia el hilo Win32 a 120Hz para arrastre fluido del Mini-Visualizador (RF-20)."""
+        threading.Thread(target=_drag_mini_thread, daemon=True).start()
+
+    def restore_from_mini(self):
+        """Restaura el Dock Normal exclusivamente en su Posición Oficial sobre el reloj (RF-22, RF-25)."""
+        global is_minimized, _is_dragging_mini, _last_drag_mini_time
+        if _is_dragging_mini or (time.time() - _last_drag_mini_time < 0.35):
+            print("[Backend] Ignorando restore_from_mini accidental durante o inmediatamente tras arrastre.")
+            return
+        print("[Backend] Restaurando de Modo Mini a Dock Normal en Posición Oficial...")
+        is_minimized = False
+        if dock_window:
+            dock_window.evaluate_js("if(typeof window.exitMiniMode === 'function') window.exitMiniMode();")
+
+        has_left = bool(current_left_module_html)
+        if has_left and dock_window:
+            html_safe = json.dumps(current_left_module_html)
+            dock_window.evaluate_js(f"if(typeof window.setSplitView === 'function') window.setSplitView({html_safe});")
+
+        set_dock_geometry_mode(has_left_module=has_left)
+        if tray_manager_instance:
+            tray_manager_instance.update_status("LISTENING" if not is_standby else "STANDBY")
+
+    def request_standby(self):
+        """Solicita el paso inmediato a Standby desde la UI (ej. botón de cierre 'X')."""
+        global _drag_cancelled, is_minimized, is_standby, global_interaction_id, ack_audio_playing
+        print("[Backend] Solicitud de Standby manual recibida desde UI.")
+        logging.info("Solicitud de Standby manual recibida desde UI.")
+
+        # Invalidar inmediatamente cualquier procesamiento en curso (Groq, Gemini, TTS)
+        global_interaction_id += 1
+        is_standby = True
+        ack_audio_playing = False
+
+        global current_reasoning_mode, awaiting_reasoning_confirmation, awaiting_shutdown_confirmation, pending_fast_path_intent
+        current_reasoning_mode = "LOW"
+        awaiting_reasoning_confirmation = False
+        awaiting_shutdown_confirmation = False
+        pending_fast_path_intent = None
+        set_deep_focus_ui(False)
+
+        if audio_engine_instance:
+            audio_engine_instance.is_processing_locked = False
+
+        # Cancelar inmediatamente cualquier tarea activa en vuelo (HF-010)
+        if current_command_task and not current_command_task.done():
+            try:
+                current_command_task.cancel()
+            except Exception:
+                pass
+
+        if daemon_instance and backend_async_loop.loop.is_running():
+            if daemon_instance.current_reasoning_mode != "LOW":
+                backend_async_loop.submit(daemon_instance.switch_reasoning_mode("LOW"))
+
+        if dock_window:
+            dock_window.evaluate_js("if(typeof window.stopAkaiVoice === 'function') window.stopAkaiVoice();")
+        if expanded_window:
+            expanded_window.evaluate_js("if(typeof window.stopAkaiVoice === 'function') window.stopAkaiVoice();")
+
+        if audio_engine_instance:
+            audio_engine_instance.abort_recording()
+        if tray_manager_instance:
+            tray_manager_instance.update_status("STANDBY")
+
+        is_minimized = False
+        _drag_cancelled = True
+        if dock_window:
+            dock_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
+        if is_expanded_open and expanded_window:
+            expanded_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
+
+    def standby_completed(self):
+        """Notificación de que la animación de colapso a la barra de tareas concluyó."""
+        global is_standby, is_expanded_open, global_interaction_id, ack_audio_playing
+        global pending_fast_path_intent, awaiting_shutdown_confirmation
+        print("[Backend] Dock contraído a la barra de tareas. Pasando a Standby.")
+        logging.info("Dock contraído a la barra de tareas. Pasando a Standby.")
+
+        global_interaction_id += 1
+        is_standby = True
+        is_expanded_open = False
+        ack_audio_playing = False
+        pending_fast_path_intent = None
+        awaiting_shutdown_confirmation = False
+
+        if current_command_task and not current_command_task.done():
+            try:
+                current_command_task.cancel()
+            except Exception:
+                pass
+
+        if audio_engine_instance:
+            audio_engine_instance.abort_recording()
+        if tray_manager_instance:
+            tray_manager_instance.update_status("STANDBY")
+        # PRESERVACIÓN DE CONTENIDO: current_left_module_html NO se borra en Standby.
+        # Permanece en memoria para que reemerja intacto cuando el usuario vuelva a llamar a Akai.
+        try:
+            if dock_window:
+                set_window_visible(dock_window, False)
+            if expanded_window:
+                set_window_visible(expanded_window, False)
+                expanded_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
+        except Exception as e:
+            print(f"[Backend] Error ocultando ventanas en standby: {e}")
+
+# ==============================================================================
+# MANEJADORES DE CICLO DE VIDA Y EVENTOS DE VOZ
+# ==============================================================================
+def on_wake_word_detected() -> bool:
+    global global_interaction_id, is_standby, ack_audio_playing, ack_finished_event
+    if onboarding_pending or _onboarding_in_progress:
+        print("[Backend] Wake Word interceptado con onboarding pendiente -> Iniciando presentación de bienvenida...")
+        if not _onboarding_in_progress:
+            threading.Thread(target=_run_onboarding_presentation, daemon=True).start()
+        return True
+
+    global_interaction_id += 1
+    ack_audio_playing = False
+    if ack_finished_event and backend_async_loop.loop.is_running():
+        backend_async_loop.loop.call_soon_threadsafe(ack_finished_event.set)
+
+    print("[Backend] ¡Wake Word detectado! Despertando UI...")
+    if instant_ack_speaker and backend_async_loop.loop.is_running():
+        backend_async_loop.submit(instant_ack_speaker.warmup())
+    if tray_manager_instance:
+        tray_manager_instance.update_status("LISTENING")
+
+    # Detener audio de Akai si estaba en reproducción (Barge-in, TC-31)
+    if dock_window:
+        dock_window.evaluate_js("if(typeof window.stopAkaiVoice === 'function') window.stopAkaiVoice();")
+
+    # Si estaba en Standby, emerger desde la barra de tareas preservando el estado minimizado o módulo izquierdo
+    if is_standby:
+        is_standby = False
+        if is_minimized:
+            # RF-15b: Despertar directamente en Modo Mini-Visualizador en su posición de sesión
+            if dock_window:
+                dock_window.evaluate_js("if(typeof window.enterMiniMode === 'function') window.enterMiniMode();")
+            set_dock_geometry_mode(has_left_module=False)
+            set_window_visible(dock_window, True)
+            if dock_window:
+                dock_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
+        else:
+            has_left = (current_left_module_html is not None and not is_expanded_open)
+            if has_left:
+                html_safe = json.dumps(current_left_module_html)
+                dock_window.evaluate_js(f"if(typeof window.setSplitView === 'function') window.setSplitView({html_safe});")
+            else:
+                dock_window.evaluate_js("if(typeof window.clearSplitView === 'function') window.clearSplitView();")
+            set_dock_hit_region(has_left_module=has_left)
+            set_window_visible(dock_window, True)
+            dock_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
+
+    # Pasar al estado de escucha activa (RF-22)
+    if dock_window:
+        dock_window.evaluate_js("if(typeof window.setListening === 'function') window.setListening();")
+    return False
+
+def is_standby_command(texto: str) -> bool:
+    """
+    Determina con alta precisión si una locución es un comando verbal de Standby (RF-30).
+    Aplica una guarda estricta de longitud, depuración de muletillas de cortesía
+    ('por favor', 'gracias', 'ya', 'porfa') y coincidencia sobre un conjunto cerrado de
+    frases e intenciones directas para evitar falsos positivos cuando verbos comunes
+    ('salir', 'cerrar', 'cancelar', 'duerme') se usan dentro de conversaciones casuales.
+    """
+    if not texto:
+        return False
+
+    raw_clean = re.sub(r'[^\w\s]', '', texto.strip().lower())
+    raw_words = raw_clean.split()
+
+    # Guarda 1: Comandos de reposo con o sin cortesías nunca superan 7 palabras
+    if not raw_words or len(raw_words) > 7:
+        return False
+
+    # Depuración de muletillas de cortesía y negaciones previas comunes (HF-010)
+    fillers = [
+        r'\bpor favor\b', r'\bporfa\b', r'\bpor favorcito\b',
+        r'\bgracias\b', r'\bmuchas gracias\b',
+        r'\bno no\b', r'\bno\b',
+        r'\bya\b', r'\bbueno\b', r'\bok\b', r'\bokay\b',
+        r'\bpuedes\b', r'\bpodrías\b', r'\bpodrias\b'
+    ]
+    core_text = raw_clean
+    for pattern in fillers:
+        core_text = re.sub(pattern, '', core_text)
+
+    core_words = core_text.split()
+    if not core_words or len(core_words) > 5:
+        return False
+
+    clean_phrase = ' '.join(core_words)
+
+    # Frases exactas de reposo reconocidas (1 a 5 palabras núcleo)
+    exact_standby_phrases = {
+        # Modos directos
+        'stand by', 'standby', 'modo de espera', 'modo espera', 'modo reposo', 'modo descanso', 'entra en reposo',
+        'a reposo', 'reposo', 'en reposo', 'entra en modo de espera', 'entra a modo de espera',
+        'ponte en modo de espera', 'ponte en espera', 'ponte en reposo',
+        # Descanso y sueño
+        'descansa', 'descansar', 'a dormir', 'vete a dormir', 've a dormir', 'dormir', 'dormirte', 'duérmete', 'duermete', 'duerme',
+        # Cierre y despedida
+        'hasta luego', 'adiós', 'adios', 'chao', 'chau', 'nos vemos',
+        # Acciones de ocultamiento
+        'ocúltate', 'ocultate', 'ocultarte', 'escóndete', 'escondete', 'esconderte', 'esconde',
+        'ciérrate', 'cierrate', 'ciérrete', 'cierrete', 'cerrarte', 'apágate', 'apagate', 'apagarte',
+        # Acciones monosilábicas o directas individuales
+        'salir', 'cierra', 'cerrar', 'cancela', 'cancelar', 'cierra la ventana', 'cierra ventana',
+        # Combinaciones explícitas con invocación 'akai'
+        'cierra akai', 'cerrar akai', 'apágate akai', 'apagate akai',
+        'descansa akai', 'descansar akai', 'duérmete akai', 'duermete akai',
+        'ocúltate akai', 'ocultate akai', 'cancela akai', 'cancelar akai'
+    }
+
+    if clean_phrase in exact_standby_phrases:
+        return True
+
+    # Comandos prefijados o sufijados con el nombre del asistente (ej. 'akai descansa')
+    if core_words[0] == 'akai' and ' '.join(core_words[1:]) in exact_standby_phrases:
+        return True
+    if core_words[-1] == 'akai' and ' '.join(core_words[:-1]) in exact_standby_phrases:
+        return True
+
+    return False
+
+
+def _dispatch_fast_path_result(
+    fp_result: FastPathResult,
+    user_display_text: str,
+    current_id: int,
+    audio: Optional[AudioEngine],
+) -> None:
+    """Despacha localmente (< 150 ms) una respuesta FastPathResult vía Vivienne sin tocar la nube."""
+    global last_espera_respuesta, current_command_task, pending_fast_path_intent
+    print(
+        f"[Backend] Fast-Path Router resolvió localmente (< 150 ms): "
+        f"voz='{fp_result.voz}' | orbe='{fp_result.texto_orbe}' | action='{fp_result.action}'"
+    )
+    if tray_manager_instance:
+        tray_manager_instance.update_status("SPEAKING")
+    if dock_window:
+        texto_safe = json.dumps(user_display_text)
+        dock_window.evaluate_js(f"if(typeof window.setProcessing === 'function') window.setProcessing({texto_safe});")
+
+    last_espera_respuesta = fp_result.espera_respuesta
+    espera_str = "true" if fp_result.espera_respuesta else "false"
+    orbe_safe = json.dumps(sanitize_orb_text(fp_result.texto_orbe))
+
+    async def execute_fast_path() -> None:
+        global pending_fast_path_intent
+        try:
+            # Síntesis local in-memory con Vivienne (< 100 ms)
+            audio_bytes = await synthesize_speech_bytes(fp_result.voz, rate="+0%")
+            b64_audio = base64.b64encode(audio_bytes).decode("utf-8") if audio_bytes else ""
+
+            if global_interaction_id != current_id:
+                if fp_result.action in TRUNCATED_CLARIFY_ACTIONS:
+                    pending_fast_path_intent = None
+                return
+
+            # Liberar candado al iniciar locución final si no espera respuesta (RF-25)
+            if audio:
+                audio.is_processing_locked = False
+
+            b64_safe = json.dumps(b64_audio)
+
+            if dock_window:
+                dock_window.evaluate_js(
+                    f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({b64_safe}, {orbe_safe}, null, {espera_str}, 'final');"
+                )
+            elif fp_result.action in TRUNCATED_CLARIFY_ACTIONS:
+                pending_fast_path_intent = None
+        except Exception as ex:
+            print(f"[Backend] Error en despacho Fast-Path: {ex}")
+            logging.error(f"[FastPath] Error en despacho local: {ex}")
+            if fp_result.action in TRUNCATED_CLARIFY_ACTIONS:
+                pending_fast_path_intent = None
+        finally:
+            if audio:
+                audio.is_processing_locked = False
+
+    current_command_task = backend_async_loop.submit(execute_fast_path())
+
+
+def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngine):
+    global global_interaction_id, current_left_module_html, last_espera_respuesta, _drag_cancelled
+    global ack_audio_playing, ack_finished_event, instant_ack_speaker
+    global current_reasoning_mode, awaiting_reasoning_confirmation, awaiting_shutdown_confirmation, current_command_task
+    global fast_path_router, cached_acks_manager, pending_fast_path_intent
+
+    # Candado de inmunidad de Wake Word activo inmediatamente (RF-23, RF-24)
+    if audio:
+        audio.is_processing_locked = True
+
+    global_interaction_id += 1
+    current_id = global_interaction_id
+    ack_audio_playing = False
+
+    print(f"[Backend] Comando recibido (#{current_id}): '{texto}'")
+
+    # Cancelación verbal explícita durante aclaración Fast-Path pendiente (prioritaria sobre Standby parcial como 'cancela')
+    if pending_fast_path_intent and fast_path_router and fast_path_router.is_clarification_cancellation(texto):
+        print(f"[Backend] Cancelación verbal de aclaración pendiente ({pending_fast_path_intent}): '{texto.strip()}'")
+        pending_fast_path_intent = None
+        cancel_result = fast_path_router.build_cancellation_result()
+        _dispatch_fast_path_result(cancel_result, texto, current_id, audio)
+        return
+
+    if is_standby_command(texto):
+        print(f"[Backend] Comando verbal de Standby detectado: '{texto.strip()}'")
+        if audio:
+            audio.is_processing_locked = False
+        current_reasoning_mode = "LOW"
+        awaiting_reasoning_confirmation = False
+        awaiting_shutdown_confirmation = False
+        pending_fast_path_intent = None
+        set_deep_focus_ui(False)
+        if current_command_task and not current_command_task.done():
+            try:
+                current_command_task.cancel()
+            except Exception:
+                pass
+        if daemon and backend_async_loop.loop.is_running():
+            if daemon.current_reasoning_mode != "LOW":
+                backend_async_loop.submit(daemon.switch_reasoning_mode("LOW"))
+        if dock_window:
+            dock_window.evaluate_js("if(typeof window.stopAkaiVoice === 'function') window.stopAkaiVoice();")
+        if is_expanded_open and expanded_window:
+            expanded_window.evaluate_js("if(typeof window.stopAkaiVoice === 'function') window.stopAkaiVoice();")
+        if audio_engine_instance:
+            audio_engine_instance.abort_recording()
+        if tray_manager_instance:
+            tray_manager_instance.update_status("STANDBY")
+        _drag_cancelled = True
+        if dock_window:
+            dock_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
+        if is_expanded_open and expanded_window:
+            expanded_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
+        return
+
+    # Caso 0: Confirmación verbal de apagado de equipo
+    if awaiting_shutdown_confirmation:
+        awaiting_shutdown_confirmation = False
+        pending_fast_path_intent = None
+        clean_ans = normalize_text(texto)
+        print(f"[Backend] Respuesta recibida ante confirmación de apagado: '{texto}' (clean='{clean_ans}')")
+
+        # Verificar intención afirmativa
+        is_aff = any(w in clean_ans for w in [
+            "si", "apaga", "apagala", "apagar", "apagarla", "confirmo", "confirmar",
+            "dale", "hazlo", "adelante", "procede", "seguro", "claro", "por favor"
+        ]) and not any(w in clean_ans for w in ["no", "cancela", "cancelar", "dejalo", "espera", "detente"])
+
+        if is_aff:
+            print("[Backend] Confirmación de apagado AFIRMATIVA. Programando apagado de Windows y cierre autónomo de Akai...")
+            profile = get_user_profile()
+            name_suffix = f", {profile.name}" if profile.name else ""
+            voz_despedida = f"Entendido, apagando el equipo. Hasta luego{name_suffix}."
+            texto_orbe_despedida = "Apagando equipo"
+            if tray_manager_instance:
+                tray_manager_instance.update_status("SPEAKING")
+            if dock_window:
+                dock_window.evaluate_js(f"if(typeof window.setProcessing === 'function') window.setProcessing({json.dumps(texto)});")
+
+            async def execute_shutdown_sequence():
+                nonlocal current_id
+                try:
+                    # 1. Programar apagado nativo de Windows para dentro de 10 segundos
+                    subprocess.run(
+                        ["shutdown.exe", "/s", "/t", "10"],
+                        capture_output=True,
+                        creationflags=0x08000000
+                    )
+                    # 2. Sintetizar y reproducir locución final de despedida
+                    audio_bytes = await synthesize_speech_bytes(voz_despedida, rate="+0%")
+                    b64_audio = base64.b64encode(audio_bytes).decode('utf-8') if audio_bytes else ""
+                    if dock_window:
+                        dock_window.evaluate_js(
+                            f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({json.dumps(b64_audio)}, {json.dumps(texto_orbe_despedida)}, null, false, 'final');"
+                        )
+                    # 3. Esperar 4.5 segundos para que concluya la locución
+                    await asyncio.sleep(4.5)
+                    # 4. Cierre autónomo y limpio de Akai antes del apagado de Windows
+                    print("[Backend] Cerrando Akai ordenadamente antes de que Windows finalice sesión...")
+                    if daemon and daemon.process:
+                        daemon.stop()
+                    if dock_window:
+                        dock_window.destroy()
+                    os._exit(0)
+                except Exception as ex:
+                    print(f"[Backend] Error en secuencia de apagado: {ex}")
+                    logging.error(f"[Backend] Error en secuencia de apagado: {ex}")
+                    os._exit(0)
+
+            current_command_task = backend_async_loop.submit(execute_shutdown_sequence())
+            return
+        else:
+            print("[Backend] Confirmación de apagado NEGATIVA o cancelada. Cancelando acción...")
+            voz_cancela = "De acuerdo, cancelando el apagado."
+            texto_orbe_cancela = "Apagado cancelado"
+            if tray_manager_instance:
+                tray_manager_instance.update_status("SPEAKING")
+
+            async def execute_cancel_shutdown():
+                nonlocal current_id
+                try:
+                    audio_bytes = await synthesize_speech_bytes(voz_cancela, rate="+0%")
+                    b64_audio = base64.b64encode(audio_bytes).decode('utf-8') if audio_bytes else ""
+                    if dock_window:
+                        dock_window.evaluate_js(
+                            f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({json.dumps(b64_audio)}, {json.dumps(texto_orbe_cancela)}, null, false, 'final');"
+                        )
+                except Exception as ex:
+                    print(f"[Backend] Error en cancelación de apagado: {ex}")
+                finally:
+                    if audio:
+                        audio.is_processing_locked = False
+
+            current_command_task = backend_async_loop.submit(execute_cancel_shutdown())
+            return
+
+    # Caso A: Turno multi-paso esperando confirmación de razonamiento avanzado (RF-11, RF-12)
+    if awaiting_reasoning_confirmation:
+        pending_fast_path_intent = None
+        is_aff, sub_cmd = is_affirmative_confirmation(texto)
+        if is_aff:
+            print(f"[Backend] Confirmación afirmativa de razonamiento recibida: sub_cmd='{sub_cmd}'")
+            awaiting_reasoning_confirmation = False
+            current_reasoning_mode = "HIGH"
+            texto = sub_cmd if sub_cmd else "Continúa con el siguiente paso de la tarea con razonamiento avanzado."
+        else:
+            print("[Backend] Respuesta no afirmativa o negativa ante confirmación. Revirtiendo a modo LOW (Bias a Base)...")
+            awaiting_reasoning_confirmation = False
+            current_reasoning_mode = "LOW"
+            set_deep_focus_ui(False)
+            if daemon and backend_async_loop.loop.is_running():
+                backend_async_loop.submit(daemon.switch_reasoning_mode("LOW"))
+
+            clean_t = unicodedata.normalize('NFKD', texto).encode('ASCII', 'ignore').decode('utf-8').strip().lower()
+            if clean_t in NEGATIVE_KEYWORDS or any(neg in clean_t for neg in ['no', 'dejalo ahi', 'asi esta bien', 'para']):
+                print("[Backend] Usuario declinó continuar razonamiento avanzado. Pasando a Standby.")
+                if audio:
+                    audio.is_processing_locked = False
+                if audio_engine_instance:
+                    audio_engine_instance.abort_recording()
+                if tray_manager_instance:
+                    tray_manager_instance.update_status("STANDBY")
+                if dock_window:
+                    dock_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
+                return
+            # Si era otra orden diferente (ej. "abre la calculadora"), continúa hacia el despacho en LOW
+
+    # --------------------------------------------------------------------------
+    # FAST-PATH ROUTER LOCAL DETERMINISTA (< 150 ms) Y ACLARACIÓN EFÍMERA (Spec 018 / 019)
+    # --------------------------------------------------------------------------
+    if fast_path_router:
+        if pending_fast_path_intent:
+            active_pending = pending_fast_path_intent
+            # Garantía estricta de 1 solo reintento mecánico (RF-17): limpiar de inmediato antes de resolver
+            pending_fast_path_intent = None
+            fp_result, escalated_text = fast_path_router.resolve_clarification(active_pending, texto)
+            if fp_result is not None:
+                if fp_result.action == "prompt_shutdown":
+                    awaiting_shutdown_confirmation = True
+                _dispatch_fast_path_result(fp_result, texto, current_id, audio)
+                return
+            if escalated_text:
+                print(f"[Backend] Aclaración ({active_pending}) escalada a Deep Brain con contexto: '{escalated_text}'")
+                texto = escalated_text
+        else:
+            fp_result = fast_path_router.evaluate_and_execute(texto, allow_truncated=True)
+            if fp_result is not None:
+                if fp_result.action in TRUNCATED_CLARIFY_ACTIONS:
+                    pending_fast_path_intent = fp_result.action
+                elif fp_result.action == "prompt_shutdown":
+                    awaiting_shutdown_confirmation = True
+                _dispatch_fast_path_result(fp_result, texto, current_id, audio)
+                return
+
+    # Caso B: Turno normal - evaluar si solicita elevar a razonamiento avanzado (RF-1, RF-2)
+    if detect_reasoning_intent(texto):
+        print(f"[Backend] Intención de Razonamiento Avanzado detectada: '{texto}'")
+        current_reasoning_mode = "HIGH"
+        set_deep_focus_ui(True)
+        if tray_manager_instance:
+            tray_manager_instance.update_status("REASONING_HIGH")
+
+    # Actualizar estado a Pensando / Procesando en UI (RF-3)
+    if tray_manager_instance and current_reasoning_mode != "HIGH":
+        tray_manager_instance.update_status("THINKING")
+    if dock_window:
+        texto_safe = json.dumps(texto)
+        dock_window.evaluate_js(f"if(typeof window.setProcessing === 'function') window.setProcessing({texto_safe});")
+
+    async def execute_action():
+        nonlocal current_id
+        global current_left_module_html, last_espera_respuesta, ack_audio_playing, ack_finished_event
+        global current_reasoning_mode
+
+        is_reasoning_run = (current_reasoning_mode == "HIGH")
+        reasoning_fallback_occurred = False
+
+        # ----------------------------------------------------------------------
+        # TRACK A: Banco de Instant ACKs en RAM (< 20 ms) (RF-16, RF-17, RF-19)
+        # ----------------------------------------------------------------------
+        if cached_acks_manager:
+            ack_text, ack_b64 = cached_acks_manager.select_ack(texto, is_reasoning_high=is_reasoning_run)
+            if ack_b64 and dock_window and global_interaction_id == current_id:
+                print(f"[Backend] Despachando Instant ACK de RAM en < 20 ms (#{current_id}): '{ack_text}'")
+                ack_audio_playing = True
+                b64_safe = json.dumps(ack_b64)
+                ack_orb_label = "[Razonamiento Avanzado]" if is_reasoning_run else ack_text
+                ack_text_safe = json.dumps(ack_orb_label)
+                dock_window.evaluate_js(
+                    f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({b64_safe}, {ack_text_safe}, null, false, 'ack');"
+                )
+                if tray_manager_instance:
+                    tray_manager_instance.update_status("REASONING_HIGH" if is_reasoning_run else "SPEAKING")
+
+        async def generate_tts(text_to_speak: str):
+            return await synthesize_speech_bytes(text_to_speak, rate="+0%")
+
+        # ----------------------------------------------------------------------
+        # TRACK B: Vía Analítica - Deep Brain (Gemini en agy.exe)
+        # ----------------------------------------------------------------------
+        try:
+            # Si se activó razonamiento avanzado y el demonio aún no está en HIGH, conmutar concurrentemente
+            if is_reasoning_run and daemon.current_reasoning_mode != "HIGH":
+                print(f"[Backend] Conmutando demonio a HIGH concurrentemente...")
+                switched = await daemon.switch_reasoning_mode("HIGH")
+                if not switched:
+                    print("[Backend] Conmutación a HIGH abortada por watchdog/error. Sincronizando UI y estado a modo base LOW...")
+                    reasoning_fallback_occurred = True
+                    current_reasoning_mode = "LOW"
+                    is_reasoning_run = False
+                    set_deep_focus_ui(False)
+                    if tray_manager_instance:
+                        tray_manager_instance.update_status("SPEAKING" if ack_audio_playing else "THINKING")
+
+            def stream_callback(status_label: str):
+                if dock_window and global_interaction_id == current_id:
+                    status_safe = json.dumps(status_label)
+                    dock_window.evaluate_js(f"if(typeof window.setStreamingStatus === 'function') window.setStreamingStatus({status_safe});")
+
+            # Inferencia profunda y uso de herramientas (es.exe, PowerShell, LTM)
+            response = await daemon.send_instruction(texto, on_stream_callback=stream_callback)
+
+            if global_interaction_id != current_id:
+                print(f"[Backend] Interacción #{current_id} descartada por nueva orden durante Deep Brain.")
+                return
+
+            voz = response.get("voz", "")
+            if reasoning_fallback_occurred and voz:
+                voz = f"El modo avanzado no respondió a tiempo, así que lo resolví con el modelo base. {voz}"
+            texto_orbe = sanitize_orb_text(response.get("texto_orbe", "").strip())
+            modulo_izquierdo = response.get("modulo_izquierdo")
+            espera = response.get("espera_respuesta", False)
+            recovered = response.get("recovered", False)
+            last_espera_respuesta = espera
+
+            print(f"[Backend] Deep Brain Response (#{current_id}): voz='{voz[:60]}...' | orbe='{texto_orbe}' | split={bool(modulo_izquierdo)} | espera={espera}")
+
+            if recovered and dock_window:
+                dock_window.evaluate_js("if(typeof window.setRecoveryStatus === 'function') window.setRecoveryStatus('[Restableciendo núcleo...]');")
+
+            html_rendered = None
+            if modulo_izquierdo:
+                html_rendered = parse_markdown_to_html(modulo_izquierdo)
+                current_left_module_html = html_rendered
+
+            # Síntesis TTS en memoria de la respuesta definitiva
+            audio_bytes = await generate_tts(voz)
+            b64_audio = ""
+            if audio_bytes:
+                b64_audio = base64.b64encode(audio_bytes).decode('utf-8')
+
+            if global_interaction_id != current_id:
+                print(f"[Backend] Interacción #{current_id} descartada antes de reproducir audio final.")
+                return
+
+            # Liberar candado de Wake Word al iniciar locución final de Gemini (RF-25)
+            if audio:
+                audio.is_processing_locked = False
+
+            print(f"[Backend] Despachando locución final de Gemini (#{current_id}): '{texto_orbe}'")
+            if tray_manager_instance:
+                if is_reasoning_run:
+                    tray_manager_instance.update_status("REASONING_HIGH")
+                else:
+                    tray_manager_instance.update_status("SPEAKING")
+
+            # Coordinación visual según estado (Mini-Visualizador, Ventana Grande o Dock Normal)
+            # visualizer.js ejecuta el ducking de 120 ms automáticamente sobre el acuse de RAM si aún suena
+            if is_minimized:
+                if current_left_module_html and dock_window:
+                    html_safe = json.dumps(current_left_module_html)
+                    dock_window.evaluate_js(f"if(typeof window.setSplitView === 'function') window.setSplitView({html_safe});")
+                b64_safe = json.dumps(b64_audio)
+                orbe_safe = json.dumps(texto_orbe)
+                dock_window.evaluate_js(f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({b64_safe}, {orbe_safe}, null, {str(espera).lower()}, 'final');")
+
+            elif is_expanded_open:
+                if modulo_izquierdo and html_rendered:
+                    expanded_window.evaluate_js(f"if(typeof window.updateExpandedContent === 'function') window.updateExpandedContent({json.dumps(html_rendered)});")
+                set_dock_hit_region(has_left_module=False)
+
+                b64_safe = json.dumps(b64_audio)
+                orbe_safe = json.dumps(texto_orbe)
+                dock_window.evaluate_js(f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({b64_safe}, {orbe_safe}, null, {str(espera).lower()}, 'final');")
+
+            else:
+                if current_left_module_html:
+                    set_dock_hit_region(has_left_module=True)
+                    b64_safe = json.dumps(b64_audio)
+                    orbe_safe = json.dumps(texto_orbe)
+                    html_safe = json.dumps(current_left_module_html)
+                    dock_window.evaluate_js(f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({b64_safe}, {orbe_safe}, {html_safe}, {str(espera).lower()}, 'final');")
+                else:
+                    set_dock_hit_region(has_left_module=False)
+                    dock_window.evaluate_js("if(typeof window.clearSplitView === 'function') window.clearSplitView();")
+                    b64_safe = json.dumps(b64_audio)
+                    orbe_safe = json.dumps(texto_orbe)
+                    dock_window.evaluate_js(f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({b64_safe}, {orbe_safe}, null, {str(espera).lower()}, 'final');")
+
+        except Exception as ex:
+            print(f"[Backend] Excepción en Deep Brain: {ex}")
+            logging.error(f"[DeepBrain] Excepción en ejecución: {ex}")
+        finally:
+            if audio:
+                audio.is_processing_locked = False
+
+    current_command_task = backend_async_loop.submit(execute_action())
+
+is_audio_fallback: bool = False
+audio_fallback_reason: str = ""
+fallback_voice_announced: bool = False
+
+def announce_fallback_voice():
+    """Sintetiza y emite anuncio auditivo explícito comunicando el estado de contingencia al usuario (Spec 010)."""
+    global fallback_voice_announced, is_standby
+    if fallback_voice_announced:
+        return
+    fallback_voice_announced = True
+
+    async def _speak():
+        try:
+            text = "Atención: Modo de contingencia activo. El archivo de palabra clave no fue encontrado. Respondiendo a la palabra clave Alexa."
+            buffer = await synthesize_speech_bytes(text)
+            if buffer and dock_window:
+                b64 = base64.b64encode(buffer).decode('utf-8')
+                is_standby = False
+                set_window_visible(dock_window, True)
+                dock_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
+                dock_window.evaluate_js(
+                    f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({json.dumps(b64)}, 'Modo contingencia [Alexa]', null, false, 'final');"
+                )
+        except Exception as e:
+            logging.error(f"[Core] Error emitiendo locución de contingencia: {e}")
+
+    if backend_async_loop and backend_async_loop.loop.is_running():
+        backend_async_loop.submit(_speak())
+
+def on_audio_fallback(is_fallback: bool, reason: str):
+    global is_audio_fallback, audio_fallback_reason
+    is_audio_fallback = is_fallback
+    audio_fallback_reason = reason
+    if is_fallback:
+        print(f"[Backend] Estado de contingencia Wake Word activo: {reason}")
+    if dock_window:
+        js = f"if(typeof window.setFallbackStatus === 'function') window.setFallbackStatus({json.dumps(is_fallback)}, {json.dumps(reason)});"
+        dock_window.evaluate_js(js)
+        if is_fallback:
+            announce_fallback_voice()
+
+def on_timeout():
+    global current_reasoning_mode, awaiting_reasoning_confirmation, awaiting_shutdown_confirmation, pending_fast_path_intent
+    print("[Backend] Timeout de micrófono detectado.")
+    pending_fast_path_intent = None
+    awaiting_shutdown_confirmation = False
+    if current_reasoning_mode == "HIGH" or awaiting_reasoning_confirmation:
+        print("[Backend] Timeout en modo razonamiento extendido. Revirtiendo a modo base LOW (Bias a Base)...")
+        current_reasoning_mode = "LOW"
+        awaiting_reasoning_confirmation = False
+        set_deep_focus_ui(False)
+        if daemon_instance and backend_async_loop.loop.is_running():
+            backend_async_loop.submit(daemon_instance.switch_reasoning_mode("LOW"))
+        if tray_manager_instance:
+            tray_manager_instance.update_status("STANDBY")
+    elif tray_manager_instance:
+        tray_manager_instance.update_status("STANDBY" if is_standby else "LISTENING")
+    if dock_window:
+        dock_window.evaluate_js("if(typeof window.setTimeoutFeedback === 'function') window.setTimeoutFeedback();")
+
+def on_audio_processing():
+    print("[Backend] Transcripción de audio en curso...")
+    if tray_manager_instance:
+        tray_manager_instance.update_status("THINKING")
+    if dock_window:
+        dock_window.evaluate_js("if(typeof window.setProcessing === 'function') window.setProcessing('PROCESANDO AUDIO...');")
+
+# ==============================================================================
+# CONTROL DE CICLO DE VIDA, SYSTEM TRAY Y ARRANQUE NATIVO
+# ==============================================================================
+async def synthesize_speech_bytes(text_to_speak: str, rate: str = "+0%") -> bytes | None:
+    """Sintetiza locución TTS en memoria con la jerarquía de contingencia oficial: Vivienne -> Catalina -> Dalia."""
+    if not text_to_speak:
+        return None
+    import edge_tts
+    ensure_edge_tts_patched()
+    for idx, (voice_id, voice_label) in enumerate(VOICE_CASCADE):
+        try:
+            communicate = edge_tts.Communicate(
+                text_to_speak,
+                voice=voice_id,
+                pitch="+0Hz",
+                rate=rate,
+                volume="+0%"
+            )
+            b = bytearray()
+            async for chunk in communicate.stream():
+                if chunk["type"] == "audio":
+                    b.extend(chunk["data"])
+            if len(b) > 0:
+                if idx > 0:
+                    logging.warning(
+                        f"[Core] TTS sintetizado con éxito usando voz de contingencia: {voice_label} ({voice_id})"
+                    )
+                return bytes(b)
+        except Exception as e:
+            logging.warning(
+                f"[Core] Error en síntesis TTS con {voice_label} ({voice_id}): {e}. Probando siguiente voz en cascada..."
+            )
+            await asyncio.sleep(0.15)
+
+    logging.error("[Core] Error crítico: Todas las voces en la cadena de contingencia fallaron para la locución.")
+    return None
+
+def _wait_for_internet_connection(timeout_seconds: float = 2.0) -> bool:
+    """Verifica rápidamente la conexión a Internet tras iniciar Windows (<150ms si está online)."""
+    import socket
+    start = time.time()
+    targets = [("1.1.1.1", 53), ("8.8.8.8", 53), ("www.google.com", 80)]
+    while time.time() - start < timeout_seconds:
+        for host, port in targets:
+            try:
+                s = socket.create_connection((host, port), timeout=0.3)
+                s.close()
+                return True
+            except OSError:
+                pass
+        time.sleep(0.2)
+    return False
+
+def build_onboarding_payload() -> Dict[str, Any]:
+    """
+    Genera localmente el guión determinista y la tarjeta visual de bienvenida en primera ejecución
+    (0 tokens LLM, < 1 ms, contrato estricto de 4 campos JSON, 0 tablas GFM y 0 LaTeX).
+    """
+    voz = (
+        "Hola, soy Akai, tu asistente ultraligera para Windows. "
+        "Puedo abrir aplicaciones, buscar archivos locales, resolver dudas rápidas o con razonamiento avanzado, "
+        "recordar tus preferencias y automatizar tareas. "
+        "Cuando me necesites, solo di: Oye Akai. "
+        "Para empezar, ¿cómo te llamas o en qué te ayudo hoy?"
+    )
+    texto_orbe = sanitize_orb_text("¡Hola! Soy Akai")
+    modulo_izquierdo = (
+        "### ✨ Hola, soy Akai\n"
+        "[1] **Control y Búsqueda**\n"
+        "• Apps, archivos y métricas.\n"
+        "[2] **Memoria e Inteligencia**\n"
+        "• Recuerdos y análisis.\n"
+        "[3] **Invocación por Voz**\n"
+        "• Di **\"Oye Akai\"** para hablar."
+    )
+    return {
+        "voz": voz,
+        "texto_orbe": texto_orbe,
+        "modulo_izquierdo": modulo_izquierdo,
+        "espera_respuesta": True,
+    }
+
+
+def _run_onboarding_presentation() -> None:
+    """
+    Ejecuta la Presentación de Bienvenida de primera ejecución (Spec 020 RF-17..RF-22).
+    Aplica la Regla Anti-Glitch ante ausencia de red o fallo TTS y sella
+    `onboarding_completed: true` en `config.json` exclusivamente tras confirmar despacho.
+    """
+    global onboarding_pending, _onboarding_in_progress
+    global is_standby, is_minimized, current_left_module_html, last_espera_respuesta
+
+    with _onboarding_lock:
+        if not onboarding_pending or _onboarding_in_progress:
+            return
+        _onboarding_in_progress = True
+
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    dispatched_successfully = False
+    try:
+        logging.info("[Onboarding] Iniciando presentación de bienvenida de primera ejecución...")
+        has_internet = _wait_for_internet_connection(timeout_seconds=2.0)
+        if not has_internet:
+            logging.warning(
+                "[Onboarding] Sin conexión a internet; aplicando regla anti-glitch en STANDBY (onboarding_completed=False)."
+            )
+            return
+
+        payload = build_onboarding_payload()
+        voz = payload["voz"]
+        texto_orbe = sanitize_orb_text(payload["texto_orbe"])
+        html_rendered = parse_markdown_to_html(payload["modulo_izquierdo"])
+
+        for _ in range(20):
+            if backend_async_loop.loop.is_running():
+                break
+            time.sleep(0.05)
+
+        b64_audio: Optional[str] = None
+        if backend_async_loop.loop.is_running():
+            try:
+                future_tts = asyncio.run_coroutine_threadsafe(
+                    synthesize_speech_bytes(voz, rate="+0%"),
+                    backend_async_loop.loop,
+                )
+                audio_bytes = future_tts.result(timeout=25.0)
+                if audio_bytes:
+                    b64_audio = base64.b64encode(audio_bytes).decode("utf-8")
+            except Exception as tts_err:
+                logging.warning(f"[Onboarding] Error en síntesis TTS de bienvenida ({type(tts_err).__name__}): {tts_err}")
+
+        if not b64_audio:
+            logging.warning(
+                "[Onboarding] Cascada TTS sin audio válido; aplicando regla anti-glitch en STANDBY (onboarding_completed=False)."
+            )
+            return
+
+        if not _dock_loaded_event.wait(timeout=8.0) or not dock_window:
+            logging.warning("[Onboarding] dock_window/DOM no disponible tras espera; manteniendo STANDBY.")
+            return
+
+        if audio_engine_instance:
+            audio_engine_instance.is_processing_locked = True
+
+        onboarding_pending = False
+        is_standby = False
+        is_minimized = False
+        current_left_module_html = html_rendered
+        last_espera_respuesta = True
+
+        set_dock_hit_region(has_left_module=True)
+        set_window_visible(dock_window, True)
+        if tray_manager_instance:
+            tray_manager_instance.update_status("SPEAKING")
+
+        dock_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
+        dock_window.evaluate_js(
+            f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice("
+            f"{json.dumps(b64_audio)}, {json.dumps(texto_orbe)}, "
+            f"{json.dumps(html_rendered)}, true, 'onboarding');"
+        )
+        dispatched_successfully = True
+        mark_onboarding_completed(repo_root=repo_root)
+        logging.info("[Onboarding] Presentación de bienvenida despachada y onboarding_completed sellado.")
+    except Exception as exc:
+        logging.error(f"[Onboarding] Error durante la presentación de bienvenida: {exc}")
+        if not dispatched_successfully:
+            onboarding_pending = True
+            is_standby = True
+            last_espera_respuesta = False
+            if audio_engine_instance:
+                audio_engine_instance.is_processing_locked = False
+            if tray_manager_instance:
+                tray_manager_instance.update_status("STANDBY")
+            if dock_window:
+                try:
+                    set_window_visible(dock_window, False)
+                except Exception:
+                    pass
+    finally:
+        _onboarding_in_progress = False
+
+
+def _run_startup_greeting(delay_seconds: float = 0.0):
+    """Ejecuta el saludo orgánico dinámico de inicio de sistema en segundo plano."""
+    try:
+        # Arranque instantáneo (sin espera artificial si delay_seconds es 0)
+        if delay_seconds > 0:
+            time.sleep(delay_seconds)
+        print("[Backend] Preparando saludo de inicio con Windows...")
+        logging.info("[Core] Preparando saludo de inicio de sesión con Windows...")
+
+        # Sondeo rápido de conexión a Internet (inmediato si ya está conectado)
+        has_internet = _wait_for_internet_connection(timeout_seconds=2.0)
+        logging.info(f"[Core] Estado de conexión a internet para inicio: {has_internet}")
+
+        now = datetime.now()
+        hour = now.hour
+
+        # Calibración de franjas horarias solicitadas por el usuario:
+        # 5:00 a 11:59 -> buenos días
+        # 12:00 a 18:59 -> buenas tardes
+        # 19:00 a 4:59 -> buenas noches
+        if 5 <= hour < 12:
+            saludo_horario = "buenos días"
+        elif 12 <= hour < 19:
+            saludo_horario = "buenas tardes"
+        else:
+            saludo_horario = "buenas noches"
+
+        dias_es = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+        dia_sem = dias_es[now.weekday()]
+        hora_str = now.strftime("%I:%M %p").lstrip('0')
+
+        repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        profile = get_user_profile(repo_root=repo_root)
+        nombre_usuario = profile.name
+        name_suffix = f", {nombre_usuario}" if nombre_usuario else ""
+        saludo_cap = saludo_horario.capitalize()
+
+        text_to_speak = None
+        texto_orbe = f"{saludo_cap}{name_suffix}"
+
+        # 1. Contingencia REAL sin red en el arranque (solo si el sondeo arrojó false)
+        if not has_internet:
+            logging.warning("[Core] Sin conexión a internet confirmada tras 15s de sondeo. Activando contingencia de red pendiente.")
+            if nombre_usuario:
+                text_to_speak = (
+                    f"Sistema activado, {nombre_usuario}, pero la conexión a internet sigue pendiente. "
+                    "Permaneceré en reposo hasta que haya conexión."
+                )
+            else:
+                text_to_speak = (
+                    "Sistema activado, pero la conexión a internet sigue pendiente. "
+                    "Permaneceré en reposo hasta que haya conexión."
+                )
+            texto_orbe = "Conexión pendiente"
+        else:
+            # 2. Conexión confirmada: Saludo rápido determinista (< 100 ms) con hora y clima dinámico (Spec 020)
+            try:
+                tiempo_natural = get_current_time_natural()
+                hora_locucion = tiempo_natural.voz
+                weather_info = (
+                    fetch_local_weather(profile.location_text, repo_root=repo_root)
+                    if profile.location_text
+                    else None
+                )
+
+                if weather_info is not None:
+                    temp, clima_desc, display_city = weather_info
+                    temp_int = int(round(temp))
+                    temp_words = number_to_spanish_words(temp_int)
+                    greetings_pool = [
+                        f"{saludo_cap}{name_suffix}. {hora_locucion} En {display_city} tenemos {temp_words} grados con {clima_desc}. Que tengas una excelente jornada, ya estoy lista para lo que necesites.",
+                        f"{saludo_cap}{name_suffix}. Hoy es {dia_sem}, {hora_locucion.lower()} Tenemos {temp_words} grados y {clima_desc} en {display_city}. Lista para acompañarte hoy.",
+                        f"{saludo_cap}{name_suffix}. {hora_locucion} El clima actual en {display_city} es de {temp_words} grados con {clima_desc}. Deseo que tengas una sesión muy productiva, aquí estoy para lo que me pidas.",
+                        f"{saludo_cap}{name_suffix}. Ya son {hora_locucion.replace('Son ', '').replace('Es ', '').rstrip('.')} en {display_city}, con {temp_words} grados y {clima_desc}. Todo el sistema está listo y a tu disposición.",
+                        f"{saludo_cap}{name_suffix}. {hora_locucion} En {display_city} tenemos {temp_words} grados con {clima_desc}. Espero que tengas un gran día, dime en qué te colaboro.",
+                    ]
+                    text_to_speak = random.choice(greetings_pool)
+                else:
+                    greetings_no_weather = [
+                        f"{saludo_cap}{name_suffix}. {hora_locucion} Ya estoy lista para lo que necesites.",
+                        f"{saludo_cap}{name_suffix}. Hoy es {dia_sem}, {hora_locucion.lower()} Lista para acompañarte hoy.",
+                        f"{saludo_cap}{name_suffix}. {hora_locucion} Todo el sistema está listo y a tu disposición.",
+                    ]
+                    text_to_speak = random.choice(greetings_no_weather)
+
+                texto_orbe = sanitize_ack_orb_text(f"{saludo_cap}{name_suffix}")
+                logging.info(f"[Core] Saludo de inicio rápido generado localmente (< 100 ms): '{text_to_speak}'")
+            except Exception as e_greet:
+                logging.warning(f"[Core] Error generando saludo local: {e_greet}")
+                text_to_speak = f"{saludo_cap}{name_suffix}. Hoy es {dia_sem}, {hora_str}. Lista para lo que necesites."
+                texto_orbe = sanitize_ack_orb_text(f"{saludo_cap}{name_suffix}")
+
+        b64_audio = None
+        if backend_async_loop.loop.is_running():
+            try:
+                logging.info(f"[Core] Sintetizando locución de saludo ('{text_to_speak[:50]}...') vía TTS...")
+                future_tts = asyncio.run_coroutine_threadsafe(synthesize_speech_bytes(text_to_speak), backend_async_loop.loop)
+                # Timeout generoso de 25.0s para Edge-TTS durante el arranque de Windows
+                audio_bytes = future_tts.result(timeout=25.0)
+                if audio_bytes:
+                    b64_audio = base64.b64encode(audio_bytes).decode('utf-8')
+                    logging.info(f"[Core] Audio TTS de saludo sintetizado con éxito ({len(audio_bytes)} bytes)")
+                else:
+                    logging.warning("[Core] synthesize_speech_bytes retornó None")
+            except Exception as e_tts:
+                print(f"[Backend] Error en síntesis de saludo de inicio: {e_tts}")
+                logging.error(f"[Core] Error en síntesis de saludo de inicio ({type(e_tts).__name__}): {e_tts}")
+
+        # REGLA ZERO-BLOATWARE / ANTI-GLITCH: Si no hay audio sintetizado, permanecer silenciosamente en Standby
+        if not b64_audio:
+            logging.warning("[Core] Saludo de inicio no tiene audio sintetizado. Permaneciendo en Standby para no mostrar dock vacío.")
+            return
+
+        global is_standby
+        is_standby = False
+
+        # Asegurar que dock_window esté disponible si la síntesis concluyó antes de que PyWebView inicialice el loop
+        wait_dock_loops = 0
+        while not dock_window and wait_dock_loops < 40:
+            time.sleep(0.1)
+            wait_dock_loops += 1
+
+        if not dock_window:
+            logging.warning("[Core] dock_window no disponible tras espera; cancelando saludo.")
+            return
+
+        set_window_visible(dock_window, True)
+        if tray_manager_instance:
+            tray_manager_instance.update_status("SPEAKING")
+
+        dock_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
+        dock_window.evaluate_js(
+            f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({json.dumps(b64_audio)}, {json.dumps(texto_orbe)}, null, false, 'startup');"
+        )
+    except Exception as e:
+        print(f"[Backend] Error en saludo de inicio (retornando a Standby): {e}")
+        if dock_window:
+            dock_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
+
+def wake_up_to_listening():
+    """Despierta a Akai inmediatamente a modo LISTENING desplegando el Dock y activando el micrófono."""
+    if onboarding_pending or _onboarding_in_progress:
+        print("[Backend] Primera activación detectada con onboarding pendiente -> Iniciando presentación de bienvenida...")
+        if not _onboarding_in_progress:
+            threading.Thread(target=_run_onboarding_presentation, daemon=True).start()
+        return
+
+    print("[Backend] Despertar a LISTENING solicitado (vía Tray/IPC/CLI)...")
+    if tray_manager_instance:
+        tray_manager_instance.update_status("LISTENING")
+
+    if audio_engine_instance:
+        audio_engine_instance.trigger_auto_mic()
+    else:
+        on_wake_word_detected()
+
+def restart_akai():
+    """Ejecuta un reinicio completo en caliente de Akai."""
+    print("[Backend] Reiniciando Akai en caliente...")
+    if tray_manager_instance:
+        tray_manager_instance.update_status("STANDBY")
+
+    # 1. Detener servicios existentes
+    try:
+        if audio_engine_instance:
+            audio_engine_instance.stop()
+    except Exception:
+        pass
+
+    try:
+        if daemon_instance and backend_async_loop.loop.is_running():
+            backend_async_loop.run_sync(daemon_instance.stop(), timeout=1.5)
+        backend_async_loop.stop()
+    except Exception:
+        pass
+    try:
+        if tray_manager_instance:
+            tray_manager_instance.stop()
+    except Exception:
+        pass
+    try:
+        if single_instance_manager:
+            single_instance_manager.release()
+    except Exception:
+        pass
+
+    # 2. Lanzar nueva instancia desacoplada
+    try:
+        core_path = os.path.abspath(__file__)
+        repo_root = os.path.dirname(os.path.dirname(os.path.dirname(core_path)))
+        python_dir = os.path.dirname(sys.executable)
+        pythonw_cand = os.path.join(python_dir, "pythonw.exe")
+        target_py = pythonw_cand if os.path.exists(pythonw_cand) else sys.executable
+        CREATE_NO_WINDOW = 0x08000000
+
+        subprocess.Popen(
+            [target_py, core_path, "--standby"],
+            cwd=repo_root,
+            creationflags=CREATE_NO_WINDOW
+        )
+    except Exception as e:
+        print(f"[Backend] Error lanzando nuevo proceso en reinicio: {e}")
+
+    # 3. Salir del proceso actual
+    _close_windows_and_exit()
+
+def exit_akai():
+    """Ejecuta el apagado ordenado y completo de Akai."""
+    print("[Backend] Apagando Akai limpiamente...")
+    try:
+        if audio_engine_instance:
+            audio_engine_instance.stop()
+    except Exception:
+        pass
+
+    try:
+        if daemon_instance and backend_async_loop.loop.is_running():
+            backend_async_loop.run_sync(daemon_instance.stop(), timeout=1.5)
+        backend_async_loop.stop()
+    except Exception:
+        pass
+    try:
+        if tray_manager_instance:
+            tray_manager_instance.stop()
+    except Exception:
+        pass
+    try:
+        if single_instance_manager:
+            single_instance_manager.release()
+    except Exception:
+        pass
+
+    _close_windows_and_exit()
+
+def _close_windows_and_exit():
+    try:
+        if dock_window:
+            dock_window.destroy()
+    except Exception:
+        pass
+    try:
+        if expanded_window:
+            expanded_window.destroy()
+    except Exception:
+        pass
+    import os
+    os._exit(0)
+
+# ==============================================================================
+# ENTRADA PRINCIPAL (MAIN)
+# ==============================================================================
+def main():
+    global daemon_instance, audio_engine_instance, search_engine_instance, instant_ack_speaker
+    global dock_window, expanded_window, tray_manager_instance, single_instance_manager
+    global is_standby, fast_path_router, cached_acks_manager, onboarding_pending
+
+    parser = argparse.ArgumentParser(description="Akai OS Assistant")
+    parser.add_argument("--startup", action="store_true", help="Inicia Akai silenciosamente en reposo (STANDBY)")
+    parser.add_argument("--standby", action="store_true", help="Inicia Akai en reposo (STANDBY)")
+    parser.add_argument("--wake", action="store_true", help="Despierta Akai inmediatamente en modo LISTENING")
+    parser.add_argument("--test-greeting", action="store_true", help="Prueba inmediata del saludo de inicio con logs en vivo")
+    cli_args, _ = parser.parse_known_args()
+
+    start_in_wake_mode = cli_args.wake or (not cli_args.startup and not cli_args.standby and not cli_args.test_greeting)
+
+    # 1. Instancia Única principal (Mutex ya adquirido tempranamente con latencia cero)
+    single_instance_manager = _early_sim
+    single_instance_manager.start_listener(on_wake_callback=wake_up_to_listening)
+
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    repo_root = os.path.abspath(os.path.join(current_dir, '..', '..'))
+
+    # Auto-Bootstrap temprano y Sondeo Pre-Bootstrap (< 20 ms) antes de instanciar servicios (Spec 020)
+    bootstrap_result = run_bootstrap(repo_root=repo_root)
+    onboarding_pending = bootstrap_result.is_first_run
+    _dock_loaded_event.clear()
+    logging.info(
+        f"[Bootstrap] Completado en {bootstrap_result.elapsed_ms:.2f} ms | "
+        f"is_first_run={bootstrap_result.is_first_run} | created={bootstrap_result.created_files} | "
+        f"migrated={bootstrap_result.migrated_files} | recovered={bootstrap_result.recovered_files}"
+    )
+
+    icon_path = os.path.join(repo_root, 'assets', 'akai.ico')
+    frontend_dir = os.path.join(current_dir, '..', 'frontend')
+    dock_html_path = os.path.join(frontend_dir, 'index.html')
+    expanded_html_path = os.path.join(frontend_dir, 'expanded.html')
+
+    # 2. Inicializar e Iniciar System Tray
+    tray_manager_instance = TrayManager(
+        icon_path=icon_path,
+        on_wake_cb=wake_up_to_listening,
+        on_restart_cb=restart_akai,
+        on_exit_cb=exit_akai
+    )
+    tray_manager_instance.start()
+
+    api = AkaiApi()
+    se = SearchEngine()
+    search_engine_instance = se
+    ltm = LtmManager()
+    daemon = AntigravityDaemon()
+    daemon_instance = daemon
+    instant_ack_speaker = InstantAckSpeaker()
+    fast_path_router = FastPathRouter()
+    cached_acks_manager = CachedAcksManager()
+    cached_acks_manager.load_to_ram()
+
+    # Iniciar bucle asíncrono y demonio Antigravity
+    backend_async_loop.start()
+    backend_async_loop.submit(daemon.start())
+    backend_async_loop.submit(cached_acks_manager.ensure_catalog_synthesized())
+
+    # Geometría inicial (en píxeles lógicos 96-DPI; pywebview aplica el factor DPI automáticamente)
+    dock_x, dock_y, dock_w, dock_h = get_dock_geometry(has_left_module=False)
+    exp_x, exp_y, exp_w, exp_h = get_default_expanded_geometry()
+
+    # Ventana 1: Dock Compacto (Esquina inferior derecha sobre reloj de Windows)
+    dock_window = webview.create_window(
+        title='Akai OS Assistant - Dock',
+        url=dock_html_path,
+        js_api=api,
+        x=dock_x,
+        y=dock_y,
+        width=dock_w,
+        height=dock_h,
+        frameless=True,
+        on_top=True,
+        transparent=True,
+        easy_drag=False,
+        background_color='#000000',
+        min_size=(10, 10),
+        hidden=False  # Opacity=0.0 en before_show evita que edgechromium.on_navigation_start la muestre en Standby
+    )
+
+    # Ventana 2: Ventana Grande Desplegada (Flotante desacoplada con memoria espacial)
+    expanded_window = webview.create_window(
+        title='Akai OS Assistant - Expanded',
+        url=expanded_html_path,
+        js_api=api,
+        x=exp_x,
+        y=exp_y,
+        width=exp_w,
+        height=exp_h,
+        frameless=True,
+        on_top=True,
+        transparent=True,
+        easy_drag=False,
+        background_color='#000000',
+        hidden=False
+    )
+
+    # Garantizar arranque 100% invisible en Standby, supresión de barra de tareas e inyección de icono oficial
+    def on_dock_before_show():
+        try:
+            from System.Drawing import Size, Point, Color, Icon
+            from System.Windows.Forms import Application, UnhandledExceptionMode
+            from System.Threading import ThreadExceptionEventHandler
+            try:
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException)
+                Application.ThreadException += ThreadExceptionEventHandler(lambda s, e: None)
+            except Exception:
+                pass
+            scale = float(dock_window.native._scale)
+            x_phys, y_phys, w_phys, h_phys = get_dock_physical_geometry(False, scale)
+            dock_window.native.MinimumSize = Size(0, 0)
+            dock_window.native.Opacity = 0.0
+            dock_window.native.BackColor = Color.Black
+            if hasattr(dock_window.native, 'browser') and dock_window.native.browser and hasattr(dock_window.native.browser, 'webview'):
+                dock_window.native.browser.webview.DefaultBackgroundColor = Color.FromArgb(0, 0, 0, 0)
+            dock_window.native.Size = Size(w_phys, h_phys)
+            dock_window.native.Location = Point(x_phys, y_phys)
+            if os.path.exists(icon_path):
+                try:
+                    dock_window.native.Icon = Icon(icon_path)
+                except Exception:
+                    pass
+        except Exception as e:
+            print(f"[Backend] Error en on_dock_before_show: {e}")
+
+    def on_dock_loaded():
+        try:
+            hwnd = get_hwnd(dock_window)
+            configure_window_transparency(dock_window)
+            remove_from_taskbar(hwnd)
+            apply_win32_icon(hwnd, icon_path)
+            if is_standby:
+                set_window_visible(dock_window, False)
+            if is_audio_fallback and dock_window:
+                js = f"if(typeof window.setFallbackStatus === 'function') window.setFallbackStatus({json.dumps(is_audio_fallback)}, {json.dumps(audio_fallback_reason)});"
+                dock_window.evaluate_js(js)
+                announce_fallback_voice()
+        finally:
+            _dock_loaded_event.set()
+
+    def on_expanded_before_show():
+        try:
+            from System.Drawing import Size, Point, Color, Icon
+            scale = float(expanded_window.native._scale)
+            x_phys, y_phys, w_phys, h_phys = get_default_expanded_physical_geometry(scale)
+            expanded_window.native.Opacity = 0.0
+            expanded_window.native.BackColor = Color.Black
+            if hasattr(expanded_window.native, 'browser') and expanded_window.native.browser and hasattr(expanded_window.native.browser, 'webview'):
+                expanded_window.native.browser.webview.DefaultBackgroundColor = Color.FromArgb(0, 0, 0, 0)
+            expanded_window.native.Size = Size(w_phys, h_phys)
+            expanded_window.native.Location = Point(x_phys, y_phys)
+            if os.path.exists(icon_path):
+                try:
+                    expanded_window.native.Icon = Icon(icon_path)
+                except Exception:
+                    pass
+        except Exception as e:
+            print(f"[Backend] Error en on_expanded_before_show: {e}")
+
+    def on_expanded_loaded():
+        hwnd = get_hwnd(expanded_window)
+        configure_window_transparency(expanded_window)
+        remove_from_taskbar(hwnd)
+        apply_win32_icon(hwnd, icon_path)
+        if not is_expanded_open:
+            set_window_visible(expanded_window, False)
+
+    def on_closing():
+        print("[Backend] Ventanas cerrándose. Limpieza ordenada...")
+        try:
+            if daemon_instance and backend_async_loop.loop.is_running():
+                backend_async_loop.run_sync(daemon.stop(), timeout=2.0)
+        except Exception:
+            pass
+
+    dock_window.events.before_show += on_dock_before_show
+    dock_window.events.loaded += on_dock_loaded
+    dock_window.events.closing += on_closing
+
+    expanded_window.events.before_show += on_expanded_before_show
+    expanded_window.events.loaded += on_expanded_loaded
+    expanded_window.events.closing += on_closing
+
+    # Motor de reconocimiento de voz y Wake Word
+    audio = AudioEngine(
+        on_wake_word_callback=on_wake_word_detected,
+        on_command_callback=lambda txt: on_command_detected(txt, daemon, audio),
+        on_timeout_callback=on_timeout,
+        on_processing_callback=on_audio_processing,
+        on_fallback_status=on_audio_fallback
+    )
+    audio_engine_instance = audio
+    audio.start()
+
+    # Despacho inicial según modo CLI y estado de primera ejecución (Spec 020 RF-22)
+    if start_in_wake_mode:
+        if onboarding_pending:
+            is_standby = True
+            tray_manager_instance.update_status("STANDBY")
+            threading.Thread(target=_run_onboarding_presentation, daemon=True).start()
+        else:
+            def _deferred_wake():
+                time.sleep(1.0)
+                wake_up_to_listening()
+            threading.Thread(target=_deferred_wake, daemon=True).start()
+    else:
+        is_standby = True
+        tray_manager_instance.update_status("STANDBY")
+        if cli_args.startup or cli_args.test_greeting:
+            if onboarding_pending:
+                threading.Thread(target=_run_onboarding_presentation, daemon=True).start()
+            else:
+                threading.Thread(target=_run_startup_greeting, args=(0.0,), daemon=True).start()
+
+    print(f"[Backend] Iniciando Akai (Arquitectura Modular Doble Ventana PyWebView)...")
+    print(f"[Backend] Dock fijado en ({dock_x}, {dock_y}, {dock_w}x{dock_h}) sobre reloj de Windows.")
+    print(f"[Backend] Ventana Grande lista en ({exp_x}, {exp_y}, {exp_w}x{exp_h}).")
+    
+    webview.start(debug=False)
+
+    # Limpieza final al salir
+    print("[Backend] Finalizando servicios de Akai...")
+    try:
+        audio.stop()
+    except Exception:
+        pass
+
+    try:
+        if tray_manager_instance:
+            tray_manager_instance.stop()
+    except Exception:
+        pass
+    try:
+        if single_instance_manager:
+            single_instance_manager.release()
+    except Exception:
+        pass
+    try:
+        if daemon_instance and backend_async_loop.loop.is_running():
+            backend_async_loop.run_sync(daemon.stop(), timeout=2.0)
+        backend_async_loop.stop()
+    except Exception:
+        pass
+    print("[Backend] Akai cerrado completamente.")
+
+def _atexit_cleanup():
+    try:
+        if tray_manager_instance:
+            tray_manager_instance.stop()
+    except Exception:
+        pass
+    try:
+        if single_instance_manager:
+            single_instance_manager.release()
+    except Exception:
+        pass
+    try:
+        if daemon_instance and backend_async_loop.loop.is_running():
+            backend_async_loop.run_sync(daemon_instance.stop(), timeout=1.5)
+    except Exception:
+        pass
+
+if __name__ == '__main__':
+    atexit.register(_atexit_cleanup)
+    main()

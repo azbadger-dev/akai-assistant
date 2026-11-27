@@ -1,0 +1,607 @@
+# Akai OS Assistant - Roadmap y Planes Futuros
+
+Este documento contiene la visión arquitectónica a mediano y largo plazo para llevar a Akai al nivel de integración nativa de un asistente avanzado (tipo Gemini en Android), adaptado al entorno de escritorio Windows. Conforme estas ideas se transformen en Specs y sean implementadas, se eliminarán de este documento para mantenerlo actualizado como un "backlog de ideas de alto nivel".
+
+## 1. Futuros Hotfixes y Ajustes Técnicos Pendientes (Hotfix Backlog)
+
+> **Propósito:** Esta sección actúa como el inventario oficial de hotfixes, micro-ajustes y calibraciones quirúrgicas pendientes. Cuando se consulte qué hotfixes restan por abordar, este es el punto de referencia único de consulta.
+
+### 1.1. `[x]` HF-005: Cadena de Contingencia Vocal Resiliente (Vivienne -> Seraphina -> Catalina -> Dalia) (Completado)
+* **Problema resuelto:** Caídas ocasionales de red en Microsoft Edge-TTS conmutaban hacia la voz peninsular española (`es-ES-ElviraNeural`), provocando que Akai hablara con acento de España en lugar de mantener la voz oficial o neutra. Además, los errores no se persistían en `logs/akai.log` por usar `print()`.
+* **Solución implementada:** Se integró la jerarquía de 4 niveles acordada: `Vivienne` (Oficial) -> `Seraphina` (Respaldo 1: Multilingüe) -> `Catalina` (Respaldo 2: Chilena neutralizada) -> `Dalia` (Respaldo 3: Mexicana cálida), erradicando las voces peninsulares con 'c/z' e integrando logging estructurado (`logging.warning`) ante cualquier contingencia. Aislado en `hotfixes/HF-005-voice-contingency-cascade/hotfix.md`.
+
+### 1.2. `[x]` HF-006: Filtrado Estricto de Intención para Comandos Verbales de Standby (Completado)
+* **Problema resuelto:** Durante narraciones o consultas largas donde el usuario pronunciaba palabras o verbos comunes como *"salir"*, *"cerrar"*, *"cancelar"* o *"duerme"* dentro de un contexto casual (ej. *"...para poder salir de eso más rápido..."*), una búsqueda de subcadena ciega disparaba el apagado/colapso involuntario de Akai a Standby.
+* **Solución implementada:** Se implementó `is_standby_command(texto)` en `src/backend/core.py` con una guarda de longitud máxima estricta (≤ 4 palabras) y coincidencia exacta contra un conjunto cerrado de comandos (`"descansa"`, `"modo de espera"`, `"hasta luego"`, `"cierra"`, etc.) o invocaciones directas (`"akai descansa"`). Todo discurso extenso queda blindado contra falsos positivos. Aislado en `hotfixes/HF-006-standby-intent-filtering/hotfix.md`.
+
+### 1.3. `[x]` HF-007: Calibración de Posicionamiento Multi-Monitor, Márgenes Perimetrales y Snap Magnético en Modo Minimizado (Completado)
+
+* **Diagnóstico Técnico & Causa Raíz:**
+  1. **Reset al Monitor Principal:** Al minimizar a modo orbe/mini-widget (`88×88 px`), la función `get_mini_physical_geometry()` en `src/backend/core.py` valida la posición guardada en `session_mini_state["x"]` y `session_mini_state["y"]` utilizando `SPI_GETWORKAREA`. Dicha llamada Win32 retorna exclusivamente el área de trabajo del **monitor principal** (`left = 0, top = 0`). Cualquier coordenada correspondiente a un monitor secundario o superior (coordenadas fuera del rectángulo primario) es forzada por el clamping defensivo hacia adentro del monitor principal, haciendo que Akai olvide dónde lo dejó el usuario en su setup de 3 monitores.
+  2. **Disparidad de Límites Perimetrales:** Durante el arrastre Win32 en `start_mini_drag()`, el límite se calcula usando las métricas globales del escritorio virtual (`SM_CXVIRTUALSCREEN` / `SM_CYVIRTUALSCREEN`) sin respetar los márgenes de seguridad individuales ni la barra de tareas de los monitores alternos, permitiendo que el widget choque contra el borde o se desborde visualmente.
+
+* **Requisitos y Desglose de Implementación:**
+  1. **Detección Geométrica Multi-Monitor Nativa (Win32 API):**
+     * Sustituir la llamada ciega a `SPI_GETWORKAREA` por `MonitorFromPoint` o `EnumDisplayMonitors` junto con `GetMonitorInfoW` (`MONITORINFO.rcWork` y `rcMonitor`).
+     * Determinar dinámicamente en cuál de los 3 monitores se encuentra el centro del widget tanto durante el arrastre interactivo como al restaurar la posición en `get_mini_physical_geometry()`.
+  2. **Márgenes de Seguridad Uniformes en los 3 Monitores:**
+     * Replicar el margen de seguridad perimetral (`padding` defensivo contra bordes y barras de tareas secundarias) para que el mini-visualizador nunca quede incrustado ni cortado en el borde físico de ninguna de las 3 pantallas.
+  3. **Memoria Espacial Multi-Monitor Permanente en Sesión:**
+     * Al desplegar el Dock Compacto y volver a presionar minimizar (`—`), restaurar con exactitud matemática las coordenadas `(x, y)` en el monitor específico donde el usuario lo ubicó, aplicando el clamping contra el `rcWork` de ese monitor.
+  4. **Snap Magnético a las Esquinas (Magnetic Corner Snapping) con Histéresis:**
+     * **Zona de Atracción:** Definir un umbral de proximidad magnética (ej. 35 a 50 px de distancia de las 4 esquinas del monitor activo: Superior Izquierda, Superior Derecha, Inferior Izquierda, Inferior Derecha, considerando los márgenes de seguridad).
+     * **Adherencia Automática:** Cuando el usuario arrastre el orbe hacia una esquina y cruce el umbral, el widget debe "imantarse" suavemente a la posición de la esquina sin requerir precisión milimétrica manual.
+     * **Histéresis para Micro-Ajustes:** Si el usuario hace clic en el tirador para arrastrarlo y sacarlo de la esquina, el imán se desacopla inmediatamente permitiendo micro-movimientos libres, y no vuelve a atrapar el widget hasta que el cursor se haya alejado suficientemente de la zona de atracción y regrese de nuevo intencionalmente.
+
+
+### 1.4. [x] HF-008: Calibración Acústica de VAD para Captura Confiable de Comandos de Una Sola Palabra (Completado)
+* **Problema resuelto:** Comandos breves de una sola palabra (ej. *"ciérrate"*, *"descansa"*, *"salir"*) eran descartados por el motor STT o se quedaban esperando 10 segundos en silencio hasta agotar el timeout, obligando al usuario a usar muletillas forzadas (*"ciérrete por favor"*) como bypass empírico.
+* **Solución implementada:**
+  1. Se eliminó el bloqueo de 500 ms de `adjust_for_ambient_noise` al inicio de cada locución, trasladando la calibración acústica a una única ejecución en segundo plano durante el arranque de Akai (`_calibrate_ambient`).
+  2. Se redujo `phrase_threshold` de 0.3s a 0.1s en `speech_recognition`, permitiendo que vocablos breves (<300 ms) sean aceptados como frases legítimas en vez de ser descartados como ruido.
+  3. Se acotó el umbral de energía (`min(350.0, max(220.0, measured * 1.35))`) y se preservó `pause_threshold = 2.0` y `dynamic_energy_threshold = False`, garantizando cero cuelgues por siseo de ventiladores y pausas reflexivas naturales en relatos extensos. Aislado en `hotfixes/HF-008-vad-single-word-capture/hotfix.md`.
+
+
+### 1.5. [x] HF-009: Actualización General de Iconografía Oficial (akai-3-01.png) (Completado)
+* **Problema resuelto:** Actualización del diseño de logotipo oficial de Akai en todo el sistema (Tools, Core, Windows Shell, tareas, bandeja y ventanas) utilizando el nuevo raster de alta resolución entregado en `assets/akai-3-01.png` (4893×4893 px RGBA).
+* **Solución implementada:**
+  1. Se actualizó `tools/setup_system_integration.py` para priorizar `assets/akai-3-01.png` como fuente primaria de generación.
+  2. Se recompiló `assets/akai.ico` con las 6 capas multirresolución (256, 128, 64, 48, 32, 16 px) y se sincronizó `ssets/Akai-Logo.png.
+  3. Se re-instalaron los accesos directos en el Menú Inicio y Startup de Windows, sincronizando el nuevo isotipo en System Tray, Alt+Tab y Task Manager.
+
+
+### 1.6. `[x]` HF-013: Detección Automática de Idioma y Forzado de `xml:lang='es-ES'` en Síntesis Vocal Multilingüe (Completado)
+
+* **Diagnóstico Técnico & Causa Raíz:**
+  1. La voz oficial `fr-FR-VivienneMultilingualNeural` es un modelo con soporte multilingüe dinámico. Sin embargo, la función `edge_tts.communicate.mkssml` empaqueta por defecto todas las solicitudes con la cabecera `<speak ... xml:lang='en-US'>`.
+  2. Al recibir frases cotidianas en español que inician con palabras o nombres con fonética ambigua (ej. *"Listo, Fabricio"* o términos técnicos), el sintetizador aplica temporalmente fonología inglesa antes de estabilizar el resto de la frase en español, produciendo un acento anglosajón antiestético.
+
+* **Requisitos y Desglose de Implementación:**
+  1. **Regla por Defecto 'Español Primero' en Backend (`src/backend/core.py` e `instant_ack.py`):**
+     * Interceptar o configurar la generación SSML para inyectar `xml:lang='es-ES'` en el 100% de las síntesis por defecto.
+  2. **Detección Dinámica de Idioma sin Romper el Contrato JSON:**
+     * Antes de sintetizar (`synthesize_speech_bytes` y en el acuse acústico), analizar el texto saliente con una heurística ligera en Python (palabras clave / detector léxico rápido de la librería estándar, < 2 ms).
+     * Si el texto está predominantemente en inglés (ej. diálogo con A.Z.Badger o traducción solicitada), conmuta automáticamente a `xml:lang='en-US'`.
+     * De lo contrario, se preserva estrictamente `xml:lang='es-ES'`.
+  3. **Preservación de Términos Técnicos:**
+     * Si la frase está en español pero incluye términos en inglés (ej. *"hice un pull request en el repo"*), el motor mantiene la fonética base hispana sin distorsionar el saludo inicial. Aislado en `hotfixes/HF-013-multilingual-tts-lang-detection/hotfix.md`.
+
+
+### 1.7. `[x]` HF-014: Eliminación de Seraphina de la Cascada de Contingencia Vocal (Vivienne -> Catalina -> Dalia) (Completado)
+* **Problema resuelto:** Ante fallos ocasionales de Edge-TTS con `Vivienne`, el salto automático a `de-DE-SeraphinaMultilingualNeural` introducía un cambio fonético no deseado respecto a las voces hispanohablantes de contingencia.
+* **Solución implementada:** Se retiró definitivamente `de-DE-SeraphinaMultilingualNeural` de `VOICE_CASCADE` en `src/backend/instant_ack.py`, promoviendo `Catalina` a Respaldo 1 y `Dalia` a Respaldo 2, se eliminó la excepción `en-US` exclusiva de Seraphina en `ensure_edge_tts_patched()`, y se sincronizaron los docstrings en `src/backend/instant_ack.py` y `src/backend/core.py`. Aislado en `hotfixes/HF-014-remove-seraphina-voice-cascade/hotfix.md`.
+
+
+### 1.8. `[x]` HF-015: Actualización de Modelos del Cerebro de Akai — Base: Hydrogen High / Razonamiento Avanzado: Neon High (Completado — Spec 019)
+
+* **Contexto y Motivación:**
+  * Con el **Fast-Path Router Local (Spec 018)** interceptando comandos mecánicos (apertura de apps, iluminación Magic Home, hora/fecha, telemetría y saludo inicial) sin invocar al daemon de Antigravity, el consumo real de tokens en la nube se ha reducido drásticamente.
+  * Esto permite elevar el nivel cognitivo del cerebro diario de Akai para obtener mayor precisión y calidad en las tareas que sí llegan al LLM, reservando un modelo superior exclusivamente para consultas puntuales de razonamiento profundo sin comprometer la cuota.
+
+* **Cambio de Perfil de Modelos Objetivo:**
+  * **Modelo Base (Operación Estándar / Modo `LOW`):** Migrar de `gemini-3.8-flash-low` (`effort="low"`) a **Hydrogen High** (`gemini-4-hydrogen-high`, `effort="high"`).
+  * **Modelo de Razonamiento Avanzado (Modo `HIGH` / Deep Reasoning):** Migrar de `gemini-3.8-flash-high` (`effort="high"`) a **Neon High** (`gemini-4-neon-high`, `effort="high"`).
+
+* **Alcance Técnico y Puntos a Intervenir (≤ 2 archivos, flujo `/hotfix`):**
+  1. **Verificación de Identificadores Exactos en CLI:** Consultar `agy models` al iniciar la implementación para confirmar los IDs exactos de `--model` correspondientes a **Hydrogen High** (`gemini-4-hydrogen-high`) y **Neon High** (`gemini-4-neon-high`) y validar los flags `--effort`.
+  2. **Centralización de Perfiles en `src/backend/antigravity_daemon.py`:**
+     * Definir constantes explícitas para los perfiles base y avanzado (modelo + effort) y sustituir todas las referencias hardcodeadas de `gemini-3.8-flash-low` / `gemini-3.8-flash-high` en `__init__`, `_start_unlocked`, `switch_reasoning_mode` (incluyendo fallback ante timeout), `abort_in_flight` y el bloque `except asyncio.CancelledError` de `send_instruction`.
+  3. **Corrección Crítica de Clasificación de Modo (`current_reasoning_mode`):**
+     * Actualmente `_start_unlocked()` infiere `self.current_reasoning_mode = "HIGH" if effort.lower() == "high" else "LOW"`. Como ahora ambos perfiles usan `effort="high"`, derivar el modo desde `effort` habría roto la distinción entre `LOW` y `HIGH`. Se debe derivar el modo lógico (`LOW`/base vs `HIGH`/avanzado) explícitamente del perfil seleccionado y no del valor de `effort`.
+  4. **Validación E2E:** Verificar arranque en frío con Hydrogen High, conmutación dinámica a Neon High con `--continue` al solicitar razonamiento profundo, retorno automático al perfil base al finalizar y cumplimiento estricto del contrato JSON de 4 campos.
+
+
+### 1.9. `[x]` HF-016: Recuperación Mecánica Local ante Comandos Truncados en Fast-Path Router (Completado — Spec 019)
+
+* **Problema / Síntoma:**
+  * Cuando el audio del usuario o el transcriptor STT se corta antes de capturar el objeto o destino de un comando mecánico —resultando en frases truncadas como *"abre..."*, *"abre el..."*, *"pon el modo..."*, *"pon modo..."*, *"cambia la luz a..."*, *"enciende..."* o *"apaga..."*—, el **Fast-Path Router** no logra resolver la orden completa y delega la frase incompleta al LLM en la nube (`agy.exe`).
+  * Esto provoca un viaje innecesario de varios segundos hasta Gemini solo para que el modelo pregunte qué aplicación o modo quería el usuario, rompiendo la sensación de respuesta instantánea.
+
+* **Solución Propuesta (Resolución Local < 150 ms sin tocar la nube):**
+  1. **Detección de Intención Mecánica Incompleta (`src/backend/fast_path_router.py`):**
+     * Incorporar patrones regex para prefijos de intención mecánica sin argumento válido (ej. apertura de apps sin nombre de app, cambio de escena/modo sin nombre de escena, control de luces sin objetivo).
+  2. **Re-pregunta Mecánica Inmediata (`espera_respuesta: true`):**
+     * Emitir de forma local y síncrona una pregunta breve y cálida según la categoría truncada (ej. *"¿Qué aplicación quieres que abra, Fabricio?"*, *"¿Qué modo de luz deseas poner?"*, *"¿Qué luz quieres que encienda o apague?"*) dejando el micrófono abierto automáticamente para recibir la respuesta.
+  3. **Estado Pendiente Efímero de Aclaración (`src/backend/core.py`):**
+     * Guardar temporalmente la intención pendiente (`pending_fast_path_intent`, análogo al flujo de doble confirmación de apagado) durante el turno de respuesta.
+     * Al recibir la respuesta corta del usuario (ej. *"Spotify"*, *"modo cine"*, *"la del monitor"*), combinarla localmente con la intención pendiente y ejecutar la acción vía Fast-Path en **< 150 ms**, sin pasar por Gemini. Si el usuario responde algo ajeno o cancela, limpiar el estado pendiente y enrutar normalmente.
+
+
+---
+
+## 2. `[x]` Fast-Path Router Local Determinista (< 150 ms) & Banco de Acuses en RAM (Completado - Spec 018)
+
+> **Visión y Objetivo:** Sustituir la antigua propuesta de cargar modelos LLM locales pesados en VRAM (la cual violaba la directiva innegociable de *Zero-Bloatware* y 0 MB de VRAM dedicada en la RTX 2060) por un **enrutador híbrido de latencia ultrabaja** que resuelva órdenes mecánicas sin tocar la nube, junto a un banco de acuses acústicos cargados en memoria RAM.
+
+### 2.1. Fast-Path Router Local Determinista (< 150 ms de Respuesta Total)
+* **El Problema:** Comandos cotidianos y deterministas (ej. *"abre la calculadora"*, *"apaga la luz del monitor"*, *"qué hora es"*) realizan el viaje completo hacia el LLM en la nube (`agy.exe` con Gemini), dilatando la ejecución entre 2.5s y 4.0s para acciones que el sistema operativo puede resolver en milisegundos.
+* **Arquitectura de Intercepción en `src/backend/fast_path_router.py`:**
+  * Pre-filtro léxico síncrono mediante expresiones regulares y heurísticas compiladas (< 5 ms de CPU, 0 MB de VRAM).
+  * **Catálogo de Ejecución Inmediata:**
+    1. **Apertura de Aplicaciones Comunes:** Lanzamiento no bloqueante de programas conocidos (`Spotify`, `Calculadora`, `Discord`, `VS Code`, `Chrome`, `Bloc de notas`, `Terminal`) vía `launch_app.py` en **~30 ms**.
+    2. **Domótica de Iluminación Local:** Conmutación directa de sockets TCP locales (puerto 5577) para encender/apagar tiras LED o cambiar de escena sin pasar por el subproceso MCP de Antigravity en **~60 ms**.
+    3. **Métricas Rápidas del SO / Fecha y Hora:** Lectura inmediata por Windows API / `datetime.now()` (RAM, discos, batería) en **< 5 ms**.
+  * **Emisión Inmediata de Contrato:** Generación síncrona del contrato de 4 campos JSON (`voz`, `texto_orbe`, `modulo_izquierdo`, `espera_respuesta: false`) resolviendo la interacción en **menos de 150 ms de latencia percibida**.
+
+### 2.2. Banco Pre-Cacheado de Instant ACKs en RAM (< 20 ms) con Audio Ducking
+* **El Problema:** El acuse acústico actual (*Track A*) consulta a la API de Groq y sintetiza en vivo con Edge-TTS, introduciendo una latencia de 800 ms a 1400 ms que se siente lenta antes de empezar a procesar tareas pesadas.
+* **Implementación:**
+  * Pre-sintetizar un banco cerrado de 15 archivos de audio con la voz oficial de Vivienne (`fr-FR-VivienneMultilingualNeural`), organizados por contexto (General, Búsqueda, Razonamiento Avanzado).
+  * Cargar las muestras Base64 directamente en memoria RAM durante el arranque de Akai (~600 KB en total).
+  * Disparar el acuse acústico a la UI en **< 20 ms** exclusivamente cuando la orden sea clasificada hacia tareas analíticas profundas o de ejecución de herramientas (*Deep Brain*).
+  * **Audio Ducking / Cross-Fade Inteligente (120 ms):** En `src/frontend/visualizer.js`, si la respuesta final de Gemini llega mientras el acuse aún suena, el motor Web Audio atenúa suavemente el volumen del acuse y empalma la respuesta sin silencios artificiales ni colisiones.
+
+---
+
+## 3. `[x]` Auditoría de Higiene del Repositorio, Desacoplamiento de Estado Dinámico (.gitignore) y Sistema de Auto-Bootstrap por Blueprints (Completado — Spec 020)
+
+> **Visión y Objetivo:** Erradicar definitivamente la contaminación del árbol de trabajo de Git (`git status`) provocada por archivos de estado operativo mutables (como `src/akai_brain/last_session_context.json`, historiales rotativos o memorias locales que cambian tras cada conversación con Akai), sin comprometer la portabilidad del proyecto. Implementado íntegramente bajo **Spec 020**: `.gitignore` reforzado + `git rm --cached` sin pérdida de datos + `.env.example`, carpeta `blueprints/` bajo manifiesto único (`BLUEPRINT_MANIFEST`) con `src/backend/bootstrap.py` (`5.25–10.07 ms` `< 20 ms`, migración no destructiva y recuperación `.corrupt.bak`), desacoplamiento total de identidad personal y dispositivos hacia `long_term_memory.json` y `lighting_devices.json` (`src/backend/user_profile.py`, Open-Meteo dinámico), y experiencia de primera ejecución con Presentación de Bienvenida local determinista (`build_onboarding_payload()` + `audioType='onboarding'` + regla Anti-Glitch). Aislado en `specs/020-repo-hygiene-blueprints-and-first-run/`.
+
+### 3.1. Diagnóstico del Problema y Causa Raíz
+1. **Contaminación Constante del Git Tree:**
+   * Archivos de estado en tiempo de ejecución (como `src/akai_brain/last_session_context.json`) están versionados activamente en el repositorio. Cada vez que el desarrollador interactúa con Akai por voz, estos archivos mutan, dejando el árbol de Git permanentemente "sucio" (`modified: ...`), dificultando commits limpios y arriesgando el volcado involuntario de datos personales o contextos efímeros en commits de código fuente.
+2. **El Riesgo del `.gitignore` Ciego (Pérdida de Portabilidad):**
+   * Si se añade simplemente `last_session_context.json` o la memoria a `.gitignore` sin una arquitectura de respaldo, al clonar el repositorio en una máquina nueva o entorno virgen, Akai fallará al no encontrar el archivo o el esquema esperado.
+   * Además, si en el futuro se evoluciona la estructura de la memoria o los campos requeridos por el LLM, las instalaciones existentes o nuevas carecerían de la plantilla base actualizada.
+
+### 3.2. Pilares de Arquitectura Técnica (Recomendaciones Especializadas)
+
+1. **Auditoría e Inventario Exhaustivo de Archivos (Frontera Estático vs. Dinámico):**
+   * **Archivos Estáticos / Código Fuente (Estrictamente Versionados en Git):**
+     * Código de backend (`src/backend/*.py`), frontend (`src/frontend/`), modelos acústicos (`models/*.onnx`), iconografía (`assets/`), especificaciones (`specs/`, `hotfixes/`) y directivas inmutables del cerebro (`src/akai_brain/AGENTS.md`, `skills/`).
+   * **Archivos de Estado Dinámico / Runtime (Estrictamente Ignorados en `.gitignore`):**
+     * Contexto rotativo de sesión (`src/akai_brain/last_session_context.json`).
+     * Logs de telemetría y ejecución (`logs/*.log`, `*.log`).
+     * Archivos temporales de audio o capturas de pantalla residuales.
+     * Archivos de configuración local privada con tokens o rutas específicas de máquina (`config.json`, `.env`).
+2. **Patrón Canónico de Blueprints / Plantillas Versionadas (`blueprints/` o `.blueprint.json`):**
+   * Crear y versionar formalmente en Git las plantillas base de esquema:
+     * `src/akai_brain/blueprints/last_session_context.blueprint.json`: Esquema JSON canónico con estructura limpia (`{"intercambios": []}`).
+     * `src/akai_brain/blueprints/long_term_memory.blueprint.json`: Esquema canónico de memoria a largo plazo con categorías vacías estándar.
+     * `config.blueprint.json`: Plantilla de configuración con parámetros predeterminados del sistema.
+   * Estos blueprints actúan como el contrato formal de datos del proyecto: si la estructura de memoria cambia en una nueva versión, se actualiza el blueprint en el repositorio.
+3. **Hook de Auto-Bootstrap y Migración Suave en Inicialización (`SingleInstanceManager` / `core.py`):**
+   * Al arrancar Akai, se ejecuta una verificación ultrarrápida (< 1 ms) antes de cargar cualquier servicio:
+     * **Creación Automática:** Si el archivo dinámico (`last_session_context.json`, `long_term_memory.json`, etc.) no existe en el disco, Akai lo crea automáticamente copiando el blueprint canónico respectivo. El proyecto funciona *out-of-the-box* tras un `git clone` limpio sin requerir setup manual.
+     * **Migración No Destructiva de Esquema:** Si el archivo ya existe pero faltan nuevas claves requeridas introducidas en versiones recientes del blueprint, el hook inyecta únicamente los campos faltantes sin borrar ni sobrescribir los datos o recuerdos preexistentes del usuario.
+4. **Purga Higiénica del Índice de Git (`git rm --cached`):**
+   * Desvincular del seguimiento de Git (`git rm --cached`) los archivos que actualmente están trackeados pero pertenecen al dominio dinámico, asegurando que `.gitignore` los proteja de ahí en adelante sin eliminarlos del disco local de trabajo.
+
+### 3.3. Criterios de Aceptación y Beneficios de Higiene
+* **Git Tree 100% Inmaculado:** Charlar con Akai durante horas deja el árbol de Git (`git status`) totalmente limpio (`nothing to commit, working tree clean`).
+* **Instalación Cero-Fricción en Nuevos Equipos:** Clonar el repositorio en cualquier otra máquina (`git clone`) e iniciar Akai levanta el entorno de inmediato, generando automáticamente sus archivos de memoria y sesión a partir de los blueprints.
+* **Preservación Segura de Privacidad:** Las conversaciones reales, tokens locales y preferencias espaciales nunca se filtran accidentalmente al control de versiones público o compartido.
+
+---
+
+## 4. `[ ]` Panel de Configuración Modular sobre el Visualizador (Botón de Engranaje `⚙` en el Dock Compacto)
+
+> **Visión y Objetivo:** Dotar al Dock Compacto de Akai de un centro extensible de ajustes y acciones rápidas integrado de forma 100% orgánica en su mosaico visual, **manteniendo intacto el icono del System Tray (`tray_manager.py`)** y su estética nativa de Windows Dark Mode. Al pulsar un botón de engranaje (`⚙`) en la esquina superior izquierda del visualizador, se desplegará una nueva pieza `.smoked-glass` **encima del módulo del visualizador**, acoplada a todo su ancho (`210 px`) como una extensión natural del mosaico.
+
+### 4.1. Dirección de Diseño e Integración Visual (Skill `frontend-design`)
+* **Uso Obligatorio de la Skill `frontend-design`:** El diseño visual, la micro-tipografía, el espaciado, la iconografía SVG y las micro-interacciones de este panel y de los controles que alojará (volumen, repetición de audio y ajustes futuros) se elaborarán apoyándose en la skill **`frontend-design`**, usando estrictamente **HTML semántico y CSS nativo** (cero librerías externas).
+* **Coherencia con el Mosaico `.smoked-glass`:**
+  * **Botón Disparador (`#btn-settings-dock`):** Icono de engranaje minimalista ubicado en la **esquina superior izquierda** de `#visualizer-module` (simétrico a `#btn-minimize-dock` `—` y `#btn-close-dock` `✕` de la esquina superior derecha; oculto automáticamente en Modo Mini `88×88 px`).
+  * **Pieza Modular Superior (`#settings-module.smoked-glass`):** Ubicada dentro de `#right-column` inmediatamente **por encima** de `#visualizer-module`, ocupando exactamente el mismo ancho completo (`210 px`), con el mismo radio de bordes, cristal ahumado, acento carmesí `#D60B0B` y separación de grilla del Dock.
+
+### 4.2. Pilares de Arquitectura Técnica
+1. **Expansión Vertical Hacia Arriba sin Desplazamiento del Dock (`src/backend/core.py`):**
+   * Al desplegar o contraer `#settings-module`, la ventana Win32/PyWebView del Dock ajustará dinámicamente su coordenada `y` y altura `height` **creciendo exclusivamente hacia arriba**, manteniendo anclados en píxeles exactos `#visualizer-module` y `#status-module` sobre el reloj de Windows (cero saltos visuales ni *layout shift*).
+   * Respeto estricto de los límites `MONITORINFO.rcWork` y compatibilidad cuando `#preview-module` (columna izquierda) esté visible u oculto.
+2. **Contenedor Extensible de Acciones Rápidas y Configuración (`src/frontend/index.html`, `styles.css`, `app.js`):**
+   * Estructura modular por bloques/ranuras preparada para recibir futuras configuraciones sin rediseñar el contenedor (empezando con los controles de las **Secciones 5 y 6**).
+   * Integración inmediata de acciones rápidas existentes vía `pywebview.api` (ej. **Reiniciar Akai**, acceso rápido a estado/acciones del sistema) preservando el System Tray sin cambios estéticos ni funcionales.
+3. **Cero Impacto en Reposo (Zero-Bloatware):**
+   * Cuando el panel está replegado o Akai está en `STANDBY`, el módulo consume **0% CPU y 0 MB VRAM** adicionales.
+
+---
+
+## 5. `[ ]` Control Independiente de Volumen de Voz de Akai (Slider Integrado en el Panel del Engranaje)
+
+> **Visión y Objetivo:** Permitir al usuario nivelar de forma independiente el volumen de la voz de Akai (`0%` a `100%` + silenciado rápido) directamente desde el panel modular superior del engranaje (**Sección 4**), sin alterar el volumen maestro de Windows ni el audio de otras aplicaciones (juegos, música, Discord).
+
+### 5.1. Diagnóstico Actual
+* En `src/frontend/visualizer.js`, los nodos `ackGainNode` (Track A: acuses en RAM) y `finalGainNode` (Track B: locuciones de Fast-Path, saludo de inicio y respuestas de Gemini) operan con ganancia fija en `1.0` conectados directamente a `audioCtx.destination`, sin nivelador maestro ni persistencia de preferencia entre sesiones.
+
+### 5.2. Pilares de Arquitectura Técnica
+1. **Slider Estilizado en `#settings-module` (Skill `frontend-design`):**
+   * Control `<input type="range" min="0" max="100">` estilizado en CSS nativo con pista traslúcida, relleno dinámico carmesí `#D60B0B`, lectura de porcentaje en vivo e ícono interactivo de altavoz (clic para alternar *Mute / Unmute* recordando el último nivel activo).
+   * Integración opcional de un micro-acuse o feedback acústico breve al soltar el slider para validar el volumen elegido al instante.
+2. **Nodo de Ganancia Maestra Pre-Fader en Web Audio API (`src/frontend/visualizer.js`):**
+   * Interponer un **`masterVoiceGainNode`** justo antes de `audioCtx.destination`, recibiendo tanto `ackGainNode` como `finalGainNode`:
+     * **Compatibilidad Total con Audio Ducking (120 ms):** `ackGainNode` sigue ejecutando el desvanecimiento cruzado independiente sin interferir con el volumen configurado.
+     * **Curva Perceptual Suave Anti-Clic:** Mapear el slider lineal (`0.0 – 1.0`) a una curva cuadrática natural (`gain = v²`) con rampa suave (`setTargetAtTime` ~15 ms) para evitar chasquidos incluso al moverlo mientras Akai está hablando.
+     * **Orbe 3D Pre-Fader:** Mantener `this.analyser` conectado **antes** del `masterVoiceGainNode` para que el orbe 3D y el mini-widget sigan reaccionando orgánicamente a la voz aunque el volumen de salida esté bajo (ej. 15% – 20%).
+3. **Sincronización IPC y Persistencia en `config.json` (`src/backend/core.py`):**
+   * Actualización en vivo en **< 5 ms** al arrastrar el slider (`input`), y guardado persistente con *debounce* de `"voice_volume"` (`0.0` – `1.0`, por defecto `1.0`) en `config.json` al soltar (`change`), compatible con `config.blueprint.json` (Sección 3) y restaurado automáticamente al arrancar Akai.
+   * *(Extensión futura opcional vía Fast-Path):* Comandos de voz como *"Akai, baja tu volumen al 40%"* sincronizados bidireccionalmente con el mismo slider.
+
+---
+
+## 6. `[ ]` Repetición Instantánea del Último Audio de Akai (Botón *Replay* con Caché Volátil de Última Locución)
+
+> **Visión y Objetivo:** Incorporar dentro del panel modular del engranaje (**Sección 4**) un botón estilizado para **re-escuchar al instante la última locución hablada por Akai**, ideal cuando el usuario se ausentó unos segundos o no alcanzó a escuchar lo que dijo, evitando tener que invocar de nuevo la Wake Word o pedirle a Gemini que repita el mensaje.
+
+### 6.1. Política de Retención de Ranura Única (*Single-Slot Overwrite* — Zero-Bloatware)
+* **Un Único Audio Vigente (Cero Acumulación):** En lugar de descartar el buffer de audio inmediatamente al terminar la locución, el sistema conserva **exclusivamente el último audio hablado** en una única ranura sobrescribible en memoria RAM (`last_spoken_audio`, Base64/bytes, ~40 KB – 250 KB típicos, sin crear carpetas de historial ni basura en disco).
+* **Reemplazo Automático en Caliente:** Cada vez que Akai genera una nueva locución sustantiva, el nuevo audio **reemplaza automáticamente** al anterior, liberando la referencia vieja de inmediato para que los audios pasados nunca se acumulen.
+* **Filtro de Locuciones Sustantivas vs. Acuses Transitorios:**
+  * Solo las respuestas reales (respuesta final de Gemini, respuesta de Fast-Path Router y saludo de inicio) sobrescriben la ranura de *Replay*.
+  * Los acuses transitorios de espera en RAM (*Track A*, ej. *"Déjame revisar eso..."*) **no** sobrescriben el último audio útil, garantizando que pulsar *Replay* siempre repita lo que Akai realmente respondió.
+
+### 6.2. Pilares de Arquitectura Técnica
+1. **Botón de Repetición Estilizado en `#settings-module` (Skill `frontend-design`):**
+   * Botón táctil limpio con icono de repetición (`↺`) y etiqueta clara (*Repetir último audio*) en el panel superior del engranaje.
+   * **Estados Visuales Claros:**
+     * *Deshabilitado / tenue* si Akai aún no ha pronunciado ninguna locución en la sesión.
+     * *Activo / Reproduciendo* (con opción de detener si se vuelve a pulsar durante la repetición).
+2. **Reproducción Local Instantánea (< 20 ms, 0 Tokens, 0 Red):**
+   * Al pulsar el botón, `app.js` / `visualizer.js` reproduce directamente el audio retenido a través del pipeline Web Audio (`finalGainNode -> masterVoiceGainNode -> destination`) sin llamar a Gemini ni volver a sintetizar con Edge-TTS.
+   * **Integración Completa:** La repetición respeta automáticamente el nivel del **slider de volumen (Sección 5)**, anima en vivo el **orbe 3D** (`SPEAKING`), mantiene el candado de Wake Word activo durante la locución para evitar auto-disparos y no reactiva el micrófono al finalizar (`espera_respuesta` no forzada en replay).
+
+---
+
+## 7. `[ ]` Motor de Renderizado Enriquecido de Markdown & LaTeX Offline (Tablas GFM y Fórmulas KaTeX)
+
+> **Visión y Objetivo:** Dotar al dock de Akai y a la ventana desplegada (`expanded_window`) de capacidades avanzadas de renderizado estético para datos tabulares y expresiones matemáticas/científicas vectoriales, eliminando las restricciones visuales actuales de texto plano y garantizando un funcionamiento 100% offline sin peticiones a redes externas.
+
+### 7.1. Diagnóstico del Parser Actual
+Actualmente, el renderizador en `src/backend/core.py` (`parse_markdown_to_html`) opera con un motor regex ligero sin soporte de tablas ni fórmulas. Si el LLM emite tablas (`| col | col |`), las filas colapsan en párrafos corridos, y la notación LaTeX (`$...$`) se muestra como código crudo sin renderizado algebraico.
+
+### 7.2. Pilares de Arquitectura Técnica
+
+1. **Parser Nativo de Tablas GFM en Backend (`src/backend/core.py`):**
+   * Extensión de `parse_markdown_to_html` con un reconocedor de bloques tabulares GitHub Flavored Markdown (`|`).
+   * Generación estructurada de elementos semánticos `<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>` y `<td>` con clases Glassmorphism (`.akai-table`).
+2. **Librería KaTeX 100% Local y Offline en Frontend:**
+   * Incrustación de los archivos estáticos de KaTeX (`katex.min.js`, `katex.min.css` y fuentes vectoriales WOFF2) dentro de `src/frontend/libs/katex/`, manteniendo estricta la política *Zero-Bloatware* sin llamadas a CDNs ni dependencias en la nube.
+   * Invocación automática en `src/frontend/app.js` (`renderMathInElement`) al inyectar contenido en `#preview-content` y en la ventana expandida, renderizando fórmulas en línea (`$...$`) y bloques algebraicos (`$$...$$`).
+3. **Estilos Responsivos Glassmorphism (`src/frontend/styles.css` / `expanded.css`):**
+   * Contenedores con scroll horizontal elástico suave si la tabla sobrepasa los 514 px de ancho del dock.
+   * Fondos translúcidos con tinte negro obsidiana, bordes carmesí tenues (`rgba(255, 30, 30, 0.25)`) y tipografía alineada a la identidad visual de Akai.
+4. **Actualización de Directivas en `src/akai_brain/AGENTS.md`:**
+   * Una vez implementado este soporte, se levantará la restricción temporal de tablas y LaTeX en las instrucciones del cerebro de Akai, permitiéndole generar estructuras tabulares ricas y fórmulas matemáticas cuando el usuario lo solicite.
+
+---
+
+## 8. `[ ]` Revisión Estética Integral de la Interfaz Gráfica, Fluidez y Micro-Animaciones Orgánicas (Skill `frontend-design`)
+
+> **Prioridad:** Alta (Especificación visual mayor para elevar la estética general y la fluidez de todo el sistema).  
+> **Objetivo:** Ejecutar una **auditoría y elevación estética completa** de toda la interfaz gráfica actual de Akai apoyándose en la skill **`frontend-design`** y en pruebas visuales reales mediante capturas de pantalla temporales, al tiempo que se transforma cada despliegue, repliegue y cambio de estado en una experiencia ultra fluida (*buttery smooth*) con curvas de aceleración orgánicas y físicas naturales, erradicando cualquier transición tosca, brinco de maquetación (*layout shift*) o detalle visual mejorable.
+
+### 8.1. Dock Compacto & Ciclos de Estado (Entrada y Retirada al Reloj de Windows)
+* **Despliegue y Repliegue Orgánico:** Transición suave de entrada y salida vertical (`translateY` + `opacity`) con curvas Bézier desaceleradas de tipo *spring physics* (ej. `cubic-bezier(0.16, 1, 0.3, 1)`), logrando que el Dock emerja y se oculte en la barra de tareas como una extensión natural del sistema operativo.
+* **Transiciones de Estado Suaves:** Desvanecimiento e interpolación continua al alternar entre `STANDBY`, `LISTENING`, `THINKING` y `SPEAKING`, eliminando cambios de color o visibilidad en seco.
+
+### 8.2. Módulo Previsualizador Izquierdo (Tarjetas de Resultados y Markdown)
+* **Expansión y Retracción Lateral Elástica:** La apertura del módulo lateral izquierdo para mostrar tarjetas o Markdown debe animar su ancho (`transform: translateX` / `scaleX`) con aceleración por GPU, sin saltos bruscos ni tirones en el contenedor del Dock.
+* **Aparición Escalonada de Tarjetas (*Staggered Entrance*):** Al desplegar listas de archivos o respuestas, las tarjetas emergen con un leve retraso secuencial encadenado (30-50 ms entre cada una) con deslizamiento ascendente sutil, aportando un acabado visual premium de alta gama.
+
+### 8.3. Ventana Grande Desplegada (Expanded Window)
+* **Apertura y Cierre con Escala Sutil:** Entrada de la ventana flotante con desvanecimiento de opacidad suave (0.0 a 1.0) y micro-escalado (0.97 a 1.0) simulando la física de un modal nativo de Windows 11.
+* **Redimensionamiento y Scroll:** Inercia visual fluida en el área de contenido (`scrollbar-gutter: stable`, aceleración por hardware) y transiciones limpias al desacoplarse del Dock.
+
+### 8.4. Mini-Visualizador Low-Poly (88 × 88 px)
+* **Transición Morfológica Fluida:** Animación elástica continua al presionar el botón de minimizar (`—`), contrayendo el Dock Compacto hacia el Mini-Widget de 88×88 px sin cortes de visibilidad ni pérdidas de fotogramas.
+* **Arrastre Suave a Alta Frecuencia:** Optimización del arrastre Win32 para monitores de alta tasa de refresco (120/144 Hz) sin efecto *judder* o retraso de arrastre.
+
+### 8.5. Orbe 3D y Efectos de Resplandor (Three.js & Shaders)
+* **Interpolación Continua (*Lerp*):** Suavizado de todas las variables de dinámica (frecuencias de audio, velocidad de rotación, intensidad de Bloom y mezcla de color rojo carmesí `#D60B0B`) para evitar cualquier temblor en los vértices del icosaedro.
+* **Respiración de Reposo Orgánica:** Transición imperceptible de amplitud y brillo al entrar y salir del estado de reposo.
+
+### 8.6. Micro-Interacciones en Controles y Botones
+* **Feedback Táctil-Visual Inmediato:** Transiciones fluidas en estados `:hover`, `:active` y *focus* en botones (`✕`, `—`, `⚙`, `⛶`), enlaces interactivos y tiradores (`transform: scale(0.92)`, `backdrop-filter` dinámico) con tiempos de respuesta óptimos (150 a 200 ms).
+* **Directivas de Rendimiento:** Uso exclusivo de CSS3 nativo (`transform: translate3d`, `opacity`, `will-change`) procesado en el hilo compositor de GPU de Chromium/WebView2, manteniendo estrictamente el principio *Zero-Bloatware* (sin librerías pesadas de animación externas) y el consumo de ~0% de CPU en reposo.
+
+### 8.7. Auditoría Estética Integral de Toda la Interfaz (Skill `frontend-design`)
+* **Revisión Completa de Acabado Visual:** Evaluar y pulir de forma holística toda la interfaz actual (`index.html`, `styles.css`, `expanded.html`, `expanded.css` y el módulo de configuración superior) aplicando los criterios de dirección artística de la skill **`frontend-design`** en HTML/CSS 100% nativo.
+* **Dimensiones a Auditar y Elevar:**
+  * Jerarquía tipográfica, interlineado, pesos de fuente y legibilidad en fondos oscuros translúcidos.
+  * Equilibrio del cristal ahumado (`.smoked-glass`), profundidad de bordes, reflejos sutiles y balance del acento carmesí `#D60B0B`.
+  * Proporciones, márgenes internos (*padding*), alineación de botones/iconografía y presentación estética de tarjetas `[1]`, `[2]`, listas, bloques de código, enlaces, citas, tablas GFM y fórmulas KaTeX.
+  * Cohesión visual absoluta entre el Dock Compacto, el Previsualizador Izquierdo, el Panel del Engranaje, el Mini-Widget y la Ventana Grande Desplegada.
+
+### 8.8. Protocolo de Inspección Visual Iterativa en Vivo (Ejecución Autónoma con Screenshots Temporales)
+* **Sesión Autónoma en Escritorio Real:** El usuario cederá temporalmente el equipo para que el agente lance, controle e inspeccione a Akai libremente en ventanas PyWebView reales (cero mocks ciegos), ejercitando todas las permutaciones posibles de la interfaz:
+  1. **Dock Compacto:** Despliegue base y alternancia entre estados visuales (`LISTENING`, `THINKING`, `SPEAKING`, `REASONING_HIGH`).
+  2. **Previsualizador Izquierdo y Ventana Grande Desplegada (`expanded_window`):** Inyección de payloads de prueba variados (textos extensos, tarjetas `[1]`/`[2]`, listas anidadas, encabezados, enlaces, código, tablas y fórmulas) para auditar cómo lucen todos los tipos de formato tanto en compacto como en grande.
+  3. **Panel del Engranaje (`#settings-module`) y Cambio de Modos:** Desplegar/replegar el panel superior, minimizar al **Mini-Visualizador (`88×88 px`)**, volver a restaurar el Dock Compacto, expandir a Ventana Grande y verificar el encaje visual completo en cada transición de estado.
+* **Bucle Visual con Capturas Temporales (*Visual QA Loop*):**
+  * En cada configuración desplegada, el agente tomará capturas de pantalla temporales (en `%TEMP%`, con **eliminación obligatoria** al concluir la sesión para mantener *Zero-Clutter* y el repositorio inmaculado).
+  * Inspeccionará cada captura visualmente en tiempo real para detectar defectos de alineación, contraste, cortes de texto, espacios desaprovechados o asperezas estéticas, iterando sobre el CSS/HTML hasta perfeccionar cada módulo.
+* **Alcance Realista de la Inspección por Capturas:**
+  * Las capturas de pantalla se centrarán en auditar y pulir la **estética visual, composición, tipografía y proporciones** de todos los módulos y modos desplegados.
+  * La fluidez temporal de las **micro-animaciones** (curvas Bézier, *staggering* y suavidad a 60–144 FPS) se implementará con aceleración GPU nativa y quedará sujeta a la validación visual en movimiento por parte del usuario.
+
+---
+
+## 9. Modo Conversacional Full-Duplex en Tiempo Real (Gemini Live / Voice Streaming con Interrupción "Barge-in")
+
+> **Visión y Objetivo:** Transformar la experiencia conversacional de Akai desde el paradigma por turnos semibloqueantes (*Half-Duplex*: Escuchar -> Pausa VAD -> Transcribir STT -> Inferencia LLM -> Sintetizar TTS -> Reproducir) hacia un **flujo continuo de voz bidireccional en tiempo real (*Full-Duplex*)** idéntico a **Gemini Live** en dispositivos móviles. El usuario puede hablar de forma fluida, Akai comienza a responder en milisegundos mediante audio streaming, y si el usuario interrumpe a mitad de frase (*barge-in*), Akai detiene instantáneamente su reproducción de voz, descarta el audio restante y reanuda la escucha activa sin perder el hilo conceptual de la charla.
+
+### 9.1. Diagnóstico del Paradigma Actual vs. Paradigma Live
+
+| Dimensión | Paradigma Actual (Turn-based / Half-Duplex) | Paradigma Objetivo (Gemini Live / Full-Duplex) |
+| :--- | :--- | :--- |
+| **Latencia Percibida** | 3.5s – 6.5s (Acumulación: VAD 4s + STT Google + LLM + TTS Edge) | **< 300 ms – 600 ms** (Streaming directo audio-a-audio / chunked token streaming) |
+| **Manejo de Silencios** | Rígido por temporizador (`pause_threshold = 4.0s`). El usuario debe callar para procesar. | **Adaptativo por contexto semántico**: El modelo detecta entonación y cierre de idea, no solo silencio plano. |
+| **Interrupción (*Barge-in*)** | Bloqueante: Akai reproduce el buffer de audio completo salvo cancelación manual en UI (`✕`). | **Instantánea (< 80 ms):** Si el micrófono detecta voz del usuario mientras Akai habla, cancela el playback y atiende la interrupción. |
+| **Protocolo de Audio** | Archivo `.mp3` completo descargado y reproducido en un solo bloque. | **WebSocket bidireccional / PCM Chunks** (Audio streaming in/out concurrente). |
+| **Cancelación de Eco (AEC)** | Pasiva: Dependiente del hardware o silenciado de micrófono durante salida. | **AEC de Software (Acoustic Echo Cancellation):** Resta la voz de Akai captada por el micro para no interrumpirse a sí misma. |
+
+---
+
+### 9.2. Pilares de Arquitectura Técnica
+
+#### 1. Gemini Multimodal Live API (WebSockets Bidireccionales)
+* **Conexión Directa Persistente:** Establecimiento de un WebSocket asíncrono hacia `wss://generativelanguage.googleapis.com/.../BidiStream` (o la API Live de Gemini 2.0 Flash / Live Audio).
+* **Streaming PCM de Entrada:** El motor de audio captura fragmentos PCM de 16 kHz / 16-bit mono en paquetes de ~20-50 ms y los transmite en tiempo real por el socket.
+* **Streaming de Salida en Caliente:** El modelo devuelve chunks de audio PCM (24 kHz) directamente procesados para reproducción inmediata en colas de audio locales (`PyAudio` / `sounddevice`), eliminando el paso intermedio de transcripción a texto y posterior síntesis TTS.
+
+#### 2. Protocolo Acústico de Interrupción Natural (*Barge-in Handler*)
+* **Escucha Concurrente con Acoustic Echo Cancellation (AEC):**
+  * Para que Akai no se "escuche a sí misma" cuando los altavoces reproduzcan su voz, se implementa filtrado por software (ej. `webrtcvad` / `speexdsp` o supresión de eco nativa de Windows CoreAudio).
+* **Corte Instantáneo de Playback:** Al detectar energía vocal humana real por encima del umbral calibrado durante la locución de Akai:
+  1. Se vacía el buffer de la cola de audio de salida en < 50 ms.
+  2. Se envía un paquete de control de corte (*Interruption Frame*) por el WebSocket para que el LLM detenga la generación.
+  3. El visualizador Three.js transiciona de inmediato de onda de habla (`TALKING`) a onda de escucha receptiva (`LISTENING`).
+
+#### 3. Preservación del Contrato Visual y Acciones MCP (Arquitectura Híbrida)
+* Mientras el Track Vocal opera en streaming a velocidad de conversación humana, el canal de datos JSON y Function Calling / MCP (`magichome-lighting`, scripts de sistema) se despacha en paralelo de forma asíncrona.
+* Las tarjetas visuales de `modulo_izquierdo` se actualizan incrementalmente en el DOM de PyWebView sin retrasar la voz.
+
+---
+
+### 9.3. Fases de Implementación Sugeridas para el Roadmap
+
+* **Fase A (Hot-Interrupt / Barge-in Local sobre Pipeline Actual):**
+  * Mantener Edge-TTS y Groq/Gemini, pero permitir que el micrófono permanezca abierto durante la reproducción de audio.
+  * Si el usuario habla mientras Akai reproduce, cortar de inmediato `pygame.mixer` o el reproductor de audio y activar la captura de voz sin tocar la UI.
+* **Fase B (Streaming Chunked TTS en Pipeline):**
+  * En lugar de esperar a que el LLM genere la respuesta completa para sintetizarla, segmentar la respuesta en oraciones y sintetizar/reproducir la primera frase en cuanto esté lista (~500 ms de latencia percibida).
+* **Fase C (Migración a Gemini Live Multimodal WebSocket Full-Duplex):**
+  * Integración nativa de la API WebSocket de Gemini Live con streaming bidireccional PCM de baja latencia (<300 ms).
+
+---
+
+## 10. Ecosistema Multiagente Orquestado y Centro de Mando ("AKAI Swarm & Station")
+
+> **Visión y Objetivo:** Evolucionar la arquitectura de Akai desde un asistente personal individual hacia una **estación de control y orquestación multiagente**. Akai se consolida como el núcleo central del sistema operativo y enlace conversacional con Fabricio, coordinando a un escuadrón de agentes autónomos especializados ("Líderes de Dominio") con identidades cromáticas inspiradas en el japonés. El ecosistema se visualiza en una aplicación dedicada de ventana/pantalla completa en el monitor superior (complementaria al dock flotante de Akai), permitiendo supervisar desarrollos en paralelo sobre proyectos y blueprints sin saturar la atención del usuario.
+
+### 10.1. Arquitectura de Roles y Dominios Especializados (Identidad Cromática)
+
+En lugar de fragmentar un mismo archivo entre micro-roles de programación, cada agente opera como **dueño autónomo de su propio dominio** de principio a fin:
+
+* **1. Akai (赤 - Rojo Carmesí) — Núcleo del Sistema Operativo & Orquestadora:**
+  * **Rol:** Asistente maestra de Windows, puente de voz directo con Fabricio, gestión del contexto unificado, supervisión de hardware y coordinación macro del enjambre.
+  * **Visualizador:** Orbe esférico orgánico central con deformación vocal fluida (`IcosahedronGeometry` + Three.js).
+* **2. Aoi (青 - Azul Cobalto / Cian Eléctrico) — Especialista en Frontend, UI/UX & Entornos Interactivos:**
+  * **Rol:** Diseño de interfaces modernas (Glassmorphism, Bento Grid, Canvas, WebGL) y desarrollo de aplicaciones cliente. Dueña de proyectos como el *Gestor y Hub Académico (`academic-knowledge-hub.md`)* y el *Dashboard de Monitor Secundario (`secondary-screen-hud.md`)*.
+  * **Insignia Visual:** Rosa Azul 3D (alusión a la cantante japonesa Ado) renderizada como constelación de vértices cristalinos en Three.js con shaders GPU reactivos.
+* **3. Kuroi (黒 - Negro Azabache / Carbón) — Arquitectura de Sistemas & Backend:**
+  * **Rol:** Infraestructura de alto rendimiento, manipulación de bajo nivel del File System, APIs locales y bases de datos.
+  * **Visualizador:** Dodecaedro o prisma facetado denso con oscilación de ondas graves.
+* **4. Midori (緑 - Verde Esmeralda) — Automatización, Flujos de Trabajo & QA:**
+  * **Rol:** Pipelines personales, sincronización de entornos, testing automatizado y depuración continua.
+  * **Visualizador:** Toroide o estructura armónica con pulsos longitudinales.
+* **5. Shiroi (白 - Blanco Platino) — Research, Documentación & Optimización:**
+  * **Rol:** Síntesis técnica, refinamiento de especificaciones y optimización de prompts y arquitectura.
+
+---
+
+### 10.2. Estación de Control / Dashboard en Monitor Superior (Mission Control UI)
+
+* **Naturaleza del Software:** Aplicación de ventana o pantalla completa (`F11`) diseñada específicamente para residir en el monitor superior (setup vertical multi-monitor), diferenciada del dock compacto minimalista de Akai.
+* **Disposición Visual:**
+  * **Núcleo Central:** Akai presidiendo la estación con su orbe rojo reactivo a la conversación y comandos globales.
+  * **Satélites Periféricos:** Representaciones 3D de los agentes de dominio activos con sus colores y deformaciones reactivas a sus propios subprocesos.
+  * **Tarjetas Bento de Monitoreo Concurrente:**
+    * Estado de tareas y porcentaje de avance de cada proyecto en desarrollo.
+    * Commits recientes y diffs de código sin salir del centro de mando.
+    * Salida de consola en vivo (logs resumidos) y telemetría de recursos (tokens, CPU, RAM).
+* **Intervención Ágil:** Botones rápidos para pausar, reanudar o asignar nuevas directivas a un agente con un solo clic o comando de voz.
+
+---
+
+### 10.3. Pipeline Visual 3D y Shaders de Nueva Generación (Aprendizajes de Aoi)
+
+A partir del prototipo consolidado en `personal-projects/audio-visualizer/visualizador-aoi/`, se estandarizan las directivas para renderizar mallas 3D complejas en el ecosistema:
+
+* **Diezmado Geométrico Inteligente:** Reducción de modelos CAD masivos (ej. de 450k a ~8k vértices mediante voxel grid clustering) para preservar definición estética y silueta orgánica sin saturar buffers.
+* **Deformación en GPU (GLSL Simplex Noise Vertex Shaders):** La oscilación por audio se ejecuta 100% en paralelo en la tarjeta gráfica, garantizando 60 a 120 FPS estables con consumo nulo de CPU.
+* **Núcleo Negro Oclusor (`depthWrite: true`, `polygonOffset`):** Masa sólida con el mismo color del fondo espacial que bloquea físicamente la geometría trasera para evitar cruces confusos o sobreexposición luminosa.
+* **Gradiente Proyectado en Espacio de Mundo (`worldPos.y`):** El degradado cromático se calcula a partir de las coordenadas reales en la pantalla en cada cuadro; al rotar el objeto sobre su eje frontal, el color base (ej. azul) permanece siempre anclado abajo mientras la flor gira de cara al usuario.
+
+---
+
+### 10.4. Infraestructura de Aislamiento, Concurrencia y Workspaces
+
+* **Aislamiento de Workspaces:** Cada agente opera sobre su propio directorio o rama desacoplada, evitando bloqueos de archivos o conflictos de Git durante ejecuciones concurrentes.
+* **Orquestación en Segundo Plano:** Ejecución mediante subprocesos CLI desatendidos supervisados por el núcleo de Akai, reportando hitos a través de eventos ligeros de socket o colas IPC.
+* **Plantillas de Identidad Modulares:** Inyección de `AGENTS.md` especializados con tono, habilidades y restricciones acotadas a cada dominio.
+
+---
+
+### 10.5. Fases de Implementación Sugeridas para el Roadmap
+
+* **Fase A `[x]` (Prototipo Visual 3D de Aoi - Completado):**
+  * Separación de carpetas en `personal-projects/audio-visualizer/` (`visualizador-akai` y `visualizador-aoi`).
+  * Optimización de la Rosa Azul (`Rose_lowpoly.obj`), shaders de mundo, oclusión negra y giro frontal en constelación de vértices.
+* **Fase B `[ ]` (Protocolo de Aislamiento y Comunicación Inter-Agente):**
+  * Definición del bus de mensajes y workspaces independientes para ejecución concurrente desde consola.
+* **Fase C `[ ]` (Aplicación Frontend del Centro de Mando):**
+  * Maquetación de la interfaz completa para el monitor superior con tarjetas Bento y orbes multi-Three.js sincronizados.
+* **Fase D `[ ]` (Despliegue del Primer Agente Autónomo - Aoi):**
+  * Asignación de Aoi al desarrollo autónomo supervisado del *StudyHub* o del *Secondary Screen HUD*.
+
+---
+
+## 11. Aislamiento Cognitivo, Skills Nativas y Ecosistema MCP Propio
+
+> **Estado Actual:** Las secciones **11.1, 11.2 y 11.3** fueron implementadas en la **Spec 011**, y la sección **11.4 (Domótica de Iluminación Local MCP)** fue implementada y certificada en la **Spec 015** (`specs/015-tuya-local-lighting-mcp/`). La sección **11.5 (Portabilidad de Cerebro)** permanece en pausa para una fase futura.
+
+### 11.1. `[x]` Separación de Entornos sin Empaquetado Cerrado (Completado en Spec 011)
+* **Problema resuelto:** Al iniciar `agy.exe` en la raíz del repositorio de desarrollo, Akai hereda el `AGENTS.md`, las 16 skills SDD (`sdd-plan`, `sdd-team`, etc.) y los 5 subagentes de programación destinados únicamente a la asistente desarrolladora (~2,800 tokens de sobrecarga y cruce de roles).
+* **Arquitectura de Subcarpeta con Frontera Propia (`src/akai_brain/` dentro del proyecto, sin irse a AppData):**
+    * Akai **no se mueve a carpetas externas como `AppData`**: todo permanece dentro de este mismo repositorio en una subcarpeta más profunda (`src/akai_brain/`).
+    * Para evitar que `agy.exe` suba desde `src/akai_brain/` hasta la raíz del repositorio y lea las skills de programación SDD, `src/akai_brain/` cuenta con un marcador de frontera de raíz propio (`.git` ignorado en el `.gitignore` raíz), deteniendo el escaneo ascendente en esa subcarpeta.
+    * **Cero compilación a `.exe`:** Akai jamás se empaquetará en un binario cerrado; todo su código Python (`src/backend/`), interfaz (`src/frontend/`) y cerebro (`src/akai_brain/`) permanece siempre abierto y editable en caliente desde el mismo editor.
+    * **Flujo Dual Transparente:** Cuando el usuario abre la raíz del proyecto para programar, la asistente desarrolladora carga las herramientas SDD y puede editar todo el proyecto. Cuando se ejecuta Akai (`core.py`), su proceso nace en `src/akai_brain/`, cargando **únicamente** la mente y habilidades de Akai sin perder ni un ápice de su inteligencia y autonomía.
+
+### 11.2. `[x]` `AGENTS.md` Propio y Memoria de Arranque en Frío (Completado en Spec 011)
+* **`src/akai_brain/AGENTS.md` (~300 tokens):** Exclusivo para Akai. Contiene su identidad femenina, personalidad cómplice/técnica, el Contrato Estricto de 4 Campos JSON (`voz`, `texto_orbe`, `modulo_izquierdo`, `espera_respuesta`) y conservación del 100% de su autonomía para tareas fuera de sus 4 skills.
+* **Puente de Última Sesión (Arranque en Frío):**
+    * Durante una sesión activa (incluyendo ciclos de *Standby*), Antigravity conserva toda la conversación de forma nativa en su sesión, por lo que no se reenvía historial en cada mensaje.
+    * Solo al cerrar el programa por completo y volver a abrirlo desde cero, se inyecta **una única vez en el mensaje #1** el búfer de los últimos **10 intercambios (20 mensajes)** (`last_session_context.json`, incluyendo `voz` y `modulo_izquierdo`) junto con `src/akai_brain/long_term_memory.json`, logrando continuidad entre sesiones con gasto cero de tokens extra en los turnos posteriores.
+    * Se eliminaron definitivamente los módulos legados `chat_history.json` y `memory_manager.py`.
+
+### 11.3. `[x]` Herramientas Operativas como Skills Nativas con Progressive Disclosure (Completado en Spec 011)
+En lugar de saturar el prompt inicial con manuales de PowerShell y sintaxis de comandos, las capacidades frecuentes de Akai viven en `src/akai_brain/.agents/skills/`. Gracias a la revelación progresiva nativa, consumen **0 tokens** en charlas normales y solo se cargan cuando Akai decide invocarlas:
+* **`akai-search-mft`:** Búsqueda instantánea con `es.exe` (Everything CLI), formateo en tarjetas Glassmorphism `[1]`, `[2]` y script Python seguro (`open_item.py`) para apertura de archivos/rutas con espacios en Windows.
+* **`akai-safe-recycle`:** Protocolo innegociable de doble confirmación (`espera_respuesta: true`) y script nativo (`recycle_item.py`) de envío exclusivo a la Papelera de Reciclaje de Windows.
+* **`akai-os-control`:** Scripts Python/Win32 pre-validados (`launch_app.py` y `system_info.py`) para abrir programas reconocidos por Windows (con desambiguación en tarjetas `[1]`, `[2]`) y consultar RAM, discos, batería y volumen maestro Win32 (`winmm.dll`), evitando improvisar comandos de PowerShell en frío.
+* **`akai-ltm-memory`:** Gestión estructurada (`manage_ltm.py`) de lectura, alta, actualización y baja de recuerdos en `src/akai_brain/long_term_memory.json` con respaldo `.bak`.
+
+### 11.4. `[x]` Ecosistema MCP Propio de Akai (`mcp_config.json`) — Domótica de Iluminación Local (Completado en Spec 015)
+Configurado de forma aislada dentro del entorno de Akai (`src/akai_brain/.agents/mcp_config.json`) para conectarla con el mundo físico y servicios externos sin contaminar el entorno de desarrollo:
+* **Domótica y Luces Inteligentes (`magichome-lighting` MCP):** Control local 100% libre de nube por sockets TCP 5577 para encender/apagar luces ("monitor" y "cama"), ajustar brillo/colores, modular diodos blancos cálidos nativos y activar escenas persistentes (`lighting_scenes.json`) mediante voz y acuses instantáneos con Vivienne (<800ms).
+* **Futuras Integraciones MCP (En Pausa):** GitHub MCP, Spotify / Multimedia MCP, Calendar / Notion MCP.
+
+### 11.5. `[ ]` Portabilidad Universal de Cerebro y Separación de Planes (Antigravity ↔ Claude / Cloud) — En Pausa / Futuro
+* **Estándares Abiertos Universales:** Al estructurar toda la mente de Akai en `AGENTS.md`, `SKILL.md` (`skills/`) y `mcp_config.json` (MCP) en lugar de código propietario acoplado, el cerebro de Akai queda **100% desacoplado del proveedor**.
+* **Migración Plug & Play para Separar Cuotas:** Si en el futuro el usuario decide reservar su plan de **Antigravity exclusivamente para programar** y mudar el cerebro diario de **Akai a Claude (Claude Code / Cloud)** u otro agente compatible para separar el consumo de cuotas:
+    * `AGENTS.md` / `CLAUDE.md`, las `skills/` con scripts `.py` y los servidores `MCP` funcionan de forma directa sin reescribir ni una sola habilidad ni regla de personalidad.
+    * Solo se cambia el comando del subproceso en el adaptador de Python (~15 líneas), manteniendo intacta toda la arquitectura.
+
+---
+
+## 12. Refinamiento Visual del Visualizador, Modo Minimizado Activo y Nueva Voz
+
+> **Estado Actual:** Las secciones **12.1, 12.2, 12.3 y 12.4** fueron implementadas y certificadas al 100% en la **Spec 012** (`specs/012-visualizer-transparency-mini-mode-and-voice/`).
+
+### 12.1. `[x]` Botón de Minimizar (`—`) y Modo "Mini-Widget" Low-Poly (`88×88 px`) (Completado en Spec 012)
+* **Diferenciación de Controles:** El visualizador normal (`210×210 px`) cuenta con dos botones en la esquina superior derecha:
+    * **Botón `✕` (`#btn-close-dock`, Standby):** Pasa a Akai a modo de reposo ocultándola en la barra de tareas.
+    * **Botón `—` (`#btn-minimize-dock`, Minimizar en Activo):** Contrae a Akai al **Mini-Visualizador (`88×88 px`)** con malla geodésica low-poly (`IcosahedronGeometry(4, 3)`, 162 vértices) sin cancelar ni interrumpir las tareas ni la voz en curso (ocultando también la ventana grande si estaba abierta).
+* **Controles y Memoria del Mini-Visualizador:** No tiene botones `✕` ni `—`; incluye únicamente un tirador de arrastre superior (`• • •`, `#mini-drag-handle`) para moverlo libremente por cualquier monitor (recordando su posición en la sesión). Al hacer clic fuera del tirador, restaura SIEMPRE el Dock Compacto en su Posición Oficial fija sobre el reloj de Windows.
+* **Reacción a la Voz y Acumulación en Segundo Plano:** Reacciona en tiempo real a las frecuencias de voz de Akai, no se auto-expande al terminar tareas, acumula `texto_orbe` y `modulo_izquierdo` (mostrando un borde carmesí sutil `.has-pending-cards` cuando hay tarjetas nuevas pendientes), y si se despliega a mitad de locución continúa hablando sin el menor corte de audio.
+
+### 12.2. `[x]` Transparencia Smoked-Glass Real en Ambos Visualizadores (Completado en Spec 012)
+* Se parcheó el fragment shader de `UnrealBloomPass.compositeMaterial` (`bloomAlpha` proporcional a la luminancia) y se dejó el núcleo interno 100% hueco (`coreMaterial.opacity = 0.0`, `coreMesh.visible = false`), logrando que tanto el Visualizador Normal (`210×210 px`) como el Mini-Visualizador (`88×88 px`) tengan exactamente la misma transparencia `.smoked-glass` hacia el escritorio que los módulos izquierdo e inferior.
+
+### 12.3. `[x]` Reducción Suave de Brillo (`Bloom`) al Hablar Manteniendo la Dinámica de Color (Completado en Spec 012)
+* Se calibraron `bloomPass.strength`, `dynamicBloom` y `toneMappingExposure = 1.0`, eliminando el quemado blanquecino al hablar y conservando intacta la dinámica de frecuencias y el cambio a rojo carmesí puro (`#D60B0B`).
+
+### 12.4. `[x]` Nueva Voz Oficial Femenina de Akai (`fr-FR-VivienneMultilingualNeural`) (Completado en Spec 012)
+* Seleccionada tras pruebas auditivas de 18 muestras e integrada en `instant_ack.py` y `core.py` (`fr-FR-VivienneMultilingualNeural`, `rate="+0%"`, `pitch="+0Hz"`), con fallback silencioso automático a `es-ES-ElviraNeural`.
+
+---
+
+## 13. Consolidación de Akai como Aplicación Nativa de Sistema (Hito Pre-v1.0 / v0.1)
+
+> **Estado Actual:** Las secciones **13.1 a 13.5** fueron implementadas y certificadas al 100% en la **Spec 013** (`specs/013-system-integration-and-v1-release/`).
+
+### 13.1. `[x]` Arranque Silencioso en Segundo Plano sin Compilación Cerrada (Zero-Binary Startup) (Completado en Spec 013)
+* **Principio Innegociable:** Cero compilación a binarios `.exe` cerrados o congelados (PyInstaller/Nuitka). Todo el código fuente (`src/backend/`, `src/frontend/`, `src/akai_brain/`) se mantiene siempre abierto y modificable en tiempo real.
+* **Mecanismo de Ejecución Silenciosa:**
+    * Ejecución desacoplada mediante `.venv\Scripts\pythonw.exe src\backend\core.py` (intérprete nativo de Windows GUI que **no crea ninguna ventana de consola negra**, ni siquiera por un milisegundo) con bandera Win32 `CREATE_NO_WINDOW = 0x08000000`.
+    * Entrada de inicio automático configurada en el registro del usuario (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) o en el directorio de inicio (`%AppData%\Microsoft\Windows\Start Menu\Programs\Startup\`).
+    * Al arrancar, Akai entra inmediatamente en modo `STANDBY` (reposo absoluto: ~0% CPU, 0 MB VRAM, 0 FPS) a la espera pasiva de la Wake Word (*"Oye Akai"* / *"Akai"*) o de activación manual desde la bandeja.
+    * *(Opcional)* Launcher ultraligero (`Akai.exe` de ~20 KB en la raíz o script runner) cuyo único propósito es despachar la ruta de `pythonw.exe` sin empaquetar código adentro.
+
+### 13.2. `[x]` Integración en la Bandeja del Sistema (Hidden Icons / System Tray) (Completado en Spec 013)
+* **Objetivo:** Proveer control permanente y discreto de Akai a través de un icono oficial ubicado en la bandeja del sistema (*hidden icons* / *system tray*).
+* **Interacción del Icono:**
+    * **Clic / Menú Contextual:**
+        * **"Despertar Akai" / "Show Akai" / "Escuchar":** Saca a Akai del reposo (`STANDBY`) y la despliega directamente en estado `LISTENING` (idéntico a haber pronunciado *"Oye Akai"* por voz), lista para recibir instrucciones sin necesidad de hablarle primero.
+        * **"Salir de Akai" / "Quit Akai":** Cierre limpio y ordenado de todos los hilos, subprocesos de fondo (Everything daemon, AntigravityDaemon), motor de audio y ventanas PyWebView.
+    * **Tooltip Dinámico:** Muestra el estado operativo de Akai al pasar el ratón por encima (ej. *"Akai OS Assistant — En reposo"* / *"Akai — Escuchando"*).
+* **Arquitectura Técnica:** Implementación ligera mediante `pystray` o `win32gui` nativo, garantizando consumo residual de memoria y cero bloqueo del loop asíncrono.
+
+### 13.3. `[x]` Acceso Directo Indexado en el Menú Inicio (Start Menu & Windows Search) (Completado en Spec 013)
+* **Objetivo:** Permitir que el usuario busque y lance a Akai como cualquier aplicación oficial de Windows (presionando `Windows`, escribiendo *"Akai"* y pulsando `Enter`).
+* **Mecanismo Single-Instance:**
+    * Creación del acceso directo oficial `%AppData%\Microsoft\Windows\Start Menu\Programs\Akai.lnk` con icono oficial de alta resolución apuntando a `pythonw.exe`.
+    * **Comportamiento Inteligente:**
+        * Si Akai **ya está ejecutándose en segundo plano**: el acceso directo actúa como un disparador (vía IPC o socket Win32 local) que despierta la ventana y la pasa a `LISTENING` inmediatamente.
+        * Si Akai **no está corriendo**: levanta el proceso silencioso en segundo plano y lo aloja en el System Tray.
+
+### 13.4. `[x]` Limpieza de Barra de Tareas y Supresión del Icono de Python (Completado en Spec 013)
+* **Problema:** Al desplegarse Akai en pantalla, Windows crea un botón en la barra de tareas con el icono estándar de Python (la serpiente azul y amarilla), ocupando espacio innecesario y restando aspecto de widget nativo.
+* **Solución de Barra de Tareas (`ShowInTaskbar = False`):**
+    * Configurar `form.ShowInTaskbar = False` en WinForms/PyWebView para todas las ventanas (Dock, Previsualizador, Mini Widget).
+    * Al abrirse o minimizarse, Akai **desaparece por completo de la barra de tareas**, comportándose como un verdadero overlay/widget flotante del sistema sin estorbar las aplicaciones abiertas del usuario.
+* **Sustitución Total del Icono de Python:**
+    * En los puntos donde el sistema operativo requiera mostrar el icono del proceso (menú Alt+Tab, cabeceras Win32 y Administrador de Tareas), se inyectará el icono oficial de Akai mediante `form.Icon = Icon(akai_icon_path)`, erradicando por completo cualquier presencia visual de Python.
+
+### 13.5. `[x]` Soporte de Iconografía Oficial (.ico y PNG de Alta Resolución) (Completado en Spec 013)
+* **Especificaciones de Icono:**
+    * Icono oficial de aplicación para el acceso directo del Menú Inicio y cabeceras de ventana.
+    * Icono adaptado para el System Tray (visibilidad optimizada para 16×16 y 32×32 píxeles con soporte de tema claro/oscuro de Windows).
+    * Compatibilidad técnica total: se soportan tanto archivos `.ico` multirresolución nativos (16px a 256px) como imágenes `.png` en alta resolución (512×512 o superior), que un script interno compilará a `.ico` multiformato sin pérdida mediante Pillow.
+
+---
+
+## 14. Auditoría y Trazabilidad de Ideas Iniciales (Decisiones Confirmadas)
+
+### Ideas Ya Completadas, Cubiertas o Descartadas (`[x]`)
+* `[x]` **#1. LLM conversacional que solo busque archivos cuando se requiera:** Logrado en Specs 002, 007 y 009.
+* `[x]` **#2. Búsqueda MFT, listado, metadata y eliminación con confirmación a Papelera:** Logrado en Specs 001, 006, 007 y 011 (`akai-search-mft`, `akai-safe-recycle`).
+* `[x]` **#3. Interfaz con visualizador a la derecha y panel de opciones a la izquierda:** Logrado y perfeccionado con el Dock Compacto + Previsualizador Izquierdo + Ventana Grande Desplegada (Spec 008).
+* `[x]` **#4. Delimitar bien el contexto del agente:** Logrado al 100% con el aislamiento cognitivo en `src/akai_brain/` y su `AGENTS.md` propio (Spec 011).
+* `[x]` **#5. Cambiar la Wake Word por "Akai":** Logrado al 100% con el modelo personalizado `models/oye_akai.onnx` entrenado con la voz real del usuario para *"Oye Akai"* y *"Akai"* (Spec 010).
+* `[x]` **#6. Abrir Programas Oficialmente Reconocidos por Windows:** Logrado en Spec 011 con la skill `akai-os-control` (`scripts/launch_app.py`), indexando `Start Menu` (`%ProgramData%`, `%AppData%`) y `Get-StartApps` con desambiguación en tarjetas `[1]`, `[2]`.
+* `[x]` **#8. Modo ventana con F11 y posición entre sesiones:** Descartado/Superado. Con el modo flotante actual (Spec 008) ya no se usa pantalla completa bloqueante, y se prefiere que al iniciar una nueva sesión siempre aparezca en su posición predeterminada limpia.
+* `[x]` **#9. Comando para cerrar/reposar el programa:** Logrado con comandos de voz de Standby, botón `✕` y cierre de emergencia con `Escape` (Spec 008).
+* `[x]` **#10. Comandos por voz para cambiar de modo ("modo web", "modo búsqueda"):** Superado; el cerebro agéntico detecta la intención automáticamente sin obligar al usuario a cambiar de modo manualmente.
+* `[x]` **#11. Analizar imágenes, PDFs y archivos (ej. renombrar wallpapers según su contenido visual):** Ya funciona de forma 100% nativa y automática gracias a las herramientas multimodales integradas en Antigravity (`view_file`), sin necesidad de desarrollo adicional.
+* `[x]` **#12 y #14. Conectar servicios web y alternativa a Google Home:** Contemplado dentro de la **Sección 11.4 (Ecosistema MCP Propio de Akai)**.
+* `[x]` **#13. Archivo de contexto personal que Akai pueda leer y modificar:** Logrado y perfeccionado con `src/akai_brain/long_term_memory.json` y la skill `akai-ltm-memory` (Specs 005, 007 y 011).
+* `[x]` **#16. Búsquedas menos rígidas apoyadas en el contexto de la conversación:** Logrado gracias a la sesión continua de Antigravity y el puente de 10 intercambios en frío (`last_session_context.json`, Spec 011).
+
+---
+
+### Ideas Pendientes Aprobadas para el Roadmap (`[ ]`)
+
+#### 14.2. `[ ]` Pausa Inteligente cuando Otra Aplicación Usa el Micrófono (`Mic-In-Use Lock` — Evolución de Idea #17)
+* **Objetivo:** En lugar de apagar a Akai por procesos pesados, hacer que **no escuche pasivamente cuando otra aplicación esté utilizando el micrófono en ese momento** (por ejemplo, al estar hablando por **Discord**, en una llamada o en el chat de voz de un juego).
+* **Por qué:** Evita que Akai se active por accidente si el usuario menciona la palabra *"Akai"* mientras conversa con otras personas. Cuando el micrófono está libre (ninguna otra app lo usa), Akai mantiene su escucha pasiva normal; en cuanto Discord u otra app abre el micrófono, Akai se pausa silenciosamente y reanuda sola al terminar la llamada.
+* **Viabilidad Técnica en Windows:** 100% viable y con ~0% de consumo leyendo el registro de privacidad en tiempo real de Windows (`HKCU\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone`, donde Windows marca `LastUsedTimeStop = 0` cuando otra app tiene el micrófono abierto) o vía Windows Core Audio API (`IAudioSessionManager2`).
+
+#### 14.3. `[ ]` Auto-Pausa / Atenuación Multimedia Durante Locución y Procesamiento (`Media Auto-Pause & Ducking`)
+* **Objetivo:** Detectar si el sistema operativo está reproduciendo audio activo (música en Spotify, videos de YouTube, podcasts o reproductores multimedia) y poner en pausa automáticamente la reproducción al momento de procesar o comenzar a hablar, reanudándola suavemente al terminar la locución (o aplicar *audio ducking* temporal).
+* **Por qué:** Evita que Akai hable encima de canciones, videos o contenidos de fondo, garantizando total claridad auditiva tanto para la respuesta de Akai como para que el usuario no pierda el fragmento de lo que estaba escuchando.
+* **Viabilidad Técnica en Windows:** 100% viable mediante:
+  * **Windows Media Control API (GSMTC / `GlobalSystemMediaTransportControls`):** Interfaz oficial de Windows 10/11 para inspeccionar sesiones de medios activas, consultar su estado (`PlaybackStatus == Playing`) y enviar comandos estándar de `TryPauseAsync()` / `TryPlayAsync()` sin depender de SDKs individuales de terceros.
+  * **Simulación de Teclas Multimedia Win32:** Alternativa universal mediante pulsación virtual de `VK_MEDIA_PLAY_PAUSE` (tecla multimedia nativa de Windows `0xB3`).
+  * **Windows Core Audio API (`IAudioSessionControl2`):** Permite censar si hay sesiones de audio activas emitiendo sonido y bajar temporalmente el volumen de apps secundarias (*Audio Ducking*), emulando el comportamiento de asistentes móviles nativos.
+
+#### 14.4. `[ ]` Conexión Móvil con Akai de Escritorio (Idea #15 — Muy Largo Plazo / Post v1.0)
+* **Estado:** Idea exploratoria reservada para **después de terminar la versión 1.0**.
+* **Nota preliminar:** Aún por definir el formato definitivo; la opción de usar un puente mediante **Telegram o Discord** para pedirle datos o archivos a la PC desde el celular se perfila como una alternativa atractiva para evaluar en el futuro.
+
+---
+
+## 15. Migración a Arquitectura de Plugins y Function Calling
+* **Descripción:** Reemplazar el complejo y extenso System Prompt manual de inferencia en llm_client.py (que usa reglas de texto) por **Function Calling** (Herramientas nativas del LLM). 
+* **Ventajas:** Menor consumo de tokens, decisiones mucho más precisas por parte del LLM y código desacoplado.
+* **Implementación:** Crear una carpeta src/plugins/. Cada integración (Sistema, Spotify, Calendario) será un archivo .py que registre sus propias funciones y esquema JSON. Akai cargará automáticamente estas funciones como herramientas al iniciar.
+
+## 16. El Sistema Operativo como API (Powershell Bridge)
+* **Descripción:** Lograr que Akai tenga control real del hardware y sistema.
+* **Ventajas:** Permite subir el volumen, cambiar brillo, apagar pantallas, manipular Wi-Fi o Bluetooth, y gestionar procesos en Windows sin interfaces de terceros.
+* **Implementación:** Crear un Plugin Maestro (Tool) llamado execute_powershell o similar, que valide y ejecute comandos del sistema generados de manera segura.
+
+## 17. Integración con Aplicaciones de Terceros
+* **Descripción:** Interacciones profundas con apps de uso diario.
+* **Ejemplos:**
+    * **Reloj y Alarmas:** Manejo de timers locales, cronómetros y eventos de alerta.
+    * **Calendario:** Integración con Windows Graph API o Google Calendar.
+    * **Multimedia (Spotify, etc.):** Control nativo (Play/Pause, saltar, buscar canción) usando SDKs o simulación de teclas multimedia.
+
+## 18. Integración "Context-Aware" Visual Profunda
+* **Descripción:** El LLM tendrá siempre un espejo en tiempo real de lo que hay en la pantalla, más allá de los simples resultados de búsquedas internas.
+* **Implementación:** (Sugerencia del usuario implementada parcialmente) Mantener sincronizada la memoria en el contexto JSON. Futuro: usar modelos multimodales ligeros para "ver" literalmente la pantalla de Windows cuando se lo solicite.
+
+---
+

@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "onboarding_completed": false,
+  "voice_volume": 1.0,
+  "ui": {
+    "spatial_memory": {
+      "expanded_window": {
+        "x": null,
+        "y": null,
+        "width": 860,
+        "height": 520,
+        "monitor": null,
+        "has_custom_geometry": false
+      },
+      "mini_widget": {
+        "x": null,
+        "y": null,
+        "monitor": null,
+        "has_custom_position": false
+      }
+    }
+  },
+  "weather_location_cache": null
+}

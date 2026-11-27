@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "magichome-lighting": {
+      "command": ".venv_mcp/Scripts/python.exe",
+      "args": ["-m", "magichome_mcp.server"],
+      "env": {
+        "LIGHTING_DEVICES_CONFIG": "lighting_devices.json",
+        "LIGHTING_SCENES_CONFIG": "lighting_scenes.json"
+      }
+    }
+  }
+}

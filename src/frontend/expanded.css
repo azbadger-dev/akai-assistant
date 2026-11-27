@@ -1,0 +1,493 @@
+/* ==========================================================================
+   AKAI OS ASSISTANT — VENTANA GRANDE DESPLEGADA (expanded.css)
+   Spec 008: Proporción ~16:10, Smoked Glassmorphism, Arrastre Win32 y Resize
+   ========================================================================== */
+
+:root {
+  --bg-smoked-glass: rgba(8, 4, 6, 0.84);
+  --border-crimson: 1px solid rgba(255, 60, 60, 0.22);
+  --border-crimson-hover: 1px solid rgba(255, 80, 80, 0.55);
+  --shadow-deep: 0 14px 40px rgba(0, 0, 0, 0.8), 0 0 30px rgba(255, 20, 20, 0.12);
+  --inner-vignette: inset 0 0 25px rgba(0, 0, 0, 0.8);
+
+  --font-base: 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Consolas', monospace;
+  --text-white: #FFFFFF;
+  --text-platinum: #E5E4E2;
+  --text-muted: rgba(229, 228, 226, 0.65);
+  --accent-crimson: #D60B0B;
+
+  --ease-smooth: cubic-bezier(0.16, 1, 0.3, 1);
+  --transition-fast: 200ms var(--ease-smooth);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: transparent !important;
+  font-family: var(--font-base);
+  color: var(--text-white);
+  user-select: none;
+}
+
+/* Ventana Principal Flotante (Sin sombras exteriores raras, ocupa la ventana completa) */
+#expanded-window {
+  width: 100%;
+  height: 100%;
+  border-radius: 14px;
+  background: var(--bg-smoked-glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: var(--border-crimson);
+  box-shadow: var(--inner-vignette);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: opacity 250ms var(--ease-smooth),
+              transform 250ms var(--ease-smooth),
+              background 400ms var(--ease-smooth),
+              border-color 400ms var(--ease-smooth),
+              box-shadow 400ms var(--ease-smooth);
+}
+
+/* ==========================================================================
+   BORDES DE REDIMENSIONAMIENTO WIN32 (RF-16)
+   ========================================================================== */
+.resize-handle {
+  position: absolute;
+  z-index: 40;
+}
+
+.resize-n {
+  top: 0;
+  left: 12px;
+  right: 12px;
+  height: 8px;
+  cursor: ns-resize;
+}
+
+.resize-s {
+  bottom: 0;
+  left: 12px;
+  right: 12px;
+  height: 8px;
+  cursor: ns-resize;
+}
+
+.resize-w {
+  top: 12px;
+  bottom: 12px;
+  left: 0;
+  width: 8px;
+  cursor: ew-resize;
+}
+
+.resize-e {
+  top: 12px;
+  bottom: 12px;
+  right: 0;
+  width: 8px;
+  cursor: ew-resize;
+}
+
+.resize-nw {
+  top: 0;
+  left: 0;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+}
+
+.resize-ne {
+  top: 0;
+  right: 0;
+  width: 14px;
+  height: 14px;
+  cursor: nesw-resize;
+}
+
+.resize-sw {
+  bottom: 0;
+  left: 0;
+  width: 14px;
+  height: 14px;
+  cursor: nesw-resize;
+}
+
+.resize-se {
+  bottom: 0;
+  right: 0;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+}
+
+/* ==========================================================================
+   CONTROLES SUPERIORES IZQUIERDOS: BOTÓN COLAPSO (↘) Y TIRADOR (• • •)
+   ========================================================================== */
+.top-bar-controls {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.control-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(22, 10, 14, 0.75);
+  border: 1px solid rgba(255, 60, 60, 0.3);
+  color: var(--text-platinum);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  font-size: 15px;
+}
+
+.control-btn:hover {
+  background: rgba(214, 11, 11, 0.35);
+  border: var(--border-crimson-hover);
+  color: #FFFFFF;
+  transform: scale(1.06);
+  box-shadow: 0 0 12px rgba(255, 40, 40, 0.4);
+}
+
+/* Tirador de Arrastre Exclusivo de Tres Puntos (• • •, RF-15) */
+.drag-handle {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: rgba(22, 10, 14, 0.65);
+  border: 1px solid rgba(255, 60, 60, 0.25);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: grab;
+  transition: all var(--transition-fast);
+}
+
+.drag-handle:hover {
+  background: rgba(30, 14, 20, 0.85);
+  border: var(--border-crimson-hover);
+  box-shadow: 0 0 10px rgba(255, 50, 50, 0.3);
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+  background: rgba(214, 11, 11, 0.3);
+}
+
+.drag-handle .dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background-color: rgba(229, 228, 226, 0.75);
+  transition: background-color var(--transition-fast);
+}
+
+.drag-handle:hover .dot {
+  background-color: #FFFFFF;
+}
+
+/* ==========================================================================
+   ÁREA DE CONTENIDO PRINCIPAL Y SCROLLBAR CARMESÍ (RF-13)
+   ========================================================================== */
+#expanded-wrapper {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  padding: 46px 20px 18px 26px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+#expanded-scroll-area {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 8px; /* Espacio limpio entre el texto y la barra de scroll */
+  user-select: text;
+  transition: -webkit-mask-image 180ms ease, mask-image 180ms ease;
+}
+
+/* Modos de Desvanecimiento Inteligente (Smart Scroll Mask) */
+.mask-none {
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+
+.mask-bottom {
+  mask-image: linear-gradient(to bottom, black 0%, black calc(100% - 32px), transparent 100%);
+  -webkit-mask-image: -webkit-linear-gradient(top, black 0%, black calc(100% - 32px), transparent 100%);
+}
+
+.mask-top {
+  mask-image: linear-gradient(to bottom, transparent 0%, black 32px, black 100%);
+  -webkit-mask-image: -webkit-linear-gradient(top, transparent 0%, black 32px, black 100%);
+}
+
+.mask-both {
+  mask-image: linear-gradient(to bottom, transparent 0%, black 32px, black calc(100% - 32px), transparent 100%);
+  -webkit-mask-image: -webkit-linear-gradient(top, transparent 0%, black 32px, black calc(100% - 32px), transparent 100%);
+}
+
+#expanded-content {
+  width: 100%;
+  color: var(--text-platinum);
+}
+
+.custom-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.custom-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.custom-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 60, 60, 0.28);
+  border-radius: 4px;
+}
+
+.custom-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--accent-crimson);
+}
+
+.empty-placeholder {
+  color: var(--text-muted);
+  font-style: italic;
+  font-size: 0.95rem;
+  margin-top: 20px;
+}
+
+/* Tipografía Rica en Markdown */
+#expanded-content h1 {
+  font-size: 1.45rem;
+  color: #FFFFFF;
+  margin: 0 0 14px 0;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  border-bottom: 1px solid rgba(255, 60, 60, 0.22);
+  padding-bottom: 8px;
+}
+
+#expanded-content h2 {
+  font-size: 1.25rem;
+  color: var(--text-platinum);
+  margin: 18px 0 10px 0;
+  font-weight: 600;
+}
+
+#expanded-content h3 {
+  font-size: 1.05rem;
+  color: var(--text-platinum);
+  margin: 14px 0 8px 0;
+  font-weight: 500;
+}
+
+#expanded-content h4 {
+  font-size: 0.98rem;
+  color: #FFFFFF;
+  margin: 12px 0 6px 0;
+  font-weight: 600;
+}
+
+#expanded-content h5, #expanded-content h6 {
+  font-size: 0.90rem;
+  color: var(--text-platinum);
+  margin: 10px 0 4px 0;
+  font-weight: 500;
+}
+
+#expanded-content hr, #expanded-content hr.akai-hr {
+  border: none;
+  border-top: 1px solid rgba(255, 60, 60, 0.25);
+  margin: 16px 0;
+}
+
+#expanded-content p {
+  margin: 0 0 14px 0;
+  line-height: 1.6;
+  color: #ECECEC;
+  font-size: 0.95rem;
+  word-break: break-word;
+}
+
+#expanded-content b, #expanded-content strong {
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+#expanded-content i, #expanded-content em {
+  color: var(--text-platinum);
+  font-style: italic;
+}
+
+#expanded-content .inline-code {
+  background: rgba(255, 255, 255, 0.08);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  color: #FFAAAA;
+  border: 1px solid rgba(255, 60, 60, 0.2);
+}
+
+#expanded-content .akai-link {
+  color: #FF5555;
+  text-decoration: none;
+  border-bottom: 1px dashed var(--accent-crimson);
+  transition: color var(--transition-fast);
+}
+
+#expanded-content .akai-link:hover {
+  color: #FFFFFF;
+}
+
+#expanded-content blockquote, #expanded-content .akai-quote {
+  border-left: 3px solid var(--accent-crimson);
+  padding: 10px 16px;
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 0 8px 8px 0;
+  margin: 12px 0 16px 0;
+  color: #D1D5DB;
+  font-style: italic;
+}
+
+#expanded-content ul, #expanded-content ol {
+  margin: 0 0 14px 0;
+  padding-left: 24px;
+}
+
+#expanded-content li {
+  margin-bottom: 6px;
+  line-height: 1.5;
+  color: #ECECEC;
+}
+
+/* Tarjetas Numeradas Glassmorphism */
+.cards-container {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 14px;
+  width: 100%;
+  margin-top: 14px;
+  margin-bottom: 16px;
+}
+
+.card {
+  position: relative;
+  background: rgba(20, 10, 14, 0.7);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 60, 60, 0.2);
+  border-radius: 12px;
+  padding: 16px 14px;
+  transition: all 0.25s ease;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.card:hover {
+  background: rgba(35, 15, 22, 0.85);
+  transform: translateY(-2px);
+  border: 1px solid rgba(255, 80, 80, 0.45);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5), 0 0 15px rgba(255, 30, 30, 0.15);
+}
+
+.card-index {
+  position: absolute;
+  top: 0;
+  right: 0;
+  background: linear-gradient(135deg, #D60B0B, #9E0808);
+  color: #FFFFFF;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-bottom-left-radius: 8px;
+  letter-spacing: 0.5px;
+}
+
+.card-content {
+  margin-top: 6px;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: #ECECEC;
+}
+
+/* Bloques de Código Estilo Gemini */
+.code-block {
+  background: #090608;
+  border: 1px solid rgba(255, 60, 60, 0.25);
+  border-radius: 12px;
+  margin: 16px 0;
+  width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.65);
+}
+
+.code-header {
+  background: rgba(255, 255, 255, 0.04);
+  padding: 8px 16px;
+  font-size: 0.75rem;
+  color: var(--text-platinum);
+  font-family: var(--font-mono);
+  border-bottom: 1px solid rgba(255, 60, 60, 0.18);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+}
+
+.code-content {
+  margin: 0;
+  padding: 16px;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: #E6EDF3;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* Animaciones de Ciclo de Vida */
+.window-collapsing {
+  transform: translateY(100px) scale(0.95);
+  opacity: 0;
+}
+
+/* ==========================================================================
+   MODO DEEP FOCUS: VENTANA GRANDE (Spec 014)
+   ========================================================================== */
+#expanded-window.dock-deep-focus {
+  background: #020102 !important;
+  border-color: rgba(255, 30, 30, 0.65) !important;
+  box-shadow: 0 0 24px rgba(220, 15, 15, 0.28), inset 0 0 20px rgba(0, 0, 0, 0.9) !important;
+  transition: background 400ms cubic-bezier(0.16, 1, 0.3, 1),
+              border-color 400ms cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 400ms cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+

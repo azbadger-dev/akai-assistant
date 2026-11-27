@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Akai OS Assistant - Dock</title>
+  <link href="https://unpkg.com/boxicons@2.1.4/css/boxicons.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+        "simplex-noise": "https://cdn.jsdelivr.net/npm/simplex-noise@4.0.1/dist/esm/simplex-noise.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="dock-container" class="dock-emerging">
+    
+    <!-- Columna Izquierda: Previsualizador Compacto (260 × 307 px) -->
+    <div id="preview-module" class="smoked-glass">
+      <button id="btn-expand-dock" class="btn-expand" title="Expandir a Ventana Grande (↖)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="17" y1="17" x2="7" y2="7"></line>
+          <polyline points="17 7 7 7 7 17"></polyline>
+        </svg>
+      </button>
+      <div id="preview-content"></div>
+    </div>
+
+    <!-- Columna Derecha Fija (210 × 307 px) -->
+    <div id="right-column">
+      <!-- Fila 1: Visualizador 3D (210 × 210 px) -->
+      <div id="visualizer-module" class="smoked-glass">
+        <!-- Botón de Minimizar a modo compacto (—) -->
+        <button id="btn-minimize-dock" class="btn-dock-action" title="Minimizar a modo compacto (—)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+        </button>
+
+        <!-- Botón de Cierre / Standby (✕) -->
+        <button id="btn-close-dock" class="btn-dock-action" title="Pasar a Standby / Reposo">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+
+        <!-- Tirador de Arrastre para Modo Mini (• • •) -->
+        <div id="mini-drag-handle" class="mini-drag-handle" title="Arrastrar mini-visualizador">
+          <span class="dot"></span>
+          <span class="dot"></span>
+          <span class="dot"></span>
+        </div>
+
+        <div id="visualizer-container"></div>
+      </div>
+
+      <!-- Fila 2: Módulo de Estado / Texto Orbe (210 × 85 px) -->
+      <div id="status-module" class="smoked-glass">
+        <div id="status-title">AKAI</div>
+        <div id="status-orb-text">Esperando llamado...</div>
+      </div>
+    </div>
+
+  </div>
+
+  <audio id="akai-voice-audio" preload="auto"></audio>
+
+  <!-- Script base resiliente sin módulos para comunicación infalible con pywebview -->
+  <script src="app.js"></script>
+
+  <!-- Módulo Three.js 3D -->
+  <script type="module">
+    import './visualizer.js';
+    function bootVisualizer() {
+      if (typeof window.initThreeVisualizer === 'function') {
+        const viz = window.initThreeVisualizer('visualizer-container');
+        if (viz && window.onVisualizerReady) {
+          window.onVisualizerReady(viz);
+        }
+      }
+    }
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', bootVisualizer);
+    } else {
+      bootVisualizer();
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+qa_baseline.py — Harness determinista reutilizable de no-regresión y auditoría QA (Zero-Bloatware).
+
+Centraliza las verificaciones repetitivas de todas las specs y hotfixes de Akai OS Assistant
+usando exclusivamente la librería estándar de Python:
+  - Compilación limpia (`--check-compile`) sin dejar residuos `__pycache__` en el repo.
+  - Auditoría estática de desacoplamiento e integridad (`--check-static`).
+  - Higiene Git y preservación opcional de archivos protegidos (`--check-git`, `--strict-tray`, `--strict-reqs`).
+  - Inspección de recursos CPU/RAM/VRAM y procesos zombi (`--check-resources`, `--strict-zombies`) usando `Get-Process` (nunca `tasklist`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import hashlib
+import json
+import os
+import py_compile
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Tuple
+
+
+CREATE_NO_WINDOW = 0x08000000
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+# Hashes SHA-256 (16 hex) y patrones genéricos de privacidad para evitar exponer datos en claro
+FORBIDDEN_TOKEN_HASHES: Tuple[Tuple[str, str], ...] = (
+    ("c7b04530b1118f45", "nombre personal"),
+    ("8330f6db5a89b832", "latitud privada"),
+    ("635dadce8b234bcf", "longitud privada"),
+    ("04c12969a7e15b5f", "IP LAN dispositivo 1"),
+    ("ca0c748ab37dd4cf", "IP LAN dispositivo 2"),
+    ("829ae1c1d6504665", "MAC hardware 1"),
+    ("d27c75ff3f990b83", "MAC hardware 2"),
+)
+
+FORBIDDEN_REGEXES: Tuple[Tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b192\.168\.\d+\.\d+\b"), "IP LAN 192.168.x.x"),
+    (re.compile(r"[A-Za-z0-9._%+-]+@(?:gmail|hotmail|outlook|yahoo)\.[A-Za-z]{2,}", re.I), "correo personal"),
+)
+
+DYNAMIC_GIT_EXCLUSIONS: Tuple[str, ...] = (
+    ".env",
+    "config.json",
+    "src/akai_brain/last_session_context.json",
+    "src/akai_brain/long_term_memory.json",
+    "src/akai_brain/long_term_memory.json.bak",
+    "src/akai_brain/lighting_devices.json",
+    "src/akai_brain/lighting_scenes.json",
+)
+
+
+def _strip_accents(text: str) -> str:
+    return (
+        text.lower()
+        .replace("á", "a")
+        .replace("é", "e")
+        .replace("í", "i")
+        .replace("ó", "o")
+        .replace("ú", "u")
+    )
+
+
+def _run_cmd(args: List[str], timeout: float = 10.0) -> Tuple[int, str, str]:
+    proc = subprocess.run(
+        args,
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        creationflags=CREATE_NO_WINDOW,
+    )
+    return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
+
+
+def check_compile() -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    py_files: List[Path] = []
+    for base in (REPO_ROOT / "src" / "backend", REPO_ROOT / "src" / "akai_brain", REPO_ROOT / "tools"):
+        if not base.exists():
+            continue
+        for root, dirs, files in os.walk(base):
+            dirs[:] = [d for d in dirs if d not in {".venv_mcp", ".venv", "__pycache__", ".git", "biblioteca_voces"}]
+            for fname in files:
+                if fname.endswith(".py"):
+                    py_files.append(Path(root) / fname)
+
+    errors: List[str] = []
+    with tempfile.TemporaryDirectory(prefix="akai_qa_pyc_") as tmp_dir:
+        for idx, py_path in enumerate(sorted(py_files)):
+            cfile = os.path.join(tmp_dir, f"mod_{idx}.pyc")
+            try:
+                py_compile.compile(str(py_path), cfile=cfile, doraise=True)
+            except Exception as exc:
+                rel = py_path.relative_to(REPO_ROOT)
+                errors.append(f"{rel}: {exc}")
+
+    return {
+        "name": "compile",
+        "passed": len(errors) == 0,
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+        "checked_files": len(py_files),
+        "errors": errors,
+    }
+
+
+def check_static() -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    candidate_patterns = [
+        "src/backend/*.py",
+        "src/frontend/*",
+        "src/akai_brain/AGENTS.md",
+        "src/akai_brain/.agents/skills/*/*.md",
+        "src/akai_brain/.agents/skills/*/scripts/*.py",
+        "src/akai_brain/magichome_mcp/*.py",
+        "blueprints/*.blueprint.json",
+        ".env.example",
+    ]
+    files_to_scan: List[Path] = []
+    for pattern in candidate_patterns:
+        for match in sorted(glob.glob(str(REPO_ROOT / pattern))):
+            p = Path(match)
+            if p.is_file():
+                files_to_scan.append(p)
+
+    leaks: List[str] = []
+    for fpath in files_to_scan:
+        try:
+            content = fpath.read_text(encoding="utf-8", errors="replace")
+        except Exception as exc:
+            leaks.append(f"{fpath.relative_to(REPO_ROOT)}: unreadable ({exc})")
+            continue
+        norm = _strip_accents(content)
+        tokens = set(re.findall(r"[a-z0-9._-]+", norm))
+        hashed_tokens = {hashlib.sha256(t.encode("utf-8")).hexdigest()[:16]: t for t in tokens}
+        for digest, label in FORBIDDEN_TOKEN_HASHES:
+            if digest in hashed_tokens:
+                leaks.append(f"{fpath.relative_to(REPO_ROOT)}: coincidencia privada ({label})")
+        for rx, label in FORBIDDEN_REGEXES:
+            if rx.search(content):
+                leaks.append(f"{fpath.relative_to(REPO_ROOT)}: patrón prohibido ({label})")
+
+    core_path = REPO_ROOT / "src" / "backend" / "core.py"
+    app_id_ok = False
+    if core_path.exists():
+        app_id_ok = 'SetCurrentProcessExplicitAppUserModelID("azbadger.akai.assistant.v1")' in core_path.read_text(
+            encoding="utf-8", errors="replace"
+        )
+    if not app_id_ok:
+        leaks.append("src/backend/core.py: AppUserModelID 'azbadger.akai.assistant.v1' ausente")
+
+    return {
+        "name": "static",
+        "passed": len(leaks) == 0,
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+        "scanned_files": len(files_to_scan),
+        "app_user_model_id_ok": app_id_ok,
+        "leaks": leaks,
+    }
+
+
+def check_git(strict_tray: bool = False, strict_reqs: bool = False) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    issues: List[str] = []
+
+    rc, out, err = _run_cmd(["git", "ls-files", "--", *DYNAMIC_GIT_EXCLUSIONS])
+    if rc != 0:
+        issues.append(f"git ls-files error: {err}")
+    elif out:
+        issues.append(f"Archivos dinamicos aun rastreados en Git: {out.splitlines()}")
+
+    if (REPO_ROOT / "scratch").exists():
+        issues.append("Carpeta temporal scratch/ existe en el repositorio")
+
+    temp_artifacts: List[str] = []
+    for base in (REPO_ROOT, REPO_ROOT / "src"):
+        for root, dirs, files in os.walk(base):
+            if base == REPO_ROOT and Path(root) != REPO_ROOT:
+                dirs[:] = []
+                continue
+            dirs[:] = [d for d in dirs if not d.startswith(".venv") and d not in {".git", "__pycache__"}]
+            for fname in files:
+                if fname.endswith(".tmp") or fname.endswith(".corrupt.bak"):
+                    temp_artifacts.append(str((Path(root) / fname).relative_to(REPO_ROOT)))
+    if temp_artifacts:
+        issues.append(f"Artefactos temporales residuales: {temp_artifacts}")
+
+    tray_clean = True
+    if strict_tray:
+        rc_t, out_t, err_t = _run_cmd(["git", "diff", "--", "src/backend/tray_manager.py"])
+        if rc_t != 0 or out_t:
+            tray_clean = False
+            issues.append(f"src/backend/tray_manager.py modificado o diff fallido ({err_t})")
+
+    reqs_clean = True
+    if strict_reqs:
+        rc_r, out_r, err_r = _run_cmd(["git", "diff", "--", "requirements.txt"])
+        if rc_r != 0 or out_r:
+            reqs_clean = False
+            issues.append(f"requirements.txt modificado o diff fallido ({err_r})")
+
+    return {
+        "name": "git",
+        "passed": len(issues) == 0,
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+        "strict_tray_clean": tray_clean,
+        "strict_reqs_clean": reqs_clean,
+        "issues": issues,
+    }
+
+
+def check_resources(strict_zombies: bool = False) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    issues: List[str] = []
+    my_pid = os.getpid()
+
+    ps_script = (
+        "Get-Process -Name python,pythonw -ErrorAction SilentlyContinue | "
+        "Select-Object Id,ProcessName,@{N='WS_MB';E={[math]::Round($_.WorkingSet64/1MB,1)}},CPU | "
+        "ConvertTo-Json -Compress"
+    )
+    python_procs: List[Dict[str, Any]] = []
+    try:
+        rc, out, _ = _run_cmd(["powershell", "-NoProfile", "-Command", ps_script], timeout=6.0)
+        if rc == 0 and out:
+            parsed = json.loads(out)
+            items = parsed if isinstance(parsed, list) else [parsed]
+            for item in items:
+                pid = int(item.get("Id", 0))
+                if pid and pid != my_pid:
+                    python_procs.append({
+                        "pid": pid,
+                        "name": item.get("ProcessName"),
+                        "ws_mb": item.get("WS_MB"),
+                        "cpu_s": item.get("CPU"),
+                    })
+    except Exception as exc:
+        issues.append(f"Error consultando Get-Process: {exc}")
+
+    if strict_zombies and python_procs:
+        issues.append(f"Procesos python/pythonw activos detectados: {python_procs}")
+
+    gpu_python_apps: List[str] = []
+    nvidia_available = True
+    try:
+        rc_nv, out_nv, _ = _run_cmd(
+            ["nvidia-smi", "--query-compute-apps=pid,process_name,used_memory", "--format=csv,noheader"],
+            timeout=5.0,
+        )
+        if rc_nv == 0 and out_nv:
+            for line in out_nv.splitlines():
+                lower = line.lower()
+                if "python" in lower or "akai" in lower:
+                    gpu_python_apps.append(line.strip())
+    except FileNotFoundError:
+        nvidia_available = False
+    except Exception:
+        nvidia_available = False
+
+    if gpu_python_apps:
+        issues.append(f"Uso de VRAM detectado para procesos Python/Akai: {gpu_python_apps}")
+
+    return {
+        "name": "resources",
+        "passed": len(issues) == 0,
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+        "other_python_processes": python_procs,
+        "nvidia_smi_checked": nvidia_available,
+        "gpu_python_vram_entries": gpu_python_apps,
+        "issues": issues,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Akai OS Assistant — QA Baseline Harness")
+    parser.add_argument("--all", action="store_true", help="Ejecuta todas las auditorías base")
+    parser.add_argument("--check-compile", action="store_true", help="Compila archivos .py sin dejar residuos")
+    parser.add_argument("--check-static", action="store_true", help="Escaneo estático de privacidad/desacoplamiento")
+    parser.add_argument("--check-git", action="store_true", help="Verifica higiene Git y temporales")
+    parser.add_argument("--check-resources", action="store_true", help="Audita procesos Python y VRAM RTX 2060")
+    parser.add_argument("--strict-tray", action="store_true", help="Exige git diff vacío en tray_manager.py")
+    parser.add_argument("--strict-reqs", action="store_true", help="Exige git diff vacío en requirements.txt")
+    parser.add_argument("--strict-zombies", action="store_true", help="Falla si existen otros procesos python/pythonw")
+    parser.add_argument("--json", action="store_true", help="Salida estructurada en JSON")
+    args = parser.parse_args()
+
+    run_all = args.all or not (
+        args.check_compile or args.check_static or args.check_git or args.check_resources
+    )
+
+    results: List[Dict[str, Any]] = []
+    if run_all or args.check_compile:
+        results.append(check_compile())
+    if run_all or args.check_static:
+        results.append(check_static())
+    if run_all or args.check_git:
+        results.append(check_git(strict_tray=args.strict_tray, strict_reqs=args.strict_reqs))
+    if run_all or args.check_resources:
+        results.append(check_resources(strict_zombies=args.strict_zombies))
+
+    overall_pass = all(r["passed"] for r in results)
+    payload = {"passed": overall_pass, "checks": results}
+
+    if args.json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        print("=== AKAI QA BASELINE HARNESS ===")
+        for r in results:
+            status = "PASS" if r["passed"] else "FAIL"
+            print(f"[{status}] {r['name']:10s} ({r['elapsed_ms']:.2f} ms)")
+            for key in ("errors", "leaks", "issues"):
+                for item in r.get(key, []):
+                    print(f"       - {item}")
+            if r["name"] == "resources" and r.get("other_python_processes"):
+                print(f"       - Otros python/pythonw activos: {r['other_python_processes']}")
+        print(f"VEREDICTO: {'PASS' if overall_pass else 'FAIL'}")
+
+    return 0 if overall_pass else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

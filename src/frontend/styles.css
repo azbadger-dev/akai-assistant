@@ -1,0 +1,572 @@
+/* ==========================================================================
+   AKAI OS ASSISTANT — DOCK COMPACTO (SMOKED GLASSMORPHISM)
+   Spec 008: Grilla 2x2, Vidrio Ahumado, Borde Carmesí y Animaciones de Tareas
+   ========================================================================== */
+
+:root {
+  /* Paleta Base Smoked Glassmorphism Carmesí (Translúcido sobre Escritorio) */
+  --bg-smoked-glass: rgba(10, 4, 7, 0.64);
+  --bg-smoked-glass-elevated: rgba(14, 6, 10, 0.74);
+  --border-crimson: 1px solid rgba(255, 60, 60, 0.26);
+  --border-crimson-hover: 1px solid rgba(255, 80, 80, 0.55);
+  --shadow-deep: 0 4px 10px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(255, 20, 20, 0.08);
+  --inner-vignette: inset 0 0 22px rgba(0, 0, 0, 0.55);
+
+  /* Tipografía */
+  --font-base: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Segoe UI Emoji', sans-serif;
+  --font-mono: 'JetBrains Mono', 'Consolas', monospace;
+  --text-white: #FFFFFF;
+  --text-platinum: #E5E4E2;
+  --text-muted: rgba(229, 228, 226, 0.65);
+  --accent-crimson: #D60B0B;
+
+  /* Animación */
+  --ease-smooth: cubic-bezier(0.16, 1, 0.3, 1);
+  --transition-fast: 220ms var(--ease-smooth);
+}
+
+* {
+  box-sizing: border-box;
+  user-select: none;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: transparent !important;
+  font-family: var(--font-base);
+  color: var(--text-white);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+/* Contenedor General del Dock (Alineado en Esquina Inferior Derecha) */
+#dock-container {
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 16px;
+  transform-origin: bottom right;
+  opacity: 0;
+}
+
+/* Paneles Smoked Glassmorphism */
+.smoked-glass {
+  background: linear-gradient(135deg, rgba(24, 10, 16, 0.78) 0%, rgba(10, 4, 7, 0.88) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: var(--border-crimson);
+  box-shadow: inset 0 1px 1px 0 rgba(255, 120, 120, 0.28), var(--shadow-deep), var(--inner-vignette);
+  position: relative;
+  transition: background 400ms var(--ease-smooth),
+              border-color 400ms var(--ease-smooth),
+              box-shadow 400ms var(--ease-smooth);
+}
+
+/* ==========================================================================
+   COLUMNA IZQUIERDA: PREVISUALIZADOR COMPACTO (260 × 307 px)
+   ========================================================================== */
+#preview-module {
+  display: none;
+  width: 260px;
+  min-width: 260px;
+  max-width: 260px;
+  height: 307px;
+  min-height: 307px;
+  max-height: 307px;
+  border-radius: 18px;
+  overflow: hidden;
+  flex-direction: column;
+}
+
+/* Se muestra cuando el dock tiene la clase has-preview */
+#dock-container.has-preview #preview-module {
+  display: flex;
+}
+
+/* Botón de Expansión en la Esquina Superior Izquierda (↖) */
+.btn-expand {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 20;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(22, 10, 14, 0.75);
+  border: 1px solid rgba(255, 60, 60, 0.3);
+  color: var(--text-platinum);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  font-size: 14px;
+}
+
+.btn-expand:hover {
+  background: rgba(214, 11, 11, 0.35);
+  border: var(--border-crimson-hover);
+  color: #FFFFFF;
+  transform: scale(1.08);
+  box-shadow: 0 0 12px rgba(255, 40, 40, 0.4);
+}
+
+/* Botones de Acción en Visualizer (— y ✕) */
+.btn-dock-action {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 20;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(22, 10, 14, 0.75);
+  border: 1px solid rgba(255, 60, 60, 0.3);
+  color: var(--text-platinum);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  font-size: 14px;
+}
+
+#btn-minimize-dock {
+  right: 44px;
+}
+
+#btn-close-dock {
+  right: 10px;
+}
+
+.btn-dock-action:hover {
+  background: rgba(214, 11, 11, 0.45);
+  border: var(--border-crimson-hover);
+  color: #FFFFFF;
+  transform: scale(1.08);
+  box-shadow: 0 0 12px rgba(255, 40, 40, 0.4);
+}
+
+/* Tirador de Arrastre para Modo Mini (• • •) */
+#mini-drag-handle {
+  display: none;
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: rgba(22, 10, 14, 0.75);
+  border: 1px solid rgba(255, 60, 60, 0.25);
+  cursor: grab;
+  transition: all var(--transition-fast);
+}
+
+#mini-drag-handle:hover {
+  background: rgba(214, 11, 11, 0.35);
+  border-color: rgba(255, 80, 80, 0.55);
+  box-shadow: 0 0 10px rgba(255, 40, 40, 0.3);
+}
+
+#mini-drag-handle:active {
+  cursor: grabbing;
+}
+
+#mini-drag-handle .dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--text-platinum);
+  transition: background var(--transition-fast);
+}
+
+#mini-drag-handle:hover .dot {
+  background: #FFFFFF;
+}
+
+/* Área de Contenido del Previsualizador con Desvanecimiento Gradual */
+#preview-content {
+  width: 100%;
+  height: 100%;
+  padding: 42px 14px 14px 14px;
+  overflow: hidden;
+  font-size: 0.82rem;
+  line-height: 1.42;
+  color: var(--text-platinum);
+  word-break: break-word;
+
+  /* Fade-out inferior (72% a 100%) y lateral derecho (85% a 100%) */
+  mask-image: linear-gradient(to bottom, black 72%, transparent 100%),
+              linear-gradient(to right, black 85%, transparent 100%);
+  -webkit-mask-image: -webkit-linear-gradient(top, black 72%, transparent 100%),
+                      -webkit-linear-gradient(left, black 85%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+
+#preview-content h1, #preview-content h2, #preview-content h3,
+#preview-content h4, #preview-content h5, #preview-content h6 {
+  font-size: 0.92rem;
+  margin: 10px 0 6px 0;
+  color: #FFFFFF;
+  border-bottom: 1px solid rgba(255, 60, 60, 0.2);
+  padding-bottom: 3px;
+  font-weight: 600;
+}
+
+#preview-content h4, #preview-content h5, #preview-content h6 {
+  font-size: 0.84rem;
+  color: var(--text-platinum);
+  border-bottom: 1px dashed rgba(255, 60, 60, 0.15);
+}
+
+#preview-content hr, #preview-content hr.akai-hr {
+  border: none;
+  border-top: 1px solid rgba(255, 60, 60, 0.25);
+  margin: 10px 0;
+}
+
+#preview-content p {
+  margin: 0 0 8px 0;
+}
+
+#preview-content ul, #preview-content ol {
+  margin: 0 0 8px 0;
+  padding-left: 18px;
+}
+
+#preview-content li {
+  margin-bottom: 4px;
+}
+
+#preview-content code {
+  font-family: var(--font-mono);
+  font-size: 0.8em;
+  background: rgba(255, 255, 255, 0.08);
+  padding: 1px 4px;
+  border-radius: 4px;
+  color: #FFAAAA;
+}
+
+#preview-content .cards-container {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+#preview-content .card {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 60, 60, 0.16);
+}
+
+#preview-content .card-index {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #FF6666;
+  flex-shrink: 0;
+}
+
+#preview-content .card-content {
+  font-size: 0.78rem;
+  color: var(--text-platinum);
+}
+
+#preview-content .code-block {
+  margin: 6px 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 60, 60, 0.18);
+}
+
+#preview-content .code-header {
+  padding: 3px 8px;
+  font-size: 0.68rem;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  color: var(--text-muted);
+  background: rgba(255, 60, 60, 0.1);
+}
+
+#preview-content .code-content {
+  margin: 0;
+  padding: 6px 8px;
+  font-size: 0.74rem;
+  overflow: hidden;
+}
+
+#preview-content .code-content code {
+  background: transparent;
+  padding: 0;
+}
+
+/* ==========================================================================
+   COLUMNA DERECHA FIJA (210 × 307 px en total)
+   ========================================================================== */
+#right-column {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 210px;
+  min-width: 210px;
+  max-width: 210px;
+  height: 307px;
+  min-height: 307px;
+  max-height: 307px;
+}
+
+/* Fila Superior: Visualizador 3D (210 × 210 px) */
+#visualizer-module {
+  width: 210px;
+  min-width: 210px;
+  max-width: 210px;
+  height: 210px;
+  min-height: 210px;
+  max-height: 210px;
+  border-radius: 18px;
+  overflow: hidden;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#visualizer-container {
+  width: 210px;
+  height: 210px;
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#visualizer-container canvas {
+  display: block;
+  width: 210px !important;
+  height: 210px !important;
+  background: transparent !important;
+}
+
+/* Fila Inferior: Módulo de Estado / Texto Orbe (210 × 85 px) */
+#status-module {
+  width: 210px;
+  min-width: 210px;
+  max-width: 210px;
+  height: 85px;
+  min-height: 85px;
+  max-height: 85px;
+  border-radius: 16px;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  overflow: hidden;
+}
+
+#status-title {
+  margin: 0 0 3px 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  transition: color var(--transition-fast);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+#status-title.status-listening {
+  color: #FF5555;
+  text-shadow: 0 0 8px rgba(255, 60, 60, 0.4);
+}
+
+#status-title.status-thinking {
+  color: #FF7777;
+  text-shadow: 0 0 10px rgba(255, 60, 60, 0.6);
+}
+
+#status-title.fallback-warning {
+  color: #D60B0B !important;
+  letter-spacing: 1px;
+  text-shadow: 0 0 8px rgba(214, 11, 11, 0.45);
+}
+
+#status-module.fallback-active {
+  border: 1px solid rgba(214, 11, 11, 0.65) !important;
+  box-shadow: 0 0 10px rgba(214, 11, 11, 0.25), inset 0 0 12px rgba(214, 11, 11, 0.12) !important;
+}
+
+#status-orb-text {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.25;
+  color: var(--text-white);
+  font-weight: 400;
+  word-break: break-word;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+/* ==========================================================================
+   ANIMACIONES DE CICLO DE VIDA (BARRA DE TAREAS)
+   ========================================================================== */
+.dock-emerging {
+  animation: dockEmerge 320ms var(--ease-smooth) forwards;
+}
+
+.dock-collapsing {
+  animation: dockCollapse 320ms var(--ease-smooth) forwards;
+}
+
+@keyframes dockEmerge {
+  0% {
+    transform: translateY(115%);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes dockCollapse {
+  0% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(115%);
+    opacity: 0;
+  }
+}
+
+/* ==========================================================================
+   MODO MINI-VISUALIZADOR (88 × 88 px con 16px de padding para sombra) (T6)
+   ========================================================================== */
+body.mini-mode-active {
+  justify-content: center !important;
+  align-items: center !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  overflow: visible !important;
+}
+
+#dock-container.mini-mode {
+  position: relative !important;
+  top: auto !important;
+  left: auto !important;
+  padding: 16px !important;
+  margin: 0 !important;
+  gap: 0 !important;
+  width: 120px !important;
+  min-width: 120px !important;
+  max-width: 120px !important;
+  height: 120px !important;
+  min-height: 120px !important;
+  max-height: 120px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  opacity: 1 !important;
+  transform: none !important;
+  background: transparent !important;
+  border: none !important;
+}
+
+#dock-container.mini-mode #preview-module,
+#dock-container.mini-mode #status-module,
+#dock-container.mini-mode #btn-minimize-dock,
+#dock-container.mini-mode #btn-close-dock {
+  display: none !important;
+}
+
+#dock-container.mini-mode #right-column {
+  width: 88px !important;
+  min-width: 88px !important;
+  max-width: 88px !important;
+  height: 88px !important;
+  min-height: 88px !important;
+  max-height: 88px !important;
+  gap: 0 !important;
+}
+
+#dock-container.mini-mode #visualizer-module {
+  width: 88px !important;
+  min-width: 88px !important;
+  max-width: 88px !important;
+  height: 88px !important;
+  min-height: 88px !important;
+  max-height: 88px !important;
+  border-radius: 18px;
+  cursor: pointer; /* Clic restaura el dock normal */
+}
+
+#dock-container.mini-mode #visualizer-container,
+#dock-container.mini-mode #visualizer-container canvas {
+  width: 88px !important;
+  height: 88px !important;
+}
+
+#dock-container.mini-mode #mini-drag-handle {
+  display: flex !important;
+}
+
+#dock-container.mini-mode.has-pending-cards #visualizer-module {
+  border-color: rgba(255, 75, 75, 0.85) !important;
+  box-shadow: 0 0 14px rgba(214, 11, 11, 0.45), inset 0 0 10px rgba(214, 11, 11, 0.22) !important;
+}
+
+/* ==========================================================================
+   ESTADO DE MÁXIMA CONCENTRACIÓN COGNITIVA: DEEP FOCUS (Spec 014)
+   ========================================================================== */
+#dock-container.dock-deep-focus .smoked-glass,
+.dock-deep-focus.smoked-glass,
+#dock-container.dock-deep-focus #preview-module,
+#dock-container.dock-deep-focus #visualizer-module,
+#dock-container.dock-deep-focus #status-module {
+  background: #020102 !important;
+  border-color: rgba(255, 30, 30, 0.65) !important;
+  box-shadow: 0 0 24px rgba(220, 15, 15, 0.28), inset 0 0 20px rgba(0, 0, 0, 0.9) !important;
+  transition: background 400ms cubic-bezier(0.16, 1, 0.3, 1),
+              border-color 400ms cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 400ms cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+#dock-container.dock-deep-focus #status-title {
+  color: #FF3030 !important;
+  text-shadow: 0 0 8px rgba(255, 30, 30, 0.5) !important;
+}
+
+#dock-container.mini-mode.dock-deep-focus #visualizer-module {
+  background: #000000 !important;
+  border-color: rgba(255, 30, 30, 0.85) !important;
+  box-shadow: 0 0 20px rgba(220, 15, 15, 0.45), inset 0 0 12px rgba(0, 0, 0, 0.9) !important;
+}
+
+
+

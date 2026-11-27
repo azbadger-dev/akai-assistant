@@ -1,0 +1,802 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { createNoise3D } from 'simplex-noise';
+
+class AkaiVisualizer {
+  constructor(containerId) {
+    this.container = document.getElementById(containerId);
+    if (!this.container) {
+      console.warn(`[AkaiVisualizer] Contenedor #${containerId} no encontrado.`);
+      return;
+    }
+
+    this.width = this.container.clientWidth || 210;
+    this.height = this.container.clientHeight || 210;
+
+    this.state = 'STANDBY'; // 'STANDBY', 'WAITING', 'LISTENING', 'THINKING', 'SPEAKING'
+    this.nextStateAfterSpeaking = 'WAITING';
+    this.isRunning = false;
+    this.rafId = null;
+
+    // Colores objetivo actuales e interpolados
+    // WAITING: Blanco platino muy pálido (RF-21)
+    this.colorWaitingTop = new THREE.Color(1.0, 1.0, 1.0);
+    this.colorWaitingBottom = new THREE.Color(235 / 255, 220 / 255, 225 / 255);
+
+    // LISTENING: Rojo suave-medio (RF-22)
+    this.colorListeningTop = new THREE.Color(255 / 255, 210 / 255, 210 / 255);
+    this.colorListeningBottom = new THREE.Color(225 / 255, 20 / 255, 20 / 255);
+
+    // THINKING: Rojo saturado e intenso (RF-23)
+    this.colorThinkingTop = new THREE.Color(255 / 255, 140 / 255, 140 / 255);
+    this.colorThinkingBottom = new THREE.Color(255 / 255, 0, 0);
+
+    // DEEP FOCUS: Rojo láser concentrado de alta pureza (Spec 014)
+    this.isDeepFocus = false;
+    this.colorDeepFocusTop = new THREE.Color(255 / 255, 32 / 255, 32 / 255); // #FF2020
+    this.colorDeepFocusBottom = new THREE.Color(221 / 255, 15 / 255, 14 / 255); // #DD0F0E
+
+    // SPEAKING Base: Carmesí activo
+    this.colorSpeakingTop = new THREE.Color(255 / 255, 180 / 255, 180 / 255);
+    this.colorSpeakingBottom = new THREE.Color(240 / 255, 0, 0);
+
+    this.currentColorTop = this.colorWaitingTop.clone();
+    this.currentColorBottom = this.colorWaitingBottom.clone();
+    this.targetColorTop = this.colorWaitingTop.clone();
+    this.targetColorBottom = this.colorWaitingBottom.clone();
+
+    this.currentRotSpeed = 0.0025;
+    this.targetRotSpeed = 0.0025;
+
+    this.baseBloom = 0.55;
+    this.targetBloom = 0.55;
+    this.bloomPulseTimer = 0;
+
+    // Web Audio bindings (Dual-Channel con Audio Ducking de 120 ms - Spec 018)
+    this.audioCtx = null;
+    this.analyser = null;
+    this.dataArray = null;
+    this.ackAudio = null;
+    this.ackSourceNode = null;
+    this.ackGainNode = null;
+    this.isAckPlaying = false;
+    this.finalAudio = null;
+    this.finalSourceNode = null;
+    this.finalGainNode = null;
+    this.isFinalPlaying = false;
+    this.audioElement = null; // Compatibilidad con referencias legacy
+    this.duckingTimeout = null;
+    this.audioInitialized = false;
+
+    this.smoothedBass = 0;
+    this.smoothedMid = 0;
+    this.noiseTime = 0;
+
+    this.initScene();
+    this.initGeometry();
+    this.initNoise();
+    this.initParticles();
+    this.initAudio();
+
+    console.log('[AkaiVisualizer] Inicializado en modo 3D WebGL.');
+  }
+
+  initScene() {
+    this.scene = new THREE.Scene();
+    // Canal alfa transparente sin fondo sólido
+    this.scene.background = null;
+
+    this.camera = new THREE.PerspectiveCamera(45, this.width / this.height, 0.1, 1000);
+    this.camera.position.set(0, 0, 13.5);
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer = new THREE.WebGLRenderer({
+      alpha: true,
+      antialias: true,
+      powerPreference: 'high-performance'
+    });
+    // IMPORTANTE: setPixelRatio DEBE llamarse antes de setSize para que el drawingBuffer coincida en monitores HiDPI (175%)
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(this.width, this.height);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.setClearColor(0x000000, 0); // Fondo totalmente transparente
+    if (this.renderer.domElement) {
+      this.renderer.domElement.style.background = 'transparent';
+    }
+
+    this.container.innerHTML = '';
+    this.container.appendChild(this.renderer.domElement);
+
+    // Post-procesado con UnrealBloomPass
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.setPixelRatio(dpr);
+    this.composer.setSize(this.width, this.height);
+
+    this.renderPass = new RenderPass(this.scene, this.camera, null, new THREE.Color(0, 0, 0), 0);
+    this.renderPass.clearAlpha = 0;
+    this.composer.addPass(this.renderPass);
+
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(this.width, this.height),
+      0.55, // Intensidad inicial (calibrada para evitar burnout)
+      0.4,  // Radio
+      0.08  // Umbral
+    );
+    // Habilitar transparencia en el material básico de pantalla para que el fondo del canvas
+    // sea 100% translúcido y deje visible el vidrio ahumado (smoked-glass) de la interfaz de Akai
+    if (this.bloomPass.basic) {
+      this.bloomPass.basic.transparent = true;
+    }
+
+    // T1: Parche de Transparencia Real para UnrealBloomPass
+    // Reemplaza el shader de blendMaterial y utiliza CustomBlending (OneFactor) para sumar
+    // el resplandor con alfa proporcional a su luminancia sin forzar alpha = 1.0 en píxeles vacíos
+    if (this.bloomPass.blendMaterial) {
+      this.bloomPass.blendMaterial.blending = THREE.CustomBlending;
+      this.bloomPass.blendMaterial.blendSrc = THREE.OneFactor;
+      this.bloomPass.blendMaterial.blendDst = THREE.OneFactor;
+      this.bloomPass.blendMaterial.blendSrcAlpha = THREE.OneFactor;
+      this.bloomPass.blendMaterial.blendDstAlpha = THREE.OneFactor;
+      this.bloomPass.blendMaterial.fragmentShader = `
+        uniform float opacity;
+        uniform sampler2D tDiffuse;
+        varying vec2 vUv;
+        void main() {
+            vec4 texel = texture2D( tDiffuse, vUv );
+            float bloomAlpha = clamp(max(texel.r, max(texel.g, texel.b)), 0.0, 1.0);
+            gl_FragColor = vec4( texel.rgb, bloomAlpha );
+        }
+      `;
+      this.bloomPass.blendMaterial.transparent = true;
+      this.bloomPass.blendMaterial.needsUpdate = true;
+    }
+
+    this.composer.addPass(this.bloomPass);
+  }
+
+  initGeometry() {
+    this.baseRadius = 4;
+    this.baseDetail = 16;
+    this.geometry = new THREE.IcosahedronGeometry(this.baseRadius, this.baseDetail);
+
+    this.originalPositions = this.geometry.attributes.position.array.slice();
+    this.vertexCount = this.geometry.attributes.position.count;
+
+    this.colorAttributeArray = new Float32Array(this.vertexCount * 3);
+    this.geometry.setAttribute('color', new THREE.BufferAttribute(this.colorAttributeArray, 3));
+
+    this.visualizerGroup = new THREE.Group();
+
+    // Capa 1: Núcleo oscuro (Core) con leve translucidez de vidrio ahumado
+    // Ocluye la cara trasera de la esfera para conservar las aristas nítidas y contrastadas (idéntico a Screenshot 205220.png)
+    this.coreMaterial = new THREE.MeshBasicMaterial({
+      color: 0x0a0305,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: true,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1
+    });
+    this.coreMesh = new THREE.Mesh(this.geometry, this.coreMaterial);
+    this.coreMesh.visible = true;
+    this.visualizerGroup.add(this.coreMesh);
+
+    // Capa 2: Wireframe Neón
+    this.wireframeMaterial = new THREE.MeshBasicMaterial({
+      wireframe: true,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.95
+    });
+    this.wireframeMesh = new THREE.Mesh(this.geometry, this.wireframeMaterial);
+    this.visualizerGroup.add(this.wireframeMesh);
+
+    // Capa 3: Puntos de vértices
+    this.pointsMaterial = new THREE.PointsMaterial({
+      size: 0.08,
+      vertexColors: true,
+      transparent: true,
+      blending: THREE.AdditiveBlending
+    });
+    this.pointsMesh = new THREE.Points(this.geometry, this.pointsMaterial);
+    this.visualizerGroup.add(this.pointsMesh);
+
+    this.scene.add(this.visualizerGroup);
+  }
+
+  initParticles() {
+    this.particleCount = 1200;
+    this.particleGeometry = new THREE.BufferGeometry();
+    this.particlePositions = new Float32Array(this.particleCount * 3);
+    this.particleColors = new Float32Array(this.particleCount * 3);
+    this.particleNormalizedY = new Float32Array(this.particleCount);
+    this.particleSparkle = new Float32Array(this.particleCount);
+
+    for (let i = 0; i < this.particleCount; i++) {
+      const i3 = i * 3;
+      const u = Math.random();
+      const v = Math.random();
+      const theta = u * 2.0 * Math.PI;
+      const phi = Math.acos(2.0 * v - 1.0);
+      const r = 4.5 + Math.random() * 2.0;
+
+      const sinPhi = Math.sin(phi);
+      const px = r * sinPhi * Math.cos(theta);
+      const py = r * Math.cos(phi);
+      const pz = r * sinPhi * Math.sin(theta);
+
+      this.particlePositions[i3] = px;
+      this.particlePositions[i3 + 1] = py;
+      this.particlePositions[i3 + 2] = pz;
+
+      this.particleNormalizedY[i] = THREE.MathUtils.clamp((py / r + 1.0) * 0.5, 0, 1);
+      this.particleSparkle[i] = 0.7 + Math.random() * 0.5;
+    }
+
+    this.particleGeometry.setAttribute('position', new THREE.BufferAttribute(this.particlePositions, 3));
+    this.particleGeometry.setAttribute('color', new THREE.BufferAttribute(this.particleColors, 3));
+
+    this.particleMaterial = new THREE.PointsMaterial({
+      size: 0.045,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending
+    });
+
+    this.ambientParticles = new THREE.Points(this.particleGeometry, this.particleMaterial);
+    this.scene.add(this.ambientParticles);
+
+    this.updateParticleColors();
+  }
+
+  initNoise() {
+    this.noise3D = createNoise3D();
+    this.clock = new THREE.Clock();
+    this.tempColor = new THREE.Color();
+  }
+
+  initAudio() {
+    if (this.audioInitialized) return;
+    try {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      this.audioCtx = new AudioContextClass();
+      this.analyser = this.audioCtx.createAnalyser();
+      this.analyser.fftSize = 512;
+      this.analyser.smoothingTimeConstant = 0.8;
+      this.dataArray = new Uint8Array(this.analyser.frequencyBinCount);
+
+      // Canal 1: Instant ACK (RAM Banco)
+      this.ackAudio = document.getElementById('akai-ack-audio');
+      if (!this.ackAudio) {
+        this.ackAudio = new Audio();
+        this.ackAudio.id = 'akai-ack-audio';
+        this.ackAudio.crossOrigin = 'anonymous';
+        document.body.appendChild(this.ackAudio);
+      }
+      this.ackSourceNode = this.audioCtx.createMediaElementSource(this.ackAudio);
+      this.ackGainNode = this.audioCtx.createGain();
+      this.ackGainNode.gain.setValueAtTime(1.0, this.audioCtx.currentTime);
+      this.ackSourceNode.connect(this.ackGainNode);
+      this.ackGainNode.connect(this.analyser);
+      this.ackGainNode.connect(this.audioCtx.destination);
+
+      // Canal 2: Final Speech (Deep Brain / Fast Path)
+      this.finalAudio = document.getElementById('akai-final-audio') || document.getElementById('akai-voice-audio');
+      if (!this.finalAudio) {
+        this.finalAudio = new Audio();
+        this.finalAudio.id = 'akai-final-audio';
+        this.finalAudio.crossOrigin = 'anonymous';
+        document.body.appendChild(this.finalAudio);
+      }
+      this.audioElement = this.finalAudio; // Compatibilidad legacy
+      this.finalSourceNode = this.audioCtx.createMediaElementSource(this.finalAudio);
+      this.finalGainNode = this.audioCtx.createGain();
+      this.finalGainNode.gain.setValueAtTime(1.0, this.audioCtx.currentTime);
+      this.finalSourceNode.connect(this.finalGainNode);
+      this.finalGainNode.connect(this.analyser);
+      this.finalGainNode.connect(this.audioCtx.destination);
+
+      this.audioInitialized = true;
+    } catch (e) {
+      console.warn('[AkaiVisualizer] Error inicializando Web Audio API dual-channel:', e);
+    }
+  }
+
+  getAudioFrequencies() {
+    if (!this.analyser || !this.dataArray || this.state !== 'SPEAKING') {
+      return { bass: 0, mid: 0 };
+    }
+
+    this.analyser.getByteFrequencyData(this.dataArray);
+
+    let bassSum = 0;
+    const bassCount = 20;
+    for (let i = 0; i < bassCount; i++) {
+      bassSum += this.dataArray[i];
+    }
+    let bass = bassSum / (bassCount * 255);
+
+    let midSum = 0;
+    const midStart = 20;
+    const midEnd = 120;
+    const midCount = midEnd - midStart;
+    for (let i = midStart; i < midEnd; i++) {
+      midSum += this.dataArray[i];
+    }
+    let mid = midSum / (midCount * 255);
+
+    // Puerta de ruido
+    const bassGate = 0.04;
+    const midGate = 0.03;
+    bass = bass > bassGate ? (bass - bassGate) / (1 - bassGate) : 0;
+    mid = mid > midGate ? (mid - midGate) / (1 - midGate) : 0;
+
+    bass = Math.pow(bass, 1.25);
+    mid = Math.pow(mid, 1.15);
+
+    return { bass, mid };
+  }
+
+  setState(newState, options = {}) {
+    this.state = newState;
+
+    if (newState === 'STANDBY') {
+      this.stopAnimation();
+      return;
+    }
+
+    if (!this.isRunning) {
+      this.startAnimation();
+    }
+
+    if (newState === 'WAITING') {
+      this.targetColorTop.copy(this.colorWaitingTop);
+      this.targetColorBottom.copy(this.colorWaitingBottom);
+      this.targetRotSpeed = 0.0025;
+      this.targetBloom = 0.55;
+    } else if (newState === 'LISTENING') {
+      this.targetColorTop.copy(this.colorListeningTop);
+      this.targetColorBottom.copy(this.colorListeningBottom);
+      this.targetRotSpeed = 0.0035;
+      this.targetBloom = 0.80;
+    } else if (newState === 'THINKING') {
+      this.targetColorTop.copy(this.colorThinkingTop);
+      this.targetColorBottom.copy(this.colorThinkingBottom);
+      this.targetRotSpeed = 0.0030;
+      this.targetBloom = this.isDeepFocus ? 0.92 : 0.75;
+    } else if (newState === 'SPEAKING') {
+      this.targetColorTop.copy(this.colorSpeakingTop);
+      this.targetColorBottom.copy(this.colorSpeakingBottom);
+      this.targetRotSpeed = 0.0040;
+      this.targetBloom = 0.70;
+      if (options.espera_respuesta !== undefined) {
+        this.nextStateAfterSpeaking = options.espera_respuesta ? 'LISTENING' : 'WAITING';
+      }
+    }
+  }
+
+  updateParticleColors() {
+    const colors = this.particleGeometry.attributes.color.array;
+    for (let i = 0; i < this.particleCount; i++) {
+      const i3 = i * 3;
+      const normY = this.particleNormalizedY[i];
+      this.tempColor.lerpColors(this.currentColorBottom, this.currentColorTop, normY);
+      const spk = this.particleSparkle[i];
+      colors[i3] = this.tempColor.r * spk;
+      colors[i3 + 1] = this.tempColor.g * spk;
+      colors[i3 + 2] = this.tempColor.b * spk;
+    }
+    this.particleGeometry.attributes.color.needsUpdate = true;
+  }
+
+  startAnimation() {
+    if (this.isRunning) return;
+    this.isRunning = true;
+    this.clock.start();
+    const loop = () => {
+      if (!this.isRunning) return;
+      this.renderFrame();
+      this.rafId = requestAnimationFrame(loop);
+    };
+    this.rafId = requestAnimationFrame(loop);
+  }
+
+  stopAnimation() {
+    this.isRunning = false;
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    // Dejar la geometría esférica limpia al pausar
+    this.resetSpherePositions();
+    this.renderer.clear();
+  }
+
+  resetSpherePositions() {
+    const positions = this.geometry.attributes.position.array;
+    for (let i = 0; i < positions.length; i++) {
+      positions[i] = this.originalPositions[i];
+    }
+    this.geometry.attributes.position.needsUpdate = true;
+  }
+
+  renderFrame() {
+    const delta = Math.min(this.clock.getDelta(), 0.1);
+
+    // Suavizado lerp para transición cromática
+    this.currentColorTop.lerp(this.targetColorTop, 0.08);
+    this.currentColorBottom.lerp(this.targetColorBottom, 0.08);
+    this.currentRotSpeed = THREE.MathUtils.lerp(this.currentRotSpeed, this.targetRotSpeed, 0.08);
+
+    // Audio frequencies
+    const freqs = this.getAudioFrequencies();
+    const lerpFactor = 0.14;
+    this.smoothedBass = THREE.MathUtils.lerp(this.smoothedBass, freqs.bass, lerpFactor);
+    this.smoothedMid = THREE.MathUtils.lerp(this.smoothedMid, freqs.mid, lerpFactor);
+
+    if (this.smoothedBass < 0.001) this.smoothedBass = 0;
+    if (this.smoothedMid < 0.001) this.smoothedMid = 0;
+
+    this.noiseTime += (0.2 + this.smoothedMid * 1.5) * delta;
+
+    // Modulación lumínica y cromática calibrada según estado (RF-5, RF-6, RF-7, Spec 014)
+    if (this.state === 'THINKING') {
+      this.bloomPulseTimer += delta * 4;
+      const basePulse = this.isDeepFocus ? 0.92 : 0.75;
+      const ampPulse = this.isDeepFocus ? 0.12 : 0.20;
+      const pulse = basePulse + Math.sin(this.bloomPulseTimer) * ampPulse;
+      this.bloomPass.strength = pulse;
+    } else if (this.state === 'SPEAKING') {
+      const speechIntensity = THREE.MathUtils.clamp(this.smoothedBass * 1.6 + this.smoothedMid * 0.6, 0, 1);
+      if (this.isDeepFocus) {
+        // En Deep Focus, preservar rojo láser saturado puro sin componentes blanquecinas
+        const redG = Math.max(0.04, (32 - speechIntensity * 20) / 255);
+        const redB = Math.max(0.04, (32 - speechIntensity * 20) / 255);
+        this.targetColorTop.setRGB(1.0, redG, redB);
+        this.targetColorBottom.setRGB(221 / 255, 15 / 255, 14 / 255);
+        this.bloomPass.strength = 0.88 + this.smoothedBass * 0.35;
+      } else {
+        const redG = (180 - speechIntensity * 120) / 255;
+        const redB = (180 - speechIntensity * 120) / 255;
+        this.targetColorTop.setRGB(1.0, Math.max(0.12, redG), Math.max(0.12, redB));
+        this.targetColorBottom.setRGB(1.0, 0, 0);
+        this.bloomPass.strength = 0.70 + this.smoothedBass * 0.40;
+      }
+    } else {
+      this.bloomPass.strength = THREE.MathUtils.lerp(this.bloomPass.strength, this.targetBloom, 0.08);
+    }
+
+    // Reactividad sólo en estado SPEAKING
+    const maxDeformation = 0.38;
+    const noiseAmplitude = (this.state === 'SPEAKING') ? (this.smoothedBass * maxDeformation) : 0;
+    const audioActivity = (this.state === 'SPEAKING') ? THREE.MathUtils.clamp(this.smoothedBass * 2.2, 0, 1) : 0;
+
+    const positions = this.geometry.attributes.position.array;
+    const colors = this.geometry.attributes.color.array;
+
+    for (let i = 0; i < this.vertexCount; i++) {
+      const i3 = i * 3;
+      const ox = this.originalPositions[i3];
+      const oy = this.originalPositions[i3 + 1];
+      const oz = this.originalPositions[i3 + 2];
+
+      const ux = ox * 0.25;
+      const uy = oy * 0.25;
+      const uz = oz * 0.25;
+
+      let n = 0;
+      if (noiseAmplitude > 0 || audioActivity > 0) {
+        n = this.noise3D(ux * 1.15, uy * 1.15, uz * 1.15 + this.noiseTime);
+      }
+
+      // Escala: si noiseAmplitude === 0 -> escala = 1.0 (esfera 100% redonda)
+      const scale = 1.0 + n * noiseAmplitude;
+      positions[i3] = ox * scale;
+      positions[i3 + 1] = oy * scale;
+      positions[i3 + 2] = oz * scale;
+
+      // Color vertical interpolado
+      const valorY = THREE.MathUtils.clamp((uy + 1.0) * 0.5, 0, 1);
+      this.tempColor.lerpColors(this.currentColorBottom, this.currentColorTop, valorY);
+
+      const crestFactor = (n + 1.0) * 0.5;
+      const dynamicBloom = THREE.MathUtils.lerp(0.85, 1.25, crestFactor) + this.smoothedBass * 0.15;
+      const brightness = THREE.MathUtils.lerp(1.0, dynamicBloom, audioActivity);
+
+      colors[i3] = this.tempColor.r * brightness;
+      colors[i3 + 1] = this.tempColor.g * brightness;
+      colors[i3 + 2] = this.tempColor.b * brightness;
+    }
+
+    this.geometry.attributes.position.needsUpdate = true;
+    this.geometry.attributes.color.needsUpdate = true;
+
+    // Actualizar partículas con el color actual
+    this.updateParticleColors();
+
+    // Rotaciones
+    this.visualizerGroup.rotation.y += this.currentRotSpeed;
+    this.ambientParticles.rotation.y -= 0.0012;
+    this.ambientParticles.rotation.x += 0.0006;
+
+    this.composer.render();
+  }
+
+  playBase64Audio(b64Audio, onFinished, esperaRespuesta = false, audioType = 'final') {
+    this.initAudio();
+    if (!this.finalAudio && !this.audioElement) {
+      if (onFinished) onFinished();
+      return;
+    }
+
+    try {
+      if (this.audioCtx && this.audioCtx.state === 'suspended') {
+        this.audioCtx.resume().catch(() => {});
+      }
+
+      if (audioType === 'ack') {
+        this._playAckAudio(b64Audio, onFinished);
+      } else {
+        // audioType === 'final'
+        if (this.isAckPlaying && this.ackAudio && !this.ackAudio.paused) {
+          // Curva de desvanecimiento suave (Audio Ducking) de 120 ms (RF-21, RF-22)
+          console.log('[AkaiVisualizer] Audio Ducking activado: atenuando acuse en 120 ms para iniciar respuesta final...');
+          if (this.duckingTimeout) {
+            clearTimeout(this.duckingTimeout);
+            this.duckingTimeout = null;
+          }
+
+          if (this.ackGainNode && this.audioCtx) {
+            const now = this.audioCtx.currentTime;
+            this.ackGainNode.gain.setValueAtTime(this.ackGainNode.gain.value, now);
+            this.ackGainNode.gain.linearRampToValueAtTime(0.001, now + 0.120);
+          }
+
+          this.duckingTimeout = setTimeout(() => {
+            this.duckingTimeout = null;
+            try {
+              if (this.ackAudio) {
+                this.ackAudio.pause();
+                this.ackAudio.currentTime = 0;
+              }
+            } catch (_) {}
+            this.isAckPlaying = false;
+            if (this.ackGainNode && this.audioCtx) {
+              this.ackGainNode.gain.setValueAtTime(1.0, this.audioCtx.currentTime);
+            }
+            this._playFinalAudio(b64Audio, onFinished, esperaRespuesta);
+          }, 120);
+        } else {
+          this._playFinalAudio(b64Audio, onFinished, esperaRespuesta);
+        }
+      }
+    } catch (e) {
+      console.error('[AkaiVisualizer] Error procesando audio Base64:', e);
+      if (onFinished) onFinished();
+    }
+  }
+
+  _playAckAudio(b64Audio, onFinished) {
+    try {
+      const byteCharacters = atob(b64Audio);
+      const byteNumbers = new Array(byteCharacters.length);
+      for (let i = 0; i < byteCharacters.length; i++) {
+        byteNumbers[i] = byteCharacters.charCodeAt(i);
+      }
+      const byteArray = new Uint8Array(byteNumbers);
+      const blob = new Blob([byteArray], { type: 'audio/mp3' });
+      const objectUrl = URL.createObjectURL(blob);
+
+      if (this.ackGainNode && this.audioCtx) {
+        this.ackGainNode.gain.setValueAtTime(1.0, this.audioCtx.currentTime);
+      }
+
+      this.ackAudio.src = objectUrl;
+      this.isAckPlaying = true;
+
+      let finished = false;
+      const finishHandler = () => {
+        if (finished) return;
+        finished = true;
+        this.isAckPlaying = false;
+        this.ackAudio.removeEventListener('ended', finishHandler);
+        this.ackAudio.removeEventListener('error', errorHandler);
+        URL.revokeObjectURL(objectUrl);
+        if (onFinished) onFinished();
+      };
+
+      const errorHandler = (err) => {
+        console.warn('[AkaiVisualizer] Error en reproducción de acuse:', err);
+        finishHandler();
+      };
+
+      this.ackAudio.addEventListener('ended', finishHandler);
+      this.ackAudio.addEventListener('error', errorHandler);
+
+      this.setState('SPEAKING', { espera_respuesta: false });
+      const playPromise = this.ackAudio.play();
+      if (playPromise !== undefined) {
+        playPromise.catch(e => {
+          console.warn('[AkaiVisualizer] Ack play() fue rechazado:', e);
+          finishHandler();
+        });
+      }
+    } catch (e) {
+      console.error('[AkaiVisualizer] Error decodificando audio de acuse:', e);
+      this.isAckPlaying = false;
+      if (onFinished) onFinished();
+    }
+  }
+
+  _playFinalAudio(b64Audio, onFinished, esperaRespuesta = false) {
+    try {
+      const byteCharacters = atob(b64Audio);
+      const byteNumbers = new Array(byteCharacters.length);
+      for (let i = 0; i < byteCharacters.length; i++) {
+        byteNumbers[i] = byteCharacters.charCodeAt(i);
+      }
+      const byteArray = new Uint8Array(byteNumbers);
+      const blob = new Blob([byteArray], { type: 'audio/mp3' });
+      const objectUrl = URL.createObjectURL(blob);
+
+      const targetAudio = this.finalAudio || this.audioElement;
+      if (this.finalGainNode && this.audioCtx) {
+        this.finalGainNode.gain.setValueAtTime(1.0, this.audioCtx.currentTime);
+      }
+
+      targetAudio.src = objectUrl;
+      this.isFinalPlaying = true;
+
+      let finished = false;
+      const finishHandler = () => {
+        if (finished) return;
+        finished = true;
+        this.isFinalPlaying = false;
+        targetAudio.removeEventListener('ended', finishHandler);
+        targetAudio.removeEventListener('error', errorHandler);
+        URL.revokeObjectURL(objectUrl);
+        this.setState(this.nextStateAfterSpeaking);
+        if (onFinished) onFinished();
+      };
+
+      const errorHandler = (err) => {
+        console.warn('[AkaiVisualizer] Error en elemento de audio final:', err);
+        finishHandler();
+      };
+
+      targetAudio.addEventListener('ended', finishHandler);
+      targetAudio.addEventListener('error', errorHandler);
+
+      this.setState('SPEAKING', { espera_respuesta: esperaRespuesta });
+      const playPromise = targetAudio.play();
+      if (playPromise !== undefined) {
+        playPromise.catch(e => {
+          console.warn('[AkaiVisualizer] Final audio play() fue rechazado:', e);
+          finishHandler();
+        });
+      }
+    } catch (e) {
+      console.error('[AkaiVisualizer] Error decodificando audio final:', e);
+      this.isFinalPlaying = false;
+      if (onFinished) onFinished();
+    }
+  }
+
+  stopVoice() {
+    if (this.duckingTimeout) {
+      clearTimeout(this.duckingTimeout);
+      this.duckingTimeout = null;
+    }
+
+    if (this.ackAudio && !this.ackAudio.paused) {
+      try {
+        this.ackAudio.pause();
+        this.ackAudio.currentTime = 0;
+      } catch (_) {}
+    }
+    this.isAckPlaying = false;
+
+    const targetAudio = this.finalAudio || this.audioElement;
+    if (targetAudio && !targetAudio.paused) {
+      try {
+        targetAudio.pause();
+        targetAudio.currentTime = 0;
+      } catch (_) {}
+    }
+    this.isFinalPlaying = false;
+
+    if (this.audioCtx) {
+      try {
+        if (this.ackGainNode) this.ackGainNode.gain.setValueAtTime(1.0, this.audioCtx.currentTime);
+        if (this.finalGainNode) this.finalGainNode.gain.setValueAtTime(1.0, this.audioCtx.currentTime);
+      } catch (_) {}
+    }
+
+    this.setState('WAITING');
+  }
+
+  setMiniMode(isMini) {
+    this.isMini = !!isMini;
+    const w = this.isMini ? 88 : 210;
+    const h = this.isMini ? 88 : 210;
+    this.width = w;
+    this.height = h;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(w, h);
+    this.composer.setPixelRatio(dpr);
+    this.composer.setSize(w, h);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+
+    const oldGeo = this.geometry;
+    if (this.isMini) {
+      // Modo Mini Low-Poly: Icosahedron con detail 3
+      this.geometry = new THREE.IcosahedronGeometry(this.baseRadius, 3);
+      this.pointsMaterial.size = 0.13;
+      if (this.ambientParticles) {
+        this.ambientParticles.visible = false;
+      }
+    } else {
+      // Modo Normal: Icosahedron con detail 20
+      this.geometry = new THREE.IcosahedronGeometry(this.baseRadius, 16);
+      this.pointsMaterial.size = 0.08;
+      if (this.ambientParticles) {
+        this.ambientParticles.visible = true;
+      }
+    }
+
+    this.originalPositions = this.geometry.attributes.position.array.slice();
+    this.vertexCount = this.geometry.attributes.position.count;
+    this.colorAttributeArray = new Float32Array(this.vertexCount * 3);
+    this.geometry.setAttribute('color', new THREE.BufferAttribute(this.colorAttributeArray, 3));
+
+    this.coreMesh.geometry = this.geometry;
+    this.wireframeMesh.geometry = this.geometry;
+    this.pointsMesh.geometry = this.geometry;
+
+    if (oldGeo) {
+      oldGeo.dispose();
+    }
+  }
+
+  setDeepFocusMode(enabled) {
+    this.isDeepFocus = !!enabled;
+    if (this.isDeepFocus) {
+      this.colorThinkingTop.copy(this.colorDeepFocusTop);
+      this.colorThinkingBottom.copy(this.colorDeepFocusBottom);
+      this.targetBloom = 0.92;
+      if (this.state === 'THINKING') {
+        this.targetColorTop.copy(this.colorDeepFocusTop);
+        this.targetColorBottom.copy(this.colorDeepFocusBottom);
+      }
+    } else {
+      this.colorThinkingTop.setRGB(255 / 255, 140 / 255, 140 / 255);
+      this.colorThinkingBottom.setRGB(255 / 255, 0, 0);
+      this.targetBloom = 0.75;
+      if (this.state === 'THINKING') {
+        this.targetColorTop.copy(this.colorThinkingTop);
+        this.targetColorBottom.copy(this.colorThinkingBottom);
+      }
+    }
+  }
+}
+
+// Inicializar globalmente cuando Three.js esté listo
+window.initThreeVisualizer = function(containerId) {
+  try {
+    const viz = new AkaiVisualizer(containerId);
+    window.akaiVisualizer = viz;
+    return viz;
+  } catch (err) {
+    console.error('[AkaiVisualizer] Error instanciando Three.js visualizer:', err);
+    window.__visualizerInitError = err.toString() + "\n" + (err.stack || '');
+    return null;
+  }
+};
