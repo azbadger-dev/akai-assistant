@@ -30,11 +30,10 @@
     1. **Sección 4 (`Spec 021` — Siguiente paso inmediato, usar `/sdd-lite`):** Panel de Configuración Modular (`⚙`) desplegable hacia arriba sobre `#visualizer-module`.
     2. **Sección 5 (`Spec 022` — `/sdd-lite`):** Control Independiente de Volumen de Voz de Akai (`masterVoiceGainNode` pre-fader, persistido en `config.json`).
     3. **Sección 6 (`Spec 023` — `/sdd-lite`):** Repetición Instantánea del Último Audio (`↺` *Replay* en RAM *Single-Slot Overwrite*).
-    4. **Sección 7 (`Spec 024` — `/sdd-lite`):** Renderizado Enriquecido de Markdown (Tablas GFM) & LaTeX Offline (`KaTeX` local).
-    5. **Sección 8 (`Spec 025` — `/sdd-team`):** Revisión Estética Integral de toda la UI + Micro-Animaciones GPU + Visual QA autónomo.
-    6. **Secciones 14.2 y 14.3:** `Mic-In-Use Lock` y `Media Auto-Pause & Ducking`.
-    7. **Secciones 9 y 10:** Gemini Live Full-Duplex (Barge-in + AEC) y `AKAI Swarm & Station`.
-    8. **Largo plazo (`11.5`, `14.4`, `15`–`18`):** Portabilidad de cerebro, Conexión Móvil, Plugins/Function Calling, OS API, Apps de Terceros y Context-Aware Visual.
+    4. **Sección 7 (`Spec 024` — `/sdd-team`, spec mayor en sesión dedicada):** Revisión Estética Integral de toda la UI + Motor de Renderizado Enriquecido de Markdown Dinámico (Tablas GFM, Callouts, Código, Tarjetas) & LaTeX Offline (`KaTeX` local) + Micro-Animaciones GPU + Visual QA autónomo.
+    5. **Secciones 13.2 y 13.3:** `Mic-In-Use Lock` y `Media Auto-Pause & Ducking`.
+    6. **Secciones 8 y 9:** Gemini Live Full-Duplex (Barge-in + AEC) y `AKAI Swarm & Station`.
+    7. **Largo plazo (`10.5`, `13.4`, `14`–`17`):** Portabilidad de cerebro, Conexión Móvil, Plugins/Function Calling, OS API, Apps de Terceros y Context-Aware Visual.
 *   **Estrategia de Cuota:** Abrir un **chat nuevo por cada spec**, usar `/sdd-lite` en specs de 3–6 archivos, `Model: "flash"` en `sdd-spec-writer`/`sdd-reviewer`/`sdd-qa`, y `/compact` en sesiones largas.
 
 ## Índice Resumido de Hitos (Detalle técnico en `docs/history.md` — On-Demand Only)

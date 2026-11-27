@@ -150,8 +150,7 @@ flowchart LR
 
 - [ ] **Panel de Configuración Modular (`⚙`)** desplegable sobre el visualizador (`#settings-module`).
 - [ ] **Control Independiente de Volumen de Voz** (`masterVoiceGainNode` pre-fader) y **Replay Instantáneo** (`↺`) del último audio en RAM.
-- [ ] **Tablas Markdown GFM & LaTeX Offline (`KaTeX`)** sin peticiones externas.
-- [ ] **Auditoría Visual Integral & Micro-Animaciones Orgánicas GPU**.
+- [ ] **Auditoría Visual Integral, Micro-Animaciones Orgánicas GPU & Motor Markdown/LaTeX Dinámico Offline (`KaTeX`, tablas GFM, callouts y bloques enriquecidos)** sin peticiones externas.
 - [ ] **Integraciones OS Avanzadas** (`Mic-In-Use Lock` para Discord/juegos y `Media Auto-Pause & Ducking`).
 - [ ] **Modo Conversacional Full-Duplex** (Streaming bidireccional + Barge-in con AEC) y **AKAI Swarm & Station**.
 
