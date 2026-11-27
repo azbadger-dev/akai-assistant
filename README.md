@@ -1,9 +1,9 @@
 # A.K.A.I. — Azbadger's Kernel Automated Intelligence
 
-![Status](https://img.shields.io/badge/Estado-En%20Desarrollo%20Activo-EAB308?style=for-the-badge)
-![Release](https://img.shields.io/badge/Release-Pr%C3%B3ximamente-1E293B?style=for-the-badge)
-![Platform](https://img.shields.io/badge/OS-Windows%2011-0078D6?style=for-the-badge&logo=windows11&logoColor=white)
-![Stack](https://img.shields.io/badge/Stack-Python%20%2B%20PyWebView-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![Status](https://raw.githubusercontent.com/azbadger-dev/akai-assistant/develop/assets/badges/status-dev.svg)
+![Release](https://raw.githubusercontent.com/azbadger-dev/akai-assistant/develop/assets/badges/release-soon.svg)
+![Platform](https://raw.githubusercontent.com/azbadger-dev/akai-assistant/develop/assets/badges/os-windows11.svg)
+![Stack](https://raw.githubusercontent.com/azbadger-dev/akai-assistant/develop/assets/badges/stack-python-pywebview.svg)
 
 > **Próximamente — Proyecto en desarrollo activo**
 >
