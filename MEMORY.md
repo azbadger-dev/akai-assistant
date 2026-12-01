@@ -27,13 +27,14 @@
 *   **Punto Actual:** **Spec 022** completada y certificada `21/21 PASA` (`0` procesos zombi, `0.0 MB` VRAM, `tray_manager.py` intacto). Historial previo de 55 commits archivado localmente en `../A.K.A.I.-archive-private` e índice en `.git-archive-log.md`; repositorio público inicializado con rama `develop` limpia desde cero.
 *   **Qué estamos haciendo:** Avanzamos **secuencialmente spec por spec** en orden ascendente de menor a mayor complejidad/impacto según `docs/roadmap.md`, manteniendo `tray_manager.py` 100% intacto.
 *   **Cola de Próximas Specs (orden de ejecución):**
-    1. **Sección 6 (`Spec 023` — Siguiente paso inmediato, usar `/sdd-lite`):** Control Independiente de Volumen de Voz de Akai (`masterVoiceGainNode` pre-fader, persistido en `config.json`).
-    2. **Sección 7 (`Spec 024` — `/sdd-lite`):** Repetición Instantánea del Último Audio (`↺` *Replay* en RAM *Single-Slot Overwrite*).
-    3. **Sección 8 (`Spec 025` — `/sdd-lite`):** Dictado Continuo Encadenado por Lotes (Sin Límite de 45s): detección límite vs. silencio 4s, avisos RAM Vivienne (`< 20 ms`), búfer volátil multi-segmento y despacho consolidado ideal para `Neon High`.
-    4. **Sección 9 (`Spec 026` — `/sdd-team`, spec mayor en sesión dedicada):** Revisión Estética Integral de toda la UI + Motor de Renderizado Enriquecido de Markdown Dinámico (Tablas GFM, Callouts, Código, Tarjetas) & LaTeX Offline (`KaTeX` local) + Micro-Animaciones GPU + Visual QA autónomo.
-    5. **Secciones 15.2 y 15.3:** `Mic-In-Use Lock` y `Media Auto-Pause & Ducking`.
-    6. **Secciones 10 y 11:** Gemini Live Full-Duplex (Barge-in + AEC) y `AKAI Swarm & Station`.
-    7. **Largo plazo (`12.5`, `15.4`, `16`–`19`):** Portabilidad de cerebro, Conexión Móvil, Plugins/Function Calling, OS API, Apps de Terceros y Context-Aware Visual.
+    1. **Sección 6 (`Spec 023` — Siguiente paso inmediato, usar `/sdd-lite`):** Visor de Uso de Tokens en Consola (`Todos` | `Avisos` | `Tokens`, lectura real vía `agy -p "/usage" --output-format json` con `0` tokens, gráficas 5h/1 semana en paleta Blanco/Rosado/Rojo oscuro) + Fail-Safe `429` en Akai (`Hydrogen High`) con hora y día exactos de renovación.
+    2. **Sección 7 (`Spec 024` — `/sdd-lite`):** Control Independiente de Volumen de Voz de Akai (`masterVoiceGainNode` pre-fader, persistido en `config.json`).
+    3. **Sección 8 (`Spec 025` — `/sdd-lite`):** Repetición Instantánea del Último Audio (`↺` *Replay* en RAM *Single-Slot Overwrite*).
+    4. **Sección 9 (`Spec 026` — `/sdd-lite`):** Dictado Continuo Encadenado por Lotes (Sin Límite de 45s): detección límite vs. silencio 4s, avisos RAM Vivienne (`< 20 ms`), búfer volátil multi-segmento y despacho consolidado ideal para `Neon High`.
+    5. **Sección 10 (`Spec 027` — `/sdd-team`, spec mayor en sesión dedicada):** Revisión Estética Integral de toda la UI + Motor de Renderizado Enriquecido de Markdown Dinámico (Tablas GFM, Callouts, Código, Tarjetas) & LaTeX Offline (`KaTeX` local) + Micro-Animaciones GPU + Visual QA autónomo.
+    6. **Secciones 16.2 y 16.3:** `Mic-In-Use Lock` y `Media Auto-Pause & Ducking`.
+    7. **Secciones 11 y 12:** Gemini Live Full-Duplex (Barge-in + AEC) y `AKAI Swarm & Station`.
+    8. **Largo plazo (`13.5`, `16.4`, `17`–`20`):** Portabilidad de cerebro, Conexión Móvil, Plugins/Function Calling, OS API, Apps de Terceros y Context-Aware Visual.
 *   **Estrategia de Cuota:** Abrir un **chat nuevo por cada spec**, usar `/sdd-lite` en specs de 3–6 archivos, `Model: "flash"` en `sdd-spec-writer`/`sdd-reviewer`/`sdd-qa`, y `/compact` en sesiones largas.
 
 ## Índice Resumido de Hitos (Detalle técnico en `docs/history.md` — On-Demand Only)

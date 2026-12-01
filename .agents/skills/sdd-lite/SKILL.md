@@ -17,6 +17,14 @@ Esta variante conserva el **100% del rigor determinista SDD** (`spec.md`, `plan.
 - Lee únicamente el **Core Context** (`AGENTS.md`, `MEMORY.md`, `ENVIRONMENT.md`, `docs/constitution.md`) y el rango específico de la sección objetivo en `docs/roadmap.md`.
 - **Prohibido** auto-leer `docs/history.md`, `hotfixes/`, `USER.md`, `.git-archive-log.md` o specs cerradas (máximo 1 spec reciente solo si necesitas plantilla).
 
+## Pre-Flight Quota Gate (Obligatorio)
+- Antes de iniciar una spec y antes de entrar en **Fase 3 (`sdd-developer`)** y **Fase 5 (`sdd-qa`)**, ejecuta:
+  `agy -p "/usage" --output-format json --print-timeout 15s` (`0` tokens consumidos).
+- Evalúa `Gemini Models` (`gemini-5h` y `gemini-weekly`) según los umbrales de `ENVIRONMENT.md`:
+  - **Óptimo (Blanco `#FFFFFF`):** `>= 30%` en 5h y `>= 20%` semanal → continuar.
+  - **Precaución (Rosado carmesí `#FF7A8A`):** `15%–29%` en 5h o `10%–19%` semanal → informar porcentajes + hora/día local de renovación y consultar al usuario antes de lanzar subagentes.
+  - **Crítico (Rojo oscuro `#D60B0B`):** `< 15%` en 5h o `< 10%` semanal → **detener el flujo automáticamente** para preservar la operación diaria de Akai en `Hydrogen High` y documentar el punto de reanudación.
+
 ---
 
 ## Patrón de Ejecución en 6 Fases
@@ -29,7 +37,7 @@ Esta variante conserva el **100% del rigor determinista SDD** (`spec.md`, `plan.
    - Tras aprobar la spec, el Orquestador redacta en paralelo `plan.md`, `tasks.md` y `testing-checklist.md` (incluyendo como Paso 1 obligatorio `./.venv/Scripts/python.exe tools/qa_baseline.py --all`).
 
 3. **Fase 3: Implementación (`sdd-developer`)**
-   - Invoca `invoke_subagent` con `TypeName: "sdd-developer"`, `Model: "inherit"` (o `"pro"`), pasando únicamente `plan.md`, `tasks.md` y los rangos de líneas exactos de los archivos afectados.
+   - Verifica el **Pre-Flight Quota Gate** antes de invocar `invoke_subagent` con `TypeName: "sdd-developer"`, usando `Model: "inherit"` por defecto (evitando forzar `"pro"` cuando la sesión corre en modelos ligeros como Hydrogen para proteger la ventana de 5h) y pasando únicamente `plan.md`, `tasks.md` y los rangos de líneas exactos de los archivos afectados.
    - `sdd-developer` implementa, compila (`tools/qa_baseline.py --check-compile`), marca `[x]` en `tasks.md` y nunca hace `git commit`.
 
 4. **Fase 4: Grill-Me de Intención y Alcance (Orquestador via `git diff`)**

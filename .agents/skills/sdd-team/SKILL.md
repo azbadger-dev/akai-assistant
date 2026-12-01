@@ -24,6 +24,11 @@ Cuentas con un equipo de **Custom Agents nativos** instalados en `.agents/agents
 
 > **Regla de Lectura Selectiva:** Ningún subagente debe auto-leer `docs/history.md`, `hotfixes/`, `USER.md`, `.git-archive-log.md`, `docs/roadmap.md` completo ni specs cerradas antiguas salvo instrucción explícita del usuario.
 
+## Pre-Flight Quota Gate (Obligatorio)
+- Antes de iniciar `/sdd-team` y antes de entrar en **Fase 4 (`sdd-architect`)**, **Fase 5 (`sdd-developer`)** y **Fase 7 (`sdd-qa`)**, ejecuta:
+  `agy -p "/usage" --output-format json --print-timeout 15s` (`0` tokens consumidos).
+- Evalúa `Gemini Models` (`gemini-5h` y `gemini-weekly`) según la matriz de `ENVIRONMENT.md` (**Óptimo** blanco `>=30%`/`>=20%`, **Precaución** rosado carmesí `15%–29%`/`10%–19%` con confirmación del usuario, **Crítico** rojo oscuro `<15%`/`<10%` con parada automática obligatoria para proteger la operación diaria de Akai en `Hydrogen High`).
+
 ---
 
 ## Patrón de Ejecución del Ciclo SDD:

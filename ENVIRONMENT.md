@@ -43,6 +43,7 @@ MSYS2 interpreta automáticamente las barras simples (`/`) como rutas de unidad 
 | **Configurar / probar credenciales Tuya** | `./.venv/Scripts/python.exe tools/extract_tuya_keys.py` |
 | **Habilitar regla Firewall UDP Tuya (Admin)** | `powershell -ExecutionPolicy Bypass -File tools/setup_firewall_rules.ps1` |
 | **Probar servidor MCP Tuya manualmente** | `cd src/akai_brain && ./.venv_mcp/Scripts/python.exe -m tuya_local_mcp.server` |
+| **Consultar cuota real de Antigravity (0 tokens)** | `agy -p "/usage" --output-format json --print-timeout 15s` |
 
 ---
 
@@ -90,3 +91,26 @@ MSYS2 interpreta automáticamente las barras simples (`/`) como rutas de unidad 
 
 _ ❌ **Prohibición Absoluta de Commits Autónomos:** El agente y todos los subagentes tienen TERMINANTEMENTE PROHIBIDO crear commits (`git commit`) por iniciativa propia o asumir que una tarea está cerrada antes de que el usuario la certifique.
 * ✅ **Autorización Explícita Obligatoria:** Los commits están reservados EXCLUSIVAMENTE para cuando el desarrollador haya probado la funcionalidad en su entorno real y emita una orden clara de guardado (ej. "haz el commit", "guarda esto en un commit"). Ningún hotfix, spec o parche se commitea de forma anticipada.
+
+---
+
+## 6. Protocolo Obligatorio de Verificación de Tokens / Cuota (Pre-Flight Gate)
+
+Para evitar interrupciones a mitad de una especificación (errores `RESOURCE_EXHAUSTED 429`) y proteger la operatividad diaria de **Akai en `Hydrogen High`**:
+
+1. **Chequeo Oficial con 0 Consumo de Tokens:**
+   Antes de iniciar una spec y antes de entrar en cada fase pesada de `/sdd-lite` o `/sdd-team` (especialmente antes de invocar `sdd-architect`, `sdd-developer` o `sdd-qa`), el Orquestador DEBE ejecutar:
+   ```bash
+   agy -p "/usage" --output-format json --print-timeout 15s
+   ```
+   *(Validado con `"total_tokens": 0`: no consume cuota del plan).*
+
+2. **Evaluación de `Gemini Models` (`gemini-5h` y `gemini-weekly`) y Umbrales Oficiales:**
+   Se lee `command.data.groups` → `"Gemini Models"`, se convierte `reset_time` (UTC) a hora/día local y se aplica la matriz de colores/estado del setup de Akai:
+   * **Óptimo — Blanco (`#FFFFFF` / `#E5E4E2`):** `>= 30%` restante en ventana de 5 horas **y** `>= 20%` restante en ventana semanal → continuar con normalidad.
+   * **Precaución — Rosado carmesí (`#FF7A8A`):** `15%–29%` restante en 5 horas **o** `10%–19%` restante en ventana semanal → informar porcentajes exactos + hora y día local de renovación al usuario y solicitar confirmación explícita antes de lanzar subagentes.
+   * **Crítico — Rojo oscuro (`#D60B0B` / `#9E0808`):** `< 15%` restante en 5 horas **o** `< 10%` restante en ventana semanal (o cooldown `429` activo) → **parada automática obligatoria**. No iniciar ni avanzar fases con subagentes; dejar documentado el punto exacto en `tasks.md` / `MEMORY.md` hasta el reset para no dejar la spec incompleta ni dejar a Akai sin cuota.
+
+3. **Estrategia de Ahorro de Cuota en Sesiones SDD:**
+   * Abrir un **chat nuevo por cada spec**.
+   * En `/sdd-lite`, preferir **`Hydrogen (Medium/High)`** y `Model: "inherit"` en `sdd-developer` en lugar de forzar `Neon High` (`pro`), reservando `Neon High` para `/sdd-team` o decisiones arquitectónicas complejas.
