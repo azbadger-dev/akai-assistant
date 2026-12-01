@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="expanded.css">
 </head>
 <body>
-  <div id="expanded-window" class="smoked-glass">
+  <div id="expanded-window" class="smoked-glass mode-content">
     
     <!-- Bordes y esquinas de redimensionamiento Win32 perimetral -->
     <div class="resize-handle resize-n" data-dir="n"></div>
@@ -20,23 +20,64 @@
     <div class="resize-handle resize-se" data-dir="se"></div>
     <div class="resize-handle resize-sw" data-dir="sw"></div>
 
-    <!-- Barra de control en la esquina superior izquierda -->
-    <div class="top-bar-controls">
-      <!-- Botón de Colapso (↘) -->
-      <button id="btn-collapse" class="control-btn" title="Colapsar a Dock Compacto (↘)">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="7" y1="7" x2="17" y2="17"></line>
-          <polyline points="7 17 17 17 17 7"></polyline>
-        </svg>
-      </button>
+    <!-- Barra superior dual: controles base + conmutador de modo + barra de Consola -->
+    <header class="expanded-topbar">
+      <div class="top-bar-controls">
+        <!-- Botón de Colapso (↘) -->
+        <button id="btn-collapse" class="control-btn" type="button" title="Colapsar a Dock Compacto (↘)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="7" y1="7" x2="17" y2="17"></line>
+            <polyline points="7 17 17 17 17 7"></polyline>
+          </svg>
+        </button>
 
-      <!-- Tirador de Arrastre Exclusivo (• • •) -->
-      <div id="drag-handle" class="drag-handle" title="Arrastrar ventana">
-        <span class="dot"></span>
-        <span class="dot"></span>
-        <span class="dot"></span>
+        <!-- Tirador de Arrastre Exclusivo (• • •) -->
+        <div id="drag-handle" class="drag-handle" title="Arrastrar ventana">
+          <span class="dot"></span>
+          <span class="dot"></span>
+          <span class="dot"></span>
+        </div>
+
+        <!-- Conmutador Dual Consola / Contenido -->
+        <div id="expanded-mode-switcher" class="segmented-group" role="group" aria-label="Modo de vista">
+          <button id="btn-mode-console" class="segmented-btn" type="button" title="Ver consola de diagnóstico en vivo" aria-pressed="false">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="4 17 10 11 4 5"></polyline>
+              <line x1="12" y1="19" x2="20" y2="19"></line>
+            </svg>
+            <span>Consola</span>
+          </button>
+          <button id="btn-mode-content" class="segmented-btn is-active" type="button" title="Ver contenido estructurado" aria-pressed="true">
+            <span>Contenido</span>
+            <span id="mode-content-dot" class="mode-unread-dot" aria-hidden="true" hidden></span>
+          </button>
+        </div>
       </div>
-    </div>
+
+      <!-- Barra de herramientas exclusiva de Modo Consola -->
+      <div id="console-toolbar" role="toolbar" aria-label="Herramientas de consola en vivo">
+        <div class="segmented-group console-filter-group" role="group" aria-label="Filtrar registros por severidad">
+          <button id="btn-filter-all" class="segmented-btn is-active" type="button" aria-pressed="true" title="Mostrar todos los registros">Todos</button>
+          <button id="btn-filter-warn" class="segmented-btn" type="button" aria-pressed="false" title="Mostrar solo advertencias y errores" aria-label="Avisos y errores">Avisos</button>
+        </div>
+
+        <button id="btn-console-copy" class="toolbar-btn" type="button" title="Copiar registros visibles al portapapeles">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+          </svg>
+          <span id="btn-console-copy-label">Copiar</span>
+        </button>
+
+        <button id="btn-console-restart" class="toolbar-btn toolbar-btn-danger" type="button" title="Reiniciar Akai en caliente (requiere confirmación)">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+          </svg>
+          <span id="btn-console-restart-label">Reiniciar</span>
+        </button>
+      </div>
+    </header>
 
     <!-- Contenedor Envoltorio Interior con Padding Separado de los Bordes -->
     <div id="expanded-wrapper">
@@ -45,6 +86,15 @@
           <div class="empty-placeholder">Esperando contenido estructurado...</div>
         </div>
       </div>
+
+      <!-- Vista de Consola en Vivo (RF-3..RF-8) -->
+      <section id="console-view" aria-label="Consola de diagnóstico en vivo">
+        <div id="console-scroll-area" class="custom-scroll">
+          <div id="console-log-list" role="log" aria-live="polite" aria-relevant="additions"></div>
+          <div id="console-empty-state" hidden>Sin registros en esta sesión todavía.</div>
+        </div>
+        <button id="btn-console-jump-bottom" type="button" hidden title="Volver al final y reanudar seguimiento en vivo">↓ Ir al final</button>
+      </section>
     </div>
 
   </div>

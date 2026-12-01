@@ -705,6 +705,17 @@
       });
     }
 
+    const btnOpenLiveConsole = document.getElementById('btn-open-live-console');
+    if (btnOpenLiveConsole) {
+      btnOpenLiveConsole.addEventListener('click', function(e) {
+        e.stopPropagation();
+        applySettingsOpenState(false);
+        if (window.pywebview && window.pywebview.api && window.pywebview.api.open_live_console) {
+          window.pywebview.api.open_live_console();
+        }
+      });
+    }
+
     const btnExpand = document.getElementById('btn-expand-dock');
     if (btnExpand) {
       btnExpand.addEventListener('click', function() {

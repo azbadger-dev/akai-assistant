@@ -570,6 +570,88 @@ html, body {
   flex-shrink: 0;
 }
 
+/* Ranura activa Consola en vivo (Spec 022) — preserva exactamente 26 px de alto */
+.settings-slot-btn {
+  width: 100%;
+  height: 26px;
+  min-height: 26px;
+  max-height: 26px;
+  margin: 0;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 60, 60, 0.28);
+  background: rgba(22, 10, 14, 0.72);
+  color: var(--text-platinum);
+  font-family: var(--font-base);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
+}
+
+.settings-slot-btn:hover {
+  background: rgba(214, 11, 11, 0.36);
+  border-color: rgba(255, 80, 80, 0.58);
+  color: #FFFFFF;
+  box-shadow: 0 0 10px rgba(214, 11, 11, 0.32);
+}
+
+.settings-slot-btn:active {
+  transform: scale(0.985);
+}
+
+.settings-slot-btn:focus-visible {
+  outline: 2px solid rgba(255, 80, 80, 0.85);
+  outline-offset: 1px;
+}
+
+.settings-slot-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.settings-slot-left svg {
+  flex-shrink: 0;
+  color: rgba(255, 110, 110, 0.9);
+  transition: color var(--transition-fast);
+}
+
+.settings-slot-btn:hover .settings-slot-left svg {
+  color: #FFFFFF;
+}
+
+.settings-slot-title {
+  font-size: 0.70rem;
+  font-weight: 500;
+  color: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-slot-action {
+  font-size: 0.60rem;
+  font-weight: 600;
+  color: rgba(255, 165, 165, 0.92);
+  background: rgba(214, 11, 11, 0.20);
+  border: 1px solid rgba(255, 70, 70, 0.32);
+  border-radius: 6px;
+  padding: 1px 6px;
+  line-height: 1.25;
+  flex-shrink: 0;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.settings-slot-btn:hover .settings-slot-action {
+  background: rgba(214, 11, 11, 0.45);
+  border-color: rgba(255, 120, 120, 0.65);
+  color: #FFFFFF;
+}
+
 /* Fila Superior: Visualizador 3D (210 × 210 px) */
 #visualizer-module {
   width: 210px;

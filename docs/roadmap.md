@@ -196,17 +196,15 @@ Este documento contiene la visión arquitectónica a mediano y largo plazo para 
 
 ---
 
-## 5. `[ ]` Consola en Vivo *Smoked-Glass* (Modo Consola Reutilizando la Ventana Grande — `/sdd-lite`)
+## 5. `[x]` Consola en Vivo *Smoked-Glass* (Modo Consola Reutilizando la Ventana Grande — Completado — Spec 022)
 
-> **Visión y Objetivo:** Dotar a Akai de una **consola de diagnóstico en tiempo real** con estética *Smoked-Glass* activable desde la ranura `#slot-live-console` del panel modular (`⚙`), permitiendo al usuario inspeccionar al instante qué está ejecutando o esperando Akai en segundo plano bajo `pythonw.exe` (procesamiento de voz, Fast-Path, `AntigravityDaemon`, `Edge-TTS`, advertencias o errores) sin abrir consolas negras CMD ni acudir al agente desarrollador para diagnosticar si el asistente está trabajando o atascado.
+> **Visión y Objetivo:** Dotar a Akai de una **consola de diagnóstico en tiempo real** con estética *Smoked-Glass* activable desde el botón **Consola en vivo** del panel modular (`⚙`), permitiendo al usuario inspeccionar al instante qué está ejecutando o esperando Akai en segundo plano bajo `pythonw.exe` sin abrir consolas negras CMD. Implementada y certificada al 100% en **Spec 022** (`specs/022-live-smoked-glass-console/`, `21/21 PASA`).
 
 ### 5.1. Pilares de Arquitectura Técnica (`0 MB` RAM Extra — Zero-Bloatware)
 1. **Búfer Circular en RAM (`src/backend/core.py`):**
-   * Interceptar `sys.stdout`, `sys.stderr` y un `logging.Handler` ligero hacia un búfer circular en memoria RAM (`deque(maxlen=400)`, ~50 KB totales) incluso cuando Akai arranca silenciosamente con `pythonw.exe` y `CREATE_NO_WINDOW`.
-   * Cuando la consola está cerrada, el streaming hacia la UI permanece desactivado (**0% CPU y 0 FPS adicionales**).
+   * Interceptación de `sys.stdout` (segura cuando es `None` bajo `pythonw.exe`), `sys.stderr` y `logging` hacia `LiveConsoleBuffer` (`deque(maxlen=400)`, ~150 KB, `< 256 KB`) con deduplicación, guardia anti-recursión y coalescing batch de 50 ms activo únicamente con la consola abierta (**0% CPU y 0 FPS adicionales** al estar cerrada).
 2. **Reutilización de `expanded_window` en Modo Consola (`src/frontend/expanded.html`, `expanded.css`, `expanded.js`):**
-   * En lugar de crear una tercera ventana WebView2 (~60 MB RAM extra), `expanded_window` conmuta limpiamente entre su modo normal de previsualización enriquecida y el **Modo Consola en Vivo**, heredando automáticamente el cristal *Smoked-Glass*, el tirador de arrastre Win32 (`• • •`), los 8 bordes de redimensionamiento, la memoria espacial de sesión y el tema `.dock-deep-focus`.
-   * Renderizado en fuente monoespaciada con diferenciación cromática sutil por nivel (`INFO`, `WARNING`, `ERROR`), auto-scroll inteligente (pausado automáticamente si el usuario hace scroll hacia arriba para leer) y controles compactos para **Copiar logs**, **Limpiar vista** y **Volver/Cerrar**.
+   * `expanded_window` alterna limpiamente entre **Contenido** y **Consola** (`0` procesos WebView2 adicionales), heredando arrastre Win32 (`• • •`), 8 bordes de redimensionamiento, memoria espacial y `.dock-deep-focus`, con diferenciación `INFO`/`WARN`/`ERROR` (`textContent` anti-XSS), auto-scroll inteligente (`↓ Ir al final`), filtro `Todos`/`Avisos`, copiado Win32 `CF_UNICODETEXT` (`"Copiado"` 1.5s), reinicio en 2 clics (`"¿Confirmar?"` 3s) y cierre exclusivo de la consola con `Escape`.
 
 ---
 

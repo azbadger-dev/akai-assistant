@@ -30,7 +30,9 @@ try:
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("azbadger.akai.assistant.v1")
 except Exception:
     pass
+import collections
 import html
+import io
 import json
 import math
 import os
@@ -42,7 +44,7 @@ import threading
 import time
 import sys
 import unicodedata
-from typing import Any, Dict, Tuple, Optional
+from typing import Any, Dict, List, Tuple, Optional
 import uuid
 import webview
 
@@ -633,6 +635,236 @@ logging.basicConfig(
     encoding="utf-8"
 )
 
+
+class LiveConsoleBuffer:
+    """Búfer circular en RAM para diagnóstico en vivo con coalescing por lotes (Spec 022)."""
+
+    def __init__(self, maxlen: int = 400, max_line_chars: int = 1500) -> None:
+        self.maxlen = maxlen
+        self.max_line_chars = max_line_chars
+        self._entries: collections.deque = collections.deque(maxlen=maxlen)
+        self._pending_ui: collections.deque = collections.deque(maxlen=maxlen)
+        self._lock = threading.Lock()
+        self._ui_active: bool = False
+        self._flush_timer: Optional[threading.Timer] = None
+        self._emit_state = threading.local()
+        self._next_id: int = 1
+        self._last_key: Optional[Tuple[str, str]] = None
+        self._last_ts: float = 0.0
+
+    def is_in_emit(self) -> bool:
+        return bool(getattr(self._emit_state, "in_emit", False))
+
+    def record(self, level: str, text: str) -> None:
+        if self.is_in_emit():
+            return
+        try:
+            text_str = str(text).rstrip("\r\n")
+            if not text_str.strip():
+                return
+            if len(text_str) > self.max_line_chars:
+                text_str = text_str[:self.max_line_chars - 3] + "..."
+
+            norm_level = level if level in ("INFO", "WARNING", "ERROR") else "INFO"
+            now_mono = time.monotonic()
+            dedup_key = (norm_level, text_str)
+
+            with self._lock:
+                if self._last_key == dedup_key and (now_mono - self._last_ts) <= 0.08:
+                    return
+                self._last_key = dedup_key
+                self._last_ts = now_mono
+
+                entry = {
+                    "id": self._next_id,
+                    "ts": datetime.now().strftime("%H:%M:%S"),
+                    "level": norm_level,
+                    "text": text_str,
+                }
+                self._next_id += 1
+                self._entries.append(entry)
+
+                if self._ui_active:
+                    self._pending_ui.append(entry)
+                    if self._flush_timer is None:
+                        timer = threading.Timer(0.05, self._flush_pending_to_ui)
+                        timer.daemon = True
+                        self._flush_timer = timer
+                        timer.start()
+        except Exception:
+            pass
+
+    def get_entries(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            return list(self._entries)
+
+    def activate_and_get_entries(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            self._ui_active = True
+            self._pending_ui.clear()
+            if self._flush_timer is not None:
+                try:
+                    self._flush_timer.cancel()
+                except Exception:
+                    pass
+                self._flush_timer = None
+            return list(self._entries)
+
+    def set_ui_active(self, active: bool) -> None:
+        with self._lock:
+            self._ui_active = bool(active)
+            if not self._ui_active:
+                self._pending_ui.clear()
+                if self._flush_timer is not None:
+                    try:
+                        self._flush_timer.cancel()
+                    except Exception:
+                        pass
+                    self._flush_timer = None
+
+    def _flush_pending_to_ui(self) -> None:
+        with self._lock:
+            self._flush_timer = None
+            if not self._ui_active or not self._pending_ui:
+                self._pending_ui.clear()
+                return
+            batch = list(self._pending_ui)
+            self._pending_ui.clear()
+
+        if not expanded_window or not is_expanded_open or expanded_window_mode != "console":
+            return
+
+        self._emit_state.in_emit = True
+        try:
+            payload = json.dumps(batch)
+            expanded_window.evaluate_js(
+                f"if(typeof window.appendConsoleEntries === 'function') window.appendConsoleEntries({payload});"
+            )
+        except Exception:
+            pass
+        finally:
+            self._emit_state.in_emit = False
+
+
+class _StreamTee:
+    """Interceptor no destructivo de stdout/stderr seguro cuando son None bajo pythonw.exe."""
+
+    _WARN_RE = re.compile(r"\[WARNING\]|\bWARN(?:ING)?\b", re.IGNORECASE)
+
+    def __init__(self, original_stream: Any, console_buffer: LiveConsoleBuffer, default_level: str = "INFO") -> None:
+        self._orig = original_stream
+        self._buffer = console_buffer
+        self._default_level = default_level
+        self._lock = threading.Lock()
+        self._line_buf = ""
+        self.encoding = getattr(original_stream, "encoding", None) or "utf-8"
+        self.errors = getattr(original_stream, "errors", None) or "replace"
+
+    def _classify_level(self, line: str) -> str:
+        upper = line.upper()
+        if self._default_level == "ERROR" or "[ERROR]" in upper or "[CRITICAL]" in upper or "TRACEBACK" in upper:
+            return "ERROR"
+        if self._WARN_RE.search(line):
+            return "WARNING"
+        return "INFO"
+
+    def write(self, data: Any) -> int:
+        if data is None:
+            return 0
+        text = data if isinstance(data, str) else str(data)
+        if self._orig is not None:
+            try:
+                self._orig.write(text)
+            except Exception:
+                pass
+
+        if not text or self._buffer.is_in_emit():
+            return len(text)
+
+        lines_to_emit: List[str] = []
+        with self._lock:
+            self._line_buf += text.replace("\r\n", "\n").replace("\r", "\n")
+            while "\n" in self._line_buf:
+                line, rest = self._line_buf.split("\n", 1)
+                self._line_buf = rest
+                if line.strip():
+                    lines_to_emit.append(line)
+            if len(self._line_buf) > self._buffer.max_line_chars:
+                lines_to_emit.append(self._line_buf[:self._buffer.max_line_chars])
+                self._line_buf = ""
+
+        for line in lines_to_emit:
+            self._buffer.record(self._classify_level(line), line)
+        return len(text)
+
+    def writelines(self, lines: Any) -> None:
+        for line in lines:
+            self.write(line)
+
+    def flush(self) -> None:
+        if self._orig is not None:
+            try:
+                self._orig.flush()
+            except Exception:
+                pass
+
+    def isatty(self) -> bool:
+        if self._orig is not None:
+            try:
+                return bool(self._orig.isatty())
+            except Exception:
+                return False
+        return False
+
+    def writable(self) -> bool:
+        return True
+
+    def readable(self) -> bool:
+        return False
+
+    def fileno(self) -> int:
+        if self._orig is not None:
+            return self._orig.fileno()
+        raise io.UnsupportedOperation("fileno")
+
+    def __getattr__(self, name: str) -> Any:
+        if self._orig is not None:
+            return getattr(self._orig, name)
+        raise AttributeError(name)
+
+
+class _ConsoleLogHandler(logging.Handler):
+    """Handler paralelo de logging en RAM que preserva intacto el FileHandler de logs/akai.log."""
+
+    def __init__(self, console_buffer: LiveConsoleBuffer) -> None:
+        super().__init__(level=logging.INFO)
+        self._buffer = console_buffer
+        self.setFormatter(logging.Formatter("[%(levelname)s] [%(name)s] %(message)s"))
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if self._buffer.is_in_emit():
+            return
+        try:
+            if record.levelno >= logging.ERROR:
+                level = "ERROR"
+            elif record.levelno >= logging.WARNING:
+                level = "WARNING"
+            else:
+                level = "INFO"
+            msg = self.format(record)
+            self._buffer.record(level, msg)
+        except Exception:
+            pass
+
+
+live_console_buffer = LiveConsoleBuffer(maxlen=400, max_line_chars=1500)
+_console_log_handler = _ConsoleLogHandler(live_console_buffer)
+logging.getLogger().addHandler(_console_log_handler)
+if not isinstance(sys.stdout, _StreamTee):
+    sys.stdout = _StreamTee(sys.stdout, live_console_buffer, default_level="INFO")
+if not isinstance(sys.stderr, _StreamTee):
+    sys.stderr = _StreamTee(sys.stderr, live_console_buffer, default_level="ERROR")
+
 global_interaction_id = 0
 current_command_task = None
 daemon_instance: AntigravityDaemon = None
@@ -651,6 +883,7 @@ single_instance_manager: SingleInstanceManager = None
 is_standby = True
 is_minimized = False
 is_expanded_open = False
+expanded_window_mode: str = "content"
 is_settings_open: bool = False
 current_engine_status: str = "STANDBY"
 _dock_geometry_lock = threading.Lock()
@@ -1201,6 +1434,115 @@ def _drag_mini_thread():
         else:
             _sync_loc()
 
+_CLIPBOARD_KERNEL32 = None
+_CLIPBOARD_USER32 = None
+
+
+def _get_clipboard_dlls():
+    global _CLIPBOARD_KERNEL32, _CLIPBOARD_USER32
+    if _CLIPBOARD_KERNEL32 is None or _CLIPBOARD_USER32 is None:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        u32 = ctypes.WinDLL("user32", use_last_error=True)
+
+        u32.OpenClipboard.argtypes = [wintypes.HWND]
+        u32.OpenClipboard.restype = wintypes.BOOL
+        u32.EmptyClipboard.argtypes = []
+        u32.EmptyClipboard.restype = wintypes.BOOL
+        u32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+        u32.SetClipboardData.restype = wintypes.HANDLE
+        u32.CloseClipboard.argtypes = []
+        u32.CloseClipboard.restype = wintypes.BOOL
+
+        k32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+        k32.GlobalAlloc.restype = wintypes.HGLOBAL
+        k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+        k32.GlobalLock.restype = wintypes.LPVOID
+        k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+        k32.GlobalUnlock.restype = wintypes.BOOL
+        k32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+        k32.GlobalFree.restype = wintypes.HGLOBAL
+
+        _CLIPBOARD_KERNEL32 = k32
+        _CLIPBOARD_USER32 = u32
+    return _CLIPBOARD_KERNEL32, _CLIPBOARD_USER32
+
+
+def _copy_unicode_to_win32_clipboard(text: str) -> bool:
+    """Copia texto Unicode (UTF-16LE, CF_UNICODETEXT) al portapapeles Win32 de forma silenciosa."""
+    try:
+        CF_UNICODETEXT = 13
+        GMEM_MOVEABLE = 0x0002
+        kernel32, user32 = _get_clipboard_dlls()
+
+        raw_text = "" if text is None else str(text)
+        data = (raw_text + "\0").encode("utf-16-le")
+        size_bytes = len(data)
+
+        opened = False
+        for _ in range(3):
+            if user32.OpenClipboard(None):
+                opened = True
+                break
+            time.sleep(0.01)
+        if not opened:
+            return False
+
+        try:
+            if not user32.EmptyClipboard():
+                return False
+            h_mem = kernel32.GlobalAlloc(GMEM_MOVEABLE, size_bytes)
+            if not h_mem:
+                return False
+            ptr = kernel32.GlobalLock(h_mem)
+            if not ptr:
+                kernel32.GlobalFree(h_mem)
+                return False
+            try:
+                ctypes.memmove(ptr, data, size_bytes)
+            finally:
+                kernel32.GlobalUnlock(h_mem)
+
+            if not user32.SetClipboardData(CF_UNICODETEXT, h_mem):
+                kernel32.GlobalFree(h_mem)
+                return False
+            return True
+        finally:
+            user32.CloseClipboard()
+    except Exception:
+        return False
+
+
+def _show_expanded_window() -> None:
+    """Muestra expanded_window restaurando su geometría de sesión y despejando el split del Dock."""
+    if dock_window:
+        dock_window.evaluate_js("if(typeof window.clearSplitView === 'function') window.clearSplitView();")
+    set_dock_hit_region(has_left_module=False)
+
+    exp_hwnd = get_hwnd(expanded_window)
+    scale = get_window_scale(expanded_window)
+    if session_expanded_state["has_custom_geometry"] and exp_hwnd:
+        exp_x = session_expanded_state["x"]
+        exp_y = session_expanded_state["y"]
+        exp_w = session_expanded_state["width"]
+        exp_h = session_expanded_state["height"]
+    else:
+        exp_x, exp_y, exp_w, exp_h = get_default_expanded_physical_geometry(scale)
+        session_expanded_state["x"] = exp_x
+        session_expanded_state["y"] = exp_y
+        session_expanded_state["width"] = exp_w
+        session_expanded_state["height"] = exp_h
+
+    if exp_hwnd:
+        ctypes.windll.user32.SetWindowPos(
+            exp_hwnd, HWND_TOPMOST, exp_x, exp_y, exp_w, exp_h,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW
+        )
+
+    set_window_visible(expanded_window, True)
+    if expanded_window:
+        expanded_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
+
+
 # ==============================================================================
 # API PYWEBVIEW COMPARTIDA
 # ==============================================================================
@@ -1324,45 +1666,107 @@ class AkaiApi:
             logging.error(f"[Settings] Error abriendo carpeta de configuración '{repo_root}': {e}")
             return False
 
+    def open_live_console(self) -> bool:
+        """Abre la Consola en vivo reutilizando expanded_window sin crear ventanas extra (Spec 022)."""
+        global is_expanded_open, is_settings_open, expanded_window_mode
+        if is_minimized or is_standby or not expanded_window:
+            return False
+
+        was_open = is_expanded_open
+        is_settings_open = False
+        if dock_window:
+            dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
+            if was_open:
+                dock_window.evaluate_js("if(typeof window.clearSplitView === 'function') window.clearSplitView();")
+        if was_open:
+            set_dock_geometry_mode(has_left_module=False)
+
+        is_expanded_open = True
+        expanded_window_mode = "console"
+        entries = live_console_buffer.activate_and_get_entries()
+        has_content = bool(current_left_module_html)
+
+        try:
+            expanded_window.evaluate_js(
+                f"if(typeof window.enterConsoleMode === 'function') window.enterConsoleMode({json.dumps(entries)}, {json.dumps(has_content)});"
+            )
+        except Exception:
+            pass
+
+        if not was_open:
+            _show_expanded_window()
+        return True
+
+    def switch_expanded_mode(self, mode: str) -> bool:
+        """Alterna expanded_window entre modo 'console' y modo 'content' (Spec 022 RF-9)."""
+        global expanded_window_mode
+        if not expanded_window or not is_expanded_open:
+            return False
+        target = str(mode or "").strip().lower()
+        if target == "content":
+            if not current_left_module_html:
+                return False
+            live_console_buffer.set_ui_active(False)
+            expanded_window_mode = "content"
+            try:
+                expanded_window.evaluate_js(
+                    f"if(typeof window.enterContentMode === 'function') window.enterContentMode({json.dumps(current_left_module_html)}, true);"
+                )
+            except Exception:
+                return False
+            return True
+        if target == "console":
+            expanded_window_mode = "console"
+            entries = live_console_buffer.activate_and_get_entries()
+            try:
+                expanded_window.evaluate_js(
+                    f"if(typeof window.enterConsoleMode === 'function') window.enterConsoleMode({json.dumps(entries)}, {json.dumps(bool(current_left_module_html))});"
+                )
+            except Exception:
+                return False
+            return True
+        return False
+
+    def get_console_logs(self) -> List[Dict[str, Any]]:
+        """Retorna una instantánea de las entradas acumuladas en RAM (Spec 022)."""
+        return live_console_buffer.get_entries()
+
+    def copy_text_to_clipboard(self, text: str) -> bool:
+        """Copia texto plano Unicode al portapapeles de Windows vía Win32 CF_UNICODETEXT (Spec 022)."""
+        return _copy_unicode_to_win32_clipboard(text)
+
+    def restart_akai_from_ui(self) -> bool:
+        """Reinicia Akai en caliente de forma no bloqueante desde la Consola en vivo (Spec 022)."""
+        try:
+            live_console_buffer.set_ui_active(False)
+            threading.Thread(target=restart_akai, daemon=True).start()
+            return True
+        except Exception:
+            return False
+
     def expand_to_large(self):
         """Transición de Previsualizador Compacto a Ventana Grande (RF-12)."""
-        global is_expanded_open
+        global is_expanded_open, expanded_window_mode
         is_expanded_open = True
+        expanded_window_mode = "content"
+        live_console_buffer.set_ui_active(False)
         print("[Backend] Expandiendo a Ventana Grande Desplegada...")
 
-        # 1. En dock_window, ocultar la columna izquierda compacta y recortar región de clic a la derecha
-        dock_window.evaluate_js("if(typeof window.clearSplitView === 'function') window.clearSplitView();")
-        set_dock_hit_region(has_left_module=False)
+        if expanded_window:
+            html_safe = json.dumps(current_left_module_html or "")
+            has_content_safe = json.dumps(bool(current_left_module_html))
+            expanded_window.evaluate_js(
+                f"if(typeof window.enterContentMode === 'function') window.enterContentMode({html_safe}, {has_content_safe});"
+            )
 
-        # 2. Restaurar posición y tamaño de expanded_window según memoria de sesión (en píxeles físicos)
-        exp_hwnd = get_hwnd(expanded_window)
-        scale = get_window_scale(expanded_window)
-        if session_expanded_state["has_custom_geometry"] and exp_hwnd:
-            exp_x = session_expanded_state["x"]
-            exp_y = session_expanded_state["y"]
-            exp_w = session_expanded_state["width"]
-            exp_h = session_expanded_state["height"]
-        else:
-            exp_x, exp_y, exp_w, exp_h = get_default_expanded_physical_geometry(scale)
-            session_expanded_state["x"] = exp_x
-            session_expanded_state["y"] = exp_y
-            session_expanded_state["width"] = exp_w
-            session_expanded_state["height"] = exp_h
-
-        if exp_hwnd:
-            ctypes.windll.user32.SetWindowPos(exp_hwnd, HWND_TOPMOST, exp_x, exp_y, exp_w, exp_h, SWP_NOACTIVATE | SWP_SHOWWINDOW)
-
-        if current_left_module_html:
-            html_safe = json.dumps(current_left_module_html)
-            expanded_window.evaluate_js(f"if(typeof window.updateExpandedContent === 'function') window.updateExpandedContent({html_safe});")
-
-        set_window_visible(expanded_window, True)
-        expanded_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
+        _show_expanded_window()
 
     def collapse_to_dock(self):
         """Retorno de Ventana Grande a Previsualizador Compacto en el Dock (RF-17)."""
-        global is_expanded_open
+        global is_expanded_open, expanded_window_mode
         is_expanded_open = False
+        expanded_window_mode = "content"
+        live_console_buffer.set_ui_active(False)
         print("[Backend] Colapsando Ventana Grande a Dock Compacto...")
 
         # 1. Guardar coordenadas físicas actuales de expanded_window en memoria de sesión
@@ -1462,12 +1866,14 @@ class AkaiApi:
 
     def minimize_to_mini(self):
         """Contrae el Dock a Modo Mini-Visualizador Low-Poly (88 × 88 px) (RF-15)."""
-        global is_minimized, is_expanded_open, is_settings_open
+        global is_minimized, is_expanded_open, is_settings_open, expanded_window_mode
         print("[Backend] Minimizando a Modo Mini-Visualizador (88x88)...")
         if tray_manager_instance:
             tray_manager_instance.update_status("MINI_MODE")
         is_settings_open = False
         is_minimized = True
+        expanded_window_mode = "content"
+        live_console_buffer.set_ui_active(False)
         if is_expanded_open:
             is_expanded_open = False
             set_window_visible(expanded_window, False)
@@ -1504,7 +1910,7 @@ class AkaiApi:
 
     def request_standby(self):
         """Solicita el paso inmediato a Standby desde la UI (ej. botón de cierre 'X')."""
-        global _drag_cancelled, is_minimized, is_standby, is_settings_open, current_engine_status
+        global _drag_cancelled, is_minimized, is_standby, is_settings_open, expanded_window_mode, current_engine_status
         global global_interaction_id, ack_audio_playing
         print("[Backend] Solicitud de Standby manual recibida desde UI.")
         logging.info("Solicitud de Standby manual recibida desde UI.")
@@ -1516,6 +1922,8 @@ class AkaiApi:
         global_interaction_id += 1
         is_standby = True
         is_settings_open = False
+        expanded_window_mode = "content"
+        live_console_buffer.set_ui_active(False)
         current_engine_status = "STANDBY"
         ack_audio_playing = False
 
@@ -1562,7 +1970,7 @@ class AkaiApi:
 
     def standby_completed(self):
         """Notificación de que la animación de colapso a la barra de tareas concluyó."""
-        global is_standby, is_expanded_open, is_settings_open, current_engine_status
+        global is_standby, is_expanded_open, is_settings_open, expanded_window_mode, current_engine_status
         global global_interaction_id, ack_audio_playing
         global pending_fast_path_intent, awaiting_shutdown_confirmation
         print("[Backend] Dock contraído a la barra de tareas. Pasando a Standby.")
@@ -1573,6 +1981,8 @@ class AkaiApi:
         is_standby = True
         is_expanded_open = False
         is_settings_open = False
+        expanded_window_mode = "content"
+        live_console_buffer.set_ui_active(False)
         current_engine_status = "STANDBY"
         ack_audio_playing = False
         pending_fast_path_intent = None
@@ -1792,7 +2202,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
     global global_interaction_id, current_left_module_html, last_espera_respuesta, _drag_cancelled
     global ack_audio_playing, ack_finished_event, instant_ack_speaker
     global current_reasoning_mode, awaiting_reasoning_confirmation, awaiting_shutdown_confirmation, current_command_task
-    global fast_path_router, cached_acks_manager, pending_fast_path_intent, is_settings_open, current_engine_status
+    global fast_path_router, cached_acks_manager, pending_fast_path_intent, is_settings_open, expanded_window_mode, current_engine_status
 
     # Candado de inmunidad de Wake Word activo inmediatamente (RF-23, RF-24)
     if audio:
@@ -1818,6 +2228,8 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
             audio.is_processing_locked = False
         was_settings_open = is_settings_open
         is_settings_open = False
+        expanded_window_mode = "content"
+        live_console_buffer.set_ui_active(False)
         current_engine_status = "STANDBY"
         current_reasoning_mode = "LOW"
         awaiting_reasoning_confirmation = False
@@ -1956,6 +2368,8 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
                 print("[Backend] Usuario declinó continuar razonamiento avanzado. Pasando a Standby.")
                 was_settings_open = is_settings_open
                 is_settings_open = False
+                expanded_window_mode = "content"
+                live_console_buffer.set_ui_active(False)
                 current_engine_status = "STANDBY"
                 if audio:
                     audio.is_processing_locked = False
@@ -1968,6 +2382,8 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
                     if was_settings_open and not is_minimized:
                         set_dock_geometry_mode(has_left_module=(current_left_module_html is not None and not is_expanded_open))
                     dock_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
+                if is_expanded_open and expanded_window:
+                    expanded_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
                 return
             # Si era otra orden diferente (ej. "abre la calculadora"), continúa hacia el despacho en LOW
 
@@ -2129,8 +2545,15 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
                 dock_window.evaluate_js(f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({b64_safe}, {orbe_safe}, null, {str(espera).lower()}, 'final');")
 
             elif is_expanded_open:
-                if modulo_izquierdo and html_rendered:
-                    expanded_window.evaluate_js(f"if(typeof window.updateExpandedContent === 'function') window.updateExpandedContent({json.dumps(html_rendered)});")
+                if modulo_izquierdo and html_rendered and expanded_window:
+                    if expanded_window_mode == "console":
+                        expanded_window.evaluate_js(
+                            "if(typeof window.setHasContentAvailable === 'function') window.setHasContentAvailable(true);"
+                        )
+                    else:
+                        expanded_window.evaluate_js(
+                            f"if(typeof window.updateExpandedContent === 'function') window.updateExpandedContent({json.dumps(html_rendered)});"
+                        )
                 set_dock_hit_region(has_left_module=False)
 
                 b64_safe = json.dumps(b64_audio)
