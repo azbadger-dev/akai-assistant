@@ -56,9 +56,10 @@
 
       <!-- Barra de herramientas exclusiva de Modo Consola -->
       <div id="console-toolbar" role="toolbar" aria-label="Herramientas de consola en vivo">
-        <div class="segmented-group console-filter-group" role="group" aria-label="Filtrar registros por severidad">
+        <div class="segmented-group console-filter-group" role="group" aria-label="Filtrar registros y cuota">
           <button id="btn-filter-all" class="segmented-btn is-active" type="button" aria-pressed="true" title="Mostrar todos los registros">Todos</button>
           <button id="btn-filter-warn" class="segmented-btn" type="button" aria-pressed="false" title="Mostrar solo advertencias y errores" aria-label="Avisos y errores">Avisos</button>
+          <button id="btn-filter-tokens" class="segmented-btn" type="button" aria-pressed="false" title="Ver cuota y uso de tokens de Gemini Models" aria-label="Uso de tokens y cuota">Tokens</button>
         </div>
 
         <button id="btn-console-copy" class="toolbar-btn" type="button" title="Copiar registros visibles al portapapeles">
@@ -67,6 +68,11 @@
             <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
           </svg>
           <span id="btn-console-copy-label">Copiar</span>
+        </button>
+
+        <button id="btn-console-refresh" class="toolbar-btn" type="button" title="Actualizar lectura de cuota (0 tokens)" hidden>
+          <span class="refresh-glyph" aria-hidden="true">↻</span>
+          <span id="btn-console-refresh-label">Actualizar</span>
         </button>
 
         <button id="btn-console-restart" class="toolbar-btn toolbar-btn-danger" type="button" title="Reiniciar Akai en caliente (requiere confirmación)">
@@ -93,6 +99,102 @@
           <div id="console-log-list" role="log" aria-live="polite" aria-relevant="additions"></div>
           <div id="console-empty-state" hidden>Sin registros en esta sesión todavía.</div>
         </div>
+
+        <!-- Vista Nativa de Uso de Tokens (Spec 023) -->
+        <div id="console-tokens-view" class="custom-scroll" aria-label="Uso de cuota de Gemini Models" hidden>
+          <div class="tokens-header">
+            <div class="tokens-heading-block">
+              <h2 id="tokens-group-title" class="tokens-group-title">Gemini Models</h2>
+              <p id="tokens-group-subtitle" class="tokens-group-subtitle">Ventanas compartidas de Hydrogen y Neon</p>
+            </div>
+            <div class="tokens-status-cluster">
+              <span id="tokens-cooldown-badge" class="tokens-cooldown-pill" hidden>Enfriamiento 429 activo</span>
+              <span id="tokens-overall-badge" class="tokens-status-pill" data-severity="unknown">Consultando...</span>
+            </div>
+          </div>
+
+          <div id="tokens-loading-state" class="tokens-loading-bar" hidden>
+            <span class="tokens-loading-dot" aria-hidden="true"></span>
+            <span>Consultando uso de cuota en Antigravity...</span>
+          </div>
+
+          <div id="tokens-error-banner" class="tokens-error-banner" role="alert" hidden>
+            <span id="tokens-error-text" class="tokens-error-text"></span>
+            <button id="btn-tokens-retry" class="toolbar-btn tokens-retry-btn" type="button">Reintentar</button>
+          </div>
+
+          <div id="tokens-stage" class="tokens-stage">
+            <article id="tokens-bay-5h" class="tokens-bay severity-optimal" data-bucket="gemini-5h" data-severity="optimal">
+              <h3 class="tokens-bay-title">Ventana de 5 horas</h3>
+              <div class="tokens-ring-wrap">
+                <svg class="tokens-ring-svg" viewBox="0 0 140 140" role="img" aria-label="Cuota restante en ventana de 5 horas">
+                  <g class="tokens-ring-ticks" aria-hidden="true">
+                    <line x1="70" y1="6" x2="70" y2="11"></line>
+                    <line x1="134" y1="70" x2="129" y2="70"></line>
+                    <line x1="70" y1="134" x2="70" y2="129"></line>
+                    <line x1="6" y1="70" x2="11" y2="70"></line>
+                  </g>
+                  <circle class="tokens-ring-track" cx="70" cy="70" r="54"></circle>
+                  <circle id="tokens-arc-5h" class="tokens-ring-arc" cx="70" cy="70" r="54" stroke-dasharray="339.292" stroke-dashoffset="0"></circle>
+                </svg>
+                <div class="tokens-ring-center">
+                  <span id="tokens-pct-5h" class="tokens-pct-value">--%</span>
+                  <span class="tokens-pct-caption">restante</span>
+                </div>
+              </div>
+              <div class="tokens-bay-meta">
+                <div class="tokens-meta-row">
+                  <span class="tokens-meta-label">Consumido</span>
+                  <span id="tokens-used-5h" class="tokens-meta-value tokens-mono">--%</span>
+                </div>
+                <div class="tokens-meta-row">
+                  <span class="tokens-meta-label">Renueva en</span>
+                  <span id="tokens-countdown-5h" class="tokens-meta-value tokens-mono tokens-countdown">--:--:--</span>
+                </div>
+                <div id="tokens-reset-5h" class="tokens-reset-line">Consultando...</div>
+              </div>
+            </article>
+
+            <div class="tokens-stage-divider" aria-hidden="true"></div>
+
+            <article id="tokens-bay-weekly" class="tokens-bay severity-optimal" data-bucket="gemini-weekly" data-severity="optimal">
+              <h3 class="tokens-bay-title">Ventana de 1 semana</h3>
+              <div class="tokens-ring-wrap">
+                <svg class="tokens-ring-svg" viewBox="0 0 140 140" role="img" aria-label="Cuota restante en ventana de 1 semana">
+                  <g class="tokens-ring-ticks" aria-hidden="true">
+                    <line x1="70" y1="6" x2="70" y2="11"></line>
+                    <line x1="134" y1="70" x2="129" y2="70"></line>
+                    <line x1="70" y1="134" x2="70" y2="129"></line>
+                    <line x1="6" y1="70" x2="11" y2="70"></line>
+                  </g>
+                  <circle class="tokens-ring-track" cx="70" cy="70" r="54"></circle>
+                  <circle id="tokens-arc-weekly" class="tokens-ring-arc" cx="70" cy="70" r="54" stroke-dasharray="339.292" stroke-dashoffset="0"></circle>
+                </svg>
+                <div class="tokens-ring-center">
+                  <span id="tokens-pct-weekly" class="tokens-pct-value">--%</span>
+                  <span class="tokens-pct-caption">restante</span>
+                </div>
+              </div>
+              <div class="tokens-bay-meta">
+                <div class="tokens-meta-row">
+                  <span class="tokens-meta-label">Consumido</span>
+                  <span id="tokens-used-weekly" class="tokens-meta-value tokens-mono">--%</span>
+                </div>
+                <div class="tokens-meta-row">
+                  <span class="tokens-meta-label">Renueva en</span>
+                  <span id="tokens-countdown-weekly" class="tokens-meta-value tokens-mono tokens-countdown">--:--:--</span>
+                </div>
+                <div id="tokens-reset-weekly" class="tokens-reset-line">Consultando...</div>
+              </div>
+            </article>
+          </div>
+
+          <footer class="tokens-stage-footer">
+            <span id="tokens-last-updated">Última lectura: pendiente</span>
+            <span id="tokens-cost-note">0 tokens consumidos</span>
+          </footer>
+        </div>
+
         <button id="btn-console-jump-bottom" type="button" hidden title="Volver al final y reanudar seguimiento en vivo">↓ Ir al final</button>
       </section>
     </div>

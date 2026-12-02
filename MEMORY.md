@@ -24,20 +24,20 @@
 
 ## Estado Actual del Proyecto
 *   **Fase:** Desarrollo activo en rama pública `develop` (`azbadger-dev/akai-assistant`); rama `main` pública en modo "Próximamente" (solo `README.md`) hasta primera release estable.
-*   **Punto Actual:** **Spec 022** completada y certificada `21/21 PASA` (`0` procesos zombi, `0.0 MB` VRAM, `tray_manager.py` intacto). Historial previo de 55 commits archivado localmente en `../A.K.A.I.-archive-private` e índice en `.git-archive-log.md`; repositorio público inicializado con rama `develop` limpia desde cero.
+*   **Punto Actual:** **Spec 023** completada y certificada `17/17 PASA` (`0` procesos zombi, `0.0 MB` VRAM, `tray_manager.py` intacto). Historial previo de 55 commits archivado localmente en `../A.K.A.I.-archive-private` e índice en `.git-archive-log.md`; repositorio público inicializado con rama `develop` limpia desde cero.
 *   **Qué estamos haciendo:** Avanzamos **secuencialmente spec por spec** en orden ascendente de menor a mayor complejidad/impacto según `docs/roadmap.md`, manteniendo `tray_manager.py` 100% intacto.
 *   **Cola de Próximas Specs (orden de ejecución):**
-    1. **Sección 6 (`Spec 023` — Siguiente paso inmediato, usar `/sdd-lite`):** Visor de Uso de Tokens en Consola (`Todos` | `Avisos` | `Tokens`, lectura real vía `agy -p "/usage" --output-format json` con `0` tokens, gráficas 5h/1 semana en paleta Blanco/Rosado/Rojo oscuro) + Fail-Safe `429` en Akai (`Hydrogen High`) con hora y día exactos de renovación.
-    2. **Sección 7 (`Spec 024` — `/sdd-lite`):** Control Independiente de Volumen de Voz de Akai (`masterVoiceGainNode` pre-fader, persistido en `config.json`).
-    3. **Sección 8 (`Spec 025` — `/sdd-lite`):** Repetición Instantánea del Último Audio (`↺` *Replay* en RAM *Single-Slot Overwrite*).
-    4. **Sección 9 (`Spec 026` — `/sdd-lite`):** Dictado Continuo Encadenado por Lotes (Sin Límite de 45s): detección límite vs. silencio 4s, avisos RAM Vivienne (`< 20 ms`), búfer volátil multi-segmento y despacho consolidado ideal para `Neon High`.
-    5. **Sección 10 (`Spec 027` — `/sdd-team`, spec mayor en sesión dedicada):** Revisión Estética Integral de toda la UI + Motor de Renderizado Enriquecido de Markdown Dinámico (Tablas GFM, Callouts, Código, Tarjetas) & LaTeX Offline (`KaTeX` local) + Micro-Animaciones GPU + Visual QA autónomo.
-    6. **Secciones 16.2 y 16.3:** `Mic-In-Use Lock` y `Media Auto-Pause & Ducking`.
-    7. **Secciones 11 y 12:** Gemini Live Full-Duplex (Barge-in + AEC) y `AKAI Swarm & Station`.
-    8. **Largo plazo (`13.5`, `16.4`, `17`–`20`):** Portabilidad de cerebro, Conexión Móvil, Plugins/Function Calling, OS API, Apps de Terceros y Context-Aware Visual.
+    1. **Sección 7 (`Spec 024` — Siguiente paso inmediato, usar `/sdd-lite`):** Control Independiente de Volumen de Voz de Akai (`masterVoiceGainNode` pre-fader, persistido en `config.json`).
+    2. **Sección 8 (`Spec 025` — `/sdd-lite`):** Repetición Instantánea del Último Audio (`↺` *Replay* en RAM *Single-Slot Overwrite*).
+    3. **Sección 9 (`Spec 026` — `/sdd-lite`):** Dictado Continuo Encadenado por Lotes (Sin Límite de 45s): detección límite vs. silencio 4s, avisos RAM Vivienne (`< 20 ms`), búfer volátil multi-segmento y despacho consolidado ideal para `Neon High`.
+    4. **Sección 10 (`Spec 027` — `/sdd-team`, spec mayor en sesión dedicada):** Revisión Estética Integral de toda la UI + Motor de Renderizado Enriquecido de Markdown Dinámico (Tablas GFM, Callouts, Código, Tarjetas) & LaTeX Offline (`KaTeX` local) + Micro-Animaciones GPU + Visual QA autónomo.
+    5. **Secciones 16.2 y 16.3:** `Mic-In-Use Lock` y `Media Auto-Pause & Ducking`.
+    6. **Secciones 11 y 12:** Gemini Live Full-Duplex (Barge-in + AEC) y `AKAI Swarm & Station`.
+    7. **Largo plazo (`13.5`, `16.4`, `17`–`20`):** Portabilidad de cerebro, Conexión Móvil, Plugins/Function Calling, OS API, Apps de Terceros y Context-Aware Visual.
 *   **Estrategia de Cuota:** Abrir un **chat nuevo por cada spec**, usar `/sdd-lite` en specs de 3–6 archivos, `Model: "flash"` en `sdd-spec-writer`/`sdd-reviewer`/`sdd-qa`, y `/compact` en sesiones largas.
 
 ## Índice Resumido de Hitos (Detalle técnico en `docs/history.md` — On-Demand Only)
+*   **Spec 023 (`17/17 PASA`):** Visor `Tokens` (`Todos`/`Avisos`/`Tokens`, `agy -p "/usage"` con `0` tokens, anillos SVG 5h/1s en Blanco/`#FF7A8A`/`#D60B0B`, timer JS 1s detenido en reposo, alternancia `Copiar`/`↻ Actualizar`) + Fail-Safe `429` (`quota_blocked_until` `< 150 ms`, hora/día local exactos, Fast-Path 100% operativo).
 *   **Spec 022 (`21/21 PASA`):** Consola en Vivo *Smoked-Glass* reutilizando `expanded_window` (`0` ventanas extra), captura RAM `<= 400` líneas (`stdout/stderr=None` seguro), batch 50 ms, filtro `Todos`/`Avisos`, copia `CF_UNICODETEXT`, reinicio 2 clics, conmutador `Consola`/`Contenido`, `Escape` local y `tray_manager.py` intacto.
 *   **Spec 021 (`21/21 PASA`):** Panel de configuración modular `⚙` (`#settings-module` `210×196 px`) expandiendo hacia arriba (`0 px` delta inferior, clamping multi-DPI), estado/perfil vivo, accesos `Logs`/`Config`, 3 ranuras `Próximamente`, cierre en Mini/Standby, prioridad `Escape` y `tray_manager.py` intacto.
 *   **Spec 020 (`25/25 PASA`):** Higiene Git (`.gitignore`, `.env.example`, `git rm --cached`), `blueprints/` + `bootstrap.py` (`< 11 ms`), desacoplamiento de identidad (`user_profile.py` + Open-Meteo) y bienvenida de primera ejecución (`--wake`/`--startup`/`--standby`).

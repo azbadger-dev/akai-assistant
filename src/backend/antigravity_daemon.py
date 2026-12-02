@@ -1,11 +1,13 @@
 import asyncio
+from collections import deque
 import json
 import logging
 import os
 import re
 import sys
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
+from quota_monitor import is_quota_exhausted_text
 from user_profile import get_user_profile
 
 
@@ -62,6 +64,7 @@ class AntigravityDaemon:
         self.current_reasoning_mode: str = BASE_REASONING_MODE
         self.current_model: str = DEFAULT_BASE_MODEL
         self.current_effort: str = DEFAULT_BASE_EFFORT
+        self._stderr_tail: Deque[str] = deque(maxlen=25)
 
     @staticmethod
     def _resolve_reasoning_mode(model: str, reasoning_mode: Optional[str] = None) -> str:
@@ -436,6 +439,57 @@ class AntigravityDaemon:
             except Exception as e:
                 self.logger.error(f"Error en abort_in_flight: {e}", exc_info=True)
 
+    @staticmethod
+    def _extract_event_error_text(event_data: Dict[str, Any]) -> str:
+        """Extrae texto legible de eventos de error en stream-json."""
+        parts: List[str] = []
+        for key in ("error", "message", "detail", "reason"):
+            val = event_data.get(key)
+            if isinstance(val, str) and val.strip():
+                parts.append(val.strip())
+            elif isinstance(val, dict):
+                for sub_key in ("message", "status", "detail", "reason", "code"):
+                    sub_val = val.get(sub_key)
+                    if sub_val is not None and str(sub_val).strip():
+                        parts.append(str(sub_val).strip())
+        if not parts:
+            parts.append(json.dumps(event_data, ensure_ascii=False))
+        return " | ".join(parts)
+
+    @staticmethod
+    def _build_quota_exceeded_response(combined_error_text: str) -> Dict[str, Any]:
+        """Construye respuesta tipada para intercepción 429 / RESOURCE_EXHAUSTED (Spec 023)."""
+        return {
+            "voz": "",
+            "texto_orbe": "Cuota agotada",
+            "modulo_izquierdo": None,
+            "espera_respuesta": False,
+            "quota_exceeded": True,
+            "quota_error_text": (combined_error_text or "").strip(),
+        }
+
+    async def _drain_stderr_unlocked(self, timeout: float = 0.3) -> str:
+        """Drena de forma no bloqueante las líneas pendientes de stderr del subproceso."""
+        proc = self.process
+        if not proc or not getattr(proc, "stderr", None):
+            return "\n".join(self._stderr_tail)
+
+        deadline = asyncio.get_running_loop().time() + timeout
+        try:
+            while True:
+                remaining = deadline - asyncio.get_running_loop().time()
+                if remaining <= 0:
+                    break
+                line_bytes = await asyncio.wait_for(proc.stderr.readline(), timeout=remaining)
+                if not line_bytes:
+                    break
+                line_str = line_bytes.decode("utf-8", errors="replace").strip()
+                if line_str:
+                    self._stderr_tail.append(line_str)
+        except (asyncio.TimeoutError, Exception):
+            pass
+        return "\n".join(self._stderr_tail)
+
     async def send_instruction(
         self,
         user_text: str,
@@ -443,7 +497,7 @@ class AntigravityDaemon:
     ) -> Dict[str, Any]:
         """
         Envía la instrucción al subproceso agy.exe vía stream-json y clasifica eventos en tiempo real.
-        Garantiza la tolerancia a fallos silenciosa (RF-9).
+        Garantiza la tolerancia a fallos silenciosa (RF-9) e intercepción tipada de cuota 429 (Spec 023).
         """
         if not user_text or not user_text.strip():
             user_name = get_user_profile(ltm_path=self.ltm_filepath).name
@@ -456,12 +510,54 @@ class AntigravityDaemon:
             }
 
         async with self.lock:
+            stdout_error_fragments: List[str] = []
+            stderr_task: Optional[asyncio.Task[None]] = None
+
+            async def _cancel_stderr_task() -> None:
+                nonlocal stderr_task
+                if stderr_task is None:
+                    return
+                if not stderr_task.done():
+                    stderr_task.cancel()
+                try:
+                    await stderr_task
+                except (asyncio.CancelledError, Exception):
+                    pass
+                stderr_task = None
+
             try:
                 if self._is_started and self.process is not None and self.process.returncode is not None:
+                    pre_stderr = await self._drain_stderr_unlocked(timeout=0.35)
+                    if is_quota_exhausted_text(pre_stderr, allow_bare_429=True):
+                        self.logger.warning(f"Cuota agotada detectada en stderr previo de agy.exe: {pre_stderr[:250]}")
+                        await self._stop_unlocked()
+                        return self._build_quota_exceeded_response(pre_stderr)
                     raise RuntimeError(f"agy.exe fue terminado externamente (código {self.process.returncode})")
 
                 if not self.process or self.process.returncode is not None:
                     await self._start_unlocked()
+
+                self._stderr_tail.clear()
+                proc = self.process
+
+                async def _pump_stderr() -> None:
+                    if not proc or not getattr(proc, "stderr", None):
+                        return
+                    try:
+                        while True:
+                            err_bytes = await proc.stderr.readline()
+                            if not err_bytes:
+                                break
+                            err_line = err_bytes.decode("utf-8", errors="replace").strip()
+                            if err_line:
+                                self._stderr_tail.append(err_line)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        pass
+
+                if proc and getattr(proc, "stderr", None):
+                    stderr_task = asyncio.create_task(_pump_stderr())
 
                 # Inyectar el contexto de arranque en frío por única vez en el turno #1 (RF-11, RF-12)
                 if not self._initialized_session:
@@ -483,15 +579,15 @@ class AntigravityDaemon:
                 await self.process.stdin.drain()
 
                 raw_response = ""
+                quota_detected = False
+                stdout_eof = False
                 assert self.process.stdout is not None
 
                 # Bucle asíncrono para leer eventos NDJSON
                 while True:
                     line_bytes = await self.process.stdout.readline()
                     if not line_bytes:
-                        # Si stdout se cerró abruptamente
-                        if self.process.returncode is not None:
-                            raise RuntimeError(f"agy.exe finalizó prematuramente con código {self.process.returncode}")
+                        stdout_eof = True
                         break
 
                     line_str = line_bytes.decode("utf-8", errors="replace").strip()
@@ -501,6 +597,10 @@ class AntigravityDaemon:
                     try:
                         event_data = json.loads(line_str)
                     except json.JSONDecodeError:
+                        stdout_error_fragments.append(line_str)
+                        if is_quota_exhausted_text(line_str, allow_bare_429=True):
+                            quota_detected = True
+                            break
                         continue
 
                     event_type = event_data.get("event")
@@ -532,16 +632,72 @@ class AntigravityDaemon:
                                 if on_stream_callback:
                                     on_stream_callback("[Pensando...]")
 
+                    elif event_type == "error" or str(event_data.get("status", "")).upper() == "ERROR" or (
+                        "error" in event_data and event_data.get("error")
+                    ):
+                        err_text = self._extract_event_error_text(event_data)
+                        stdout_error_fragments.append(err_text)
+                        if is_quota_exhausted_text(err_text, allow_bare_429=True):
+                            quota_detected = True
+                            break
+
                     elif event_type == "result":
                         result_dict = event_data.get("result", {})
-                        raw_response = result_dict.get("response", "")
+                        if isinstance(result_dict, dict):
+                            raw_response = str(result_dict.get("response", "") or "")
+                            extra_err = str(result_dict.get("error", "") or result_dict.get("message", "") or "")
+                            is_err_flag = bool(result_dict.get("is_error")) or str(event_data.get("status", "")).upper() == "ERROR"
+                        else:
+                            raw_response = str(result_dict or "")
+                            extra_err = ""
+                            is_err_flag = False
+
+                        candidate_text = "\n".join(p for p in (raw_response, extra_err) if p)
+                        is_akai_json = ('"voz"' in raw_response and '"texto_orbe"' in raw_response)
+                        if is_err_flag or not is_akai_json:
+                            if is_quota_exhausted_text(candidate_text, allow_bare_429=True):
+                                stdout_error_fragments.append(candidate_text)
+                                quota_detected = True
+                        elif re.search(
+                            r"(RESOURCE_EXHAUSTED|Individual\s+quota\s+reached|Resets?\s+in\s+(?:\d+\s*[dhms])+)",
+                            candidate_text,
+                            re.IGNORECASE,
+                        ):
+                            stdout_error_fragments.append(candidate_text)
+                            quota_detected = True
                         break
+
+                if stderr_task is not None:
+                    if quota_detected or stdout_eof:
+                        try:
+                            await asyncio.wait_for(asyncio.shield(stderr_task), timeout=0.35)
+                        except (asyncio.TimeoutError, Exception):
+                            pass
+                    else:
+                        await asyncio.sleep(0)
+                    await _cancel_stderr_task()
+
+                stderr_text = "\n".join(self._stderr_tail)
+                stdout_err_text = "\n".join(stdout_error_fragments)
+                if quota_detected or is_quota_exhausted_text(stderr_text, allow_bare_429=True) or is_quota_exhausted_text(
+                    stdout_err_text, allow_bare_429=True
+                ):
+                    combined_error = "\n".join(p for p in (stdout_err_text, stderr_text) if p)
+                    self.logger.warning(
+                        f"Cuota agotada detectada en agy.exe ({self.current_model}): {combined_error[:300]}"
+                    )
+                    await self._stop_unlocked()
+                    return self._build_quota_exceeded_response(combined_error)
+
+                if stdout_eof and self.process and self.process.returncode is not None:
+                    raise RuntimeError(f"agy.exe finalizó prematuramente con código {self.process.returncode}")
 
                 parsed_response = self._sanitize_and_parse_response(raw_response)
                 self._record_turn_to_session_context(user_text, parsed_response)
                 return parsed_response
 
             except asyncio.CancelledError:
+                await _cancel_stderr_task()
                 self.logger.warning(
                     f"Instrucción cancelada mientras agy.exe procesaba. "
                     f"Purgando subproceso y reiniciando en {BASE_REASONING_MODE} ({DEFAULT_BASE_MODEL}) con --continue..."
@@ -561,6 +717,16 @@ class AntigravityDaemon:
                     self.current_effort = DEFAULT_BASE_EFFORT
                 raise
             except Exception as e:
+                await _cancel_stderr_task()
+                extra_stderr = await self._drain_stderr_unlocked(timeout=0.25)
+                combined_exc_text = "\n".join(p for p in (*stdout_error_fragments, extra_stderr, str(e)) if p)
+                if is_quota_exhausted_text(combined_exc_text, allow_bare_429=True):
+                    self.logger.warning(
+                        f"Cuota agotada detectada tras fallo de agy.exe ({self.current_model}): {combined_exc_text[:300]}"
+                    )
+                    await self._stop_unlocked()
+                    return self._build_quota_exceeded_response(combined_exc_text)
+
                 self.logger.error(f"Fallo durante ejecución de instrucción: {e}", exc_info=True)
                 # Recuperación en caliente (RF-9)
                 try:

@@ -208,7 +208,7 @@ Este documento contiene la visión arquitectónica a mediano y largo plazo para 
 
 ---
 
-## 6. `[ ]` Visor de Uso de Tokens en Consola ("Tokens") y Fail-Safe de Cuota en Akai (`Hydrogen High` — `/sdd-lite`)
+## 6. `[x]` Visor de Uso de Tokens en Consola ("Tokens") y Fail-Safe de Cuota en Akai (Completado — Spec 023)
 
 > **Visión y Objetivo:** Evitar que el usuario se quede sin cuota de Antigravity sin previo aviso —tanto durante sesiones de desarrollo como en el uso diario de **Akai (`Hydrogen High`)**— integrando una tercera pestaña **`Tokens`** dentro de la Consola en Vivo (`Todos` | `Avisos` | `Tokens`) con gráficas nativas actualizadas en tiempo real de las ventanas de **5 horas** y **1 semana**, junto con un **Fail-Safe conversacional** en Akai ante errores `429` / `RESOURCE_EXHAUSTED` que informe exactamente hasta qué hora y qué día podrá volver a utilizarla.
 

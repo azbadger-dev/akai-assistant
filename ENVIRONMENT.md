@@ -103,7 +103,7 @@ Para evitar interrupciones a mitad de una especificación (errores `RESOURCE_EXH
    ```bash
    agy -p "/usage" --output-format json --print-timeout 15s
    ```
-   *(Validado con `"total_tokens": 0`: no consume cuota del plan).*
+   *(Validado con `"total_tokens": 0`: no consume cuota del plan. Desde subprocesos Python en Windows es obligatorio pasar `stdin=subprocess.DEVNULL`; de lo contrario `agy.exe` queda esperando EOF en `stdin` hasta agotar el `--print-timeout 15s` o colgar pipes heredados, mientras que con `DEVNULL` responde en `~2.4s`).*
 
 2. **Evaluación de `Gemini Models` (`gemini-5h` y `gemini-weekly`) y Umbrales Oficiales:**
    Se lee `command.data.groups` → `"Gemini Models"`, se convierte `reset_time` (UTC) a hora/día local y se aplica la matriz de colores/estado del setup de Akai:

@@ -71,6 +71,7 @@ from user_profile import get_user_profile, fetch_local_weather
 from cached_acks import CachedAcksManager
 from single_instance import SingleInstanceManager
 from tray_manager import TrayManager
+from quota_monitor import QuotaMonitor
 
 # Configuración obligatoria para habilitar reproducción programática de audio en WebView2 sin interacción previa
 os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--autoplay-policy=no-user-gesture-required"
@@ -873,6 +874,7 @@ search_engine_instance: SearchEngine = None
 instant_ack_speaker: InstantAckSpeaker = None
 fast_path_router: FastPathRouter = None
 cached_acks_manager: CachedAcksManager = None
+quota_monitor: QuotaMonitor = QuotaMonitor()
 backend_async_loop = BackendAsyncLoop()
 
 dock_window: webview.Window = None
@@ -884,6 +886,7 @@ is_standby = True
 is_minimized = False
 is_expanded_open = False
 expanded_window_mode: str = "content"
+console_active_tab: str = "all"
 is_settings_open: bool = False
 current_engine_status: str = "STANDBY"
 _dock_geometry_lock = threading.Lock()
@@ -1543,6 +1546,34 @@ def _show_expanded_window() -> None:
         expanded_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
 
 
+def _pause_expanded_tokens_timer() -> None:
+    """Detiene el temporizador JS de cuenta regresiva en Tokens cuando la vista no está visible (Spec 023)."""
+    if expanded_window:
+        try:
+            expanded_window.evaluate_js(
+                "if(typeof window.pauseTokensTimer === 'function') window.pauseTokensTimer();"
+            )
+        except Exception:
+            pass
+
+
+def _push_tokens_snapshot_to_ui(snapshot: Dict[str, Any]) -> None:
+    """Empuja instantánea de cuota actualizada si Tokens está visible en Consola (Spec 023)."""
+    if (
+        expanded_window
+        and is_expanded_open
+        and expanded_window_mode == "console"
+        and console_active_tab == "tokens"
+        and isinstance(snapshot, dict)
+    ):
+        try:
+            expanded_window.evaluate_js(
+                f"if(typeof window.updateTokensSnapshot === 'function') window.updateTokensSnapshot({json.dumps(snapshot)});"
+            )
+        except Exception:
+            pass
+
+
 # ==============================================================================
 # API PYWEBVIEW COMPARTIDA
 # ==============================================================================
@@ -1688,7 +1719,7 @@ class AkaiApi:
 
         try:
             expanded_window.evaluate_js(
-                f"if(typeof window.enterConsoleMode === 'function') window.enterConsoleMode({json.dumps(entries)}, {json.dumps(has_content)});"
+                f"if(typeof window.enterConsoleMode === 'function') window.enterConsoleMode({json.dumps(entries)}, {json.dumps(has_content)}, {json.dumps(console_active_tab)});"
             )
         except Exception:
             pass
@@ -1706,6 +1737,7 @@ class AkaiApi:
         if target == "content":
             if not current_left_module_html:
                 return False
+            _pause_expanded_tokens_timer()
             live_console_buffer.set_ui_active(False)
             expanded_window_mode = "content"
             try:
@@ -1720,12 +1752,36 @@ class AkaiApi:
             entries = live_console_buffer.activate_and_get_entries()
             try:
                 expanded_window.evaluate_js(
-                    f"if(typeof window.enterConsoleMode === 'function') window.enterConsoleMode({json.dumps(entries)}, {json.dumps(bool(current_left_module_html))});"
+                    f"if(typeof window.enterConsoleMode === 'function') window.enterConsoleMode({json.dumps(entries)}, {json.dumps(bool(current_left_module_html))}, {json.dumps(console_active_tab)});"
                 )
             except Exception:
                 return False
             return True
         return False
+
+    def set_console_tab(self, tab: str) -> bool:
+        """Recuerda en sesión la sub-pestaña activa de la Consola ('all' | 'warn' | 'tokens') (Spec 023)."""
+        global console_active_tab
+        norm = str(tab or "all").strip().lower()
+        if norm not in ("all", "warn", "tokens"):
+            return False
+        console_active_tab = norm
+        return True
+
+    def get_usage_quota(self, force: bool = False) -> Dict[str, Any]:
+        """Consulta uso real de Gemini Models (0 tokens) vía agy -p '/usage' (Spec 023)."""
+        try:
+            if backend_async_loop and backend_async_loop.loop.is_running():
+                res = backend_async_loop.run_sync(
+                    quota_monitor.get_usage(force=bool(force), timeout=15.0),
+                    timeout=17.0,
+                )
+                if isinstance(res, dict):
+                    return res
+            return quota_monitor.get_usage_sync(force=bool(force), timeout=15.0)
+        except Exception as e:
+            logging.error(f"[QuotaMonitor] Error en get_usage_quota: {e}")
+            return quota_monitor.build_error_snapshot("exec_error", str(e))
 
     def get_console_logs(self) -> List[Dict[str, Any]]:
         """Retorna una instantánea de las entradas acumuladas en RAM (Spec 022)."""
@@ -1738,6 +1794,7 @@ class AkaiApi:
     def restart_akai_from_ui(self) -> bool:
         """Reinicia Akai en caliente de forma no bloqueante desde la Consola en vivo (Spec 022)."""
         try:
+            _pause_expanded_tokens_timer()
             live_console_buffer.set_ui_active(False)
             threading.Thread(target=restart_akai, daemon=True).start()
             return True
@@ -1747,6 +1804,7 @@ class AkaiApi:
     def expand_to_large(self):
         """Transición de Previsualizador Compacto a Ventana Grande (RF-12)."""
         global is_expanded_open, expanded_window_mode
+        _pause_expanded_tokens_timer()
         is_expanded_open = True
         expanded_window_mode = "content"
         live_console_buffer.set_ui_active(False)
@@ -1764,6 +1822,7 @@ class AkaiApi:
     def collapse_to_dock(self):
         """Retorno de Ventana Grande a Previsualizador Compacto en el Dock (RF-17)."""
         global is_expanded_open, expanded_window_mode
+        _pause_expanded_tokens_timer()
         is_expanded_open = False
         expanded_window_mode = "content"
         live_console_buffer.set_ui_active(False)
@@ -1868,6 +1927,7 @@ class AkaiApi:
         """Contrae el Dock a Modo Mini-Visualizador Low-Poly (88 × 88 px) (RF-15)."""
         global is_minimized, is_expanded_open, is_settings_open, expanded_window_mode
         print("[Backend] Minimizando a Modo Mini-Visualizador (88x88)...")
+        _pause_expanded_tokens_timer()
         if tray_manager_instance:
             tray_manager_instance.update_status("MINI_MODE")
         is_settings_open = False
@@ -1923,6 +1983,7 @@ class AkaiApi:
         is_standby = True
         is_settings_open = False
         expanded_window_mode = "content"
+        _pause_expanded_tokens_timer()
         live_console_buffer.set_ui_active(False)
         current_engine_status = "STANDBY"
         ack_audio_playing = False
@@ -1982,6 +2043,7 @@ class AkaiApi:
         is_expanded_open = False
         is_settings_open = False
         expanded_window_mode = "content"
+        _pause_expanded_tokens_timer()
         live_console_buffer.set_ui_active(False)
         current_engine_status = "STANDBY"
         ack_audio_playing = False
@@ -2198,6 +2260,127 @@ def _dispatch_fast_path_result(
     current_command_task = backend_async_loop.submit(execute_fast_path())
 
 
+def _dispatch_final_ui_response(
+    b64_audio: str,
+    texto_orbe: str,
+    html_rendered: Optional[str],
+    espera: bool,
+) -> None:
+    """Coordina la respuesta visual y sonora final en Mini, Ventana Grande o Dock Normal."""
+    espera_str = str(bool(espera)).lower()
+    b64_safe = json.dumps(b64_audio or "")
+    orbe_safe = json.dumps(texto_orbe or "")
+
+    if is_minimized:
+        if current_left_module_html and dock_window:
+            html_safe = json.dumps(current_left_module_html)
+            dock_window.evaluate_js(f"if(typeof window.setSplitView === 'function') window.setSplitView({html_safe});")
+        if dock_window:
+            dock_window.evaluate_js(
+                f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({b64_safe}, {orbe_safe}, null, {espera_str}, 'final');"
+            )
+    elif is_expanded_open:
+        if html_rendered and expanded_window:
+            if expanded_window_mode == "console":
+                expanded_window.evaluate_js(
+                    "if(typeof window.setHasContentAvailable === 'function') window.setHasContentAvailable(true);"
+                )
+            else:
+                expanded_window.evaluate_js(
+                    f"if(typeof window.updateExpandedContent === 'function') window.updateExpandedContent({json.dumps(html_rendered)});"
+                )
+        set_dock_hit_region(has_left_module=False)
+        if dock_window:
+            dock_window.evaluate_js(
+                f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({b64_safe}, {orbe_safe}, null, {espera_str}, 'final');"
+            )
+    else:
+        if current_left_module_html:
+            set_dock_hit_region(has_left_module=True)
+            if dock_window:
+                html_safe = json.dumps(current_left_module_html)
+                dock_window.evaluate_js(
+                    f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({b64_safe}, {orbe_safe}, {html_safe}, {espera_str}, 'final');"
+                )
+        else:
+            set_dock_hit_region(has_left_module=False)
+            if dock_window:
+                dock_window.evaluate_js("if(typeof window.clearSplitView === 'function') window.clearSplitView();")
+                dock_window.evaluate_js(
+                    f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({b64_safe}, {orbe_safe}, null, {espera_str}, 'final');"
+                )
+
+
+def _dispatch_quota_cooldown_response(
+    cooldown_info: Dict[str, Any],
+    user_display_text: str,
+    current_id: int,
+    audio: Optional[AudioEngine],
+) -> None:
+    """Despacha localmente (< 150 ms) recordatorio de cuota 429 sin tocar agy.exe ni acuses RAM (Spec 023 RF-7)."""
+    global last_espera_respuesta, current_command_task, current_left_module_html
+    global current_engine_status, current_reasoning_mode, awaiting_reasoning_confirmation
+
+    if current_reasoning_mode == "HIGH":
+        current_reasoning_mode = "LOW"
+        awaiting_reasoning_confirmation = False
+        set_deep_focus_ui(False)
+
+    payload = quota_monitor.build_quota_exhausted_payload(
+        window_label=cooldown_info.get("window_label", "Gemini Models"),
+        reset_label=cooldown_info.get("reset_label", ""),
+        reset_label_ui=cooldown_info.get("reset_label_ui", ""),
+        is_cooldown_active=True,
+        model_name=cooldown_info.get("model_name", ""),
+    )
+
+    voz = payload["voz"]
+    texto_orbe = sanitize_orb_text(payload["texto_orbe"])
+    html_rendered = parse_markdown_to_html(payload["modulo_izquierdo"])
+    current_left_module_html = html_rendered
+    last_espera_respuesta = False
+
+    print(
+        f"[Backend] Cooldown 429 activo (#{current_id}): despacho local < 150 ms | "
+        f"orbe='{texto_orbe}' | hasta='{cooldown_info.get('reset_label', '')}'"
+    )
+    current_engine_status = "SPEAKING"
+    if tray_manager_instance:
+        tray_manager_instance.update_status("SPEAKING")
+    if dock_window:
+        texto_safe = json.dumps(user_display_text)
+        dock_window.evaluate_js(f"if(typeof window.setProcessing === 'function') window.setProcessing({texto_safe});")
+
+    async def execute_cooldown_reply() -> None:
+        try:
+            audio_bytes = await synthesize_speech_bytes(voz, rate="+0%")
+            b64_audio = base64.b64encode(audio_bytes).decode("utf-8") if audio_bytes else ""
+
+            if global_interaction_id != current_id:
+                return
+
+            if audio:
+                audio.is_processing_locked = False
+
+            _dispatch_final_ui_response(
+                b64_audio=b64_audio,
+                texto_orbe=texto_orbe,
+                html_rendered=html_rendered,
+                espera=False,
+            )
+        except Exception as ex:
+            print(f"[Backend] Error en despacho local de cooldown 429: {ex}")
+            logging.error(f"[QuotaCooldown] Error en despacho local: {ex}")
+        finally:
+            if audio:
+                audio.is_processing_locked = False
+
+    if backend_async_loop and backend_async_loop.loop.is_running():
+        current_command_task = backend_async_loop.submit(execute_cooldown_reply())
+    elif audio:
+        audio.is_processing_locked = False
+
+
 def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngine):
     global global_interaction_id, current_left_module_html, last_espera_respuesta, _drag_cancelled
     global ack_audio_playing, ack_finished_event, instant_ack_speaker
@@ -2229,6 +2412,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
         was_settings_open = is_settings_open
         is_settings_open = False
         expanded_window_mode = "content"
+        _pause_expanded_tokens_timer()
         live_console_buffer.set_ui_active(False)
         current_engine_status = "STANDBY"
         current_reasoning_mode = "LOW"
@@ -2369,6 +2553,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
                 was_settings_open = is_settings_open
                 is_settings_open = False
                 expanded_window_mode = "content"
+                _pause_expanded_tokens_timer()
                 live_console_buffer.set_ui_active(False)
                 current_engine_status = "STANDBY"
                 if audio:
@@ -2414,6 +2599,14 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
                 _dispatch_fast_path_result(fp_result, texto, current_id, audio)
                 return
 
+    # --------------------------------------------------------------------------
+    # COOLDOWN DE CUOTA 429 ACTIVO (< 150 ms tras Fast-Path Router) (Spec 023 RF-7)
+    # --------------------------------------------------------------------------
+    active_quota_cooldown = quota_monitor.get_active_cooldown() if quota_monitor else None
+    if active_quota_cooldown is not None:
+        _dispatch_quota_cooldown_response(active_quota_cooldown, texto, current_id, audio)
+        return
+
     # Caso B: Turno normal - evaluar si solicita elevar a razonamiento avanzado (RF-1, RF-2)
     if detect_reasoning_intent(texto):
         print(f"[Backend] Intención de Razonamiento Avanzado detectada: '{texto}'")
@@ -2435,7 +2628,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
     async def execute_action():
         nonlocal current_id
         global current_left_module_html, last_espera_respuesta, ack_audio_playing, ack_finished_event
-        global current_reasoning_mode, current_engine_status
+        global current_reasoning_mode, awaiting_reasoning_confirmation, current_engine_status
 
         is_reasoning_run = (current_reasoning_mode == "HIGH")
         reasoning_fallback_occurred = False
@@ -2493,8 +2686,32 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
                 print(f"[Backend] Interacción #{current_id} descartada por nueva orden durante Deep Brain.")
                 return
 
+            is_quota_exceeded_turn = bool(response.get("quota_exceeded"))
+            if is_quota_exceeded_turn and quota_monitor:
+                quota_payload = await quota_monitor.handle_quota_exhausted(
+                    response.get("quota_error_text", ""),
+                    current_model=getattr(daemon, "current_model", ""),
+                )
+                if global_interaction_id != current_id:
+                    print(f"[Backend] Interacción #{current_id} descartada tras manejo de cuota 429.")
+                    return
+
+                if current_reasoning_mode == "HIGH" or is_reasoning_run:
+                    print("[Backend] Cuota 429 alcanzada en modo HIGH. Revirtiendo estado visual y daemon a LOW...")
+                    current_reasoning_mode = "LOW"
+                    awaiting_reasoning_confirmation = False
+                    is_reasoning_run = False
+                    set_deep_focus_ui(False)
+                    if daemon and daemon.current_reasoning_mode != "LOW" and backend_async_loop.loop.is_running():
+                        backend_async_loop.submit(daemon.switch_reasoning_mode("LOW"))
+
+                if quota_payload.get("snapshot"):
+                    _push_tokens_snapshot_to_ui(quota_payload["snapshot"])
+
+                response = quota_payload
+
             voz = response.get("voz", "")
-            if reasoning_fallback_occurred and voz:
+            if reasoning_fallback_occurred and not is_quota_exceeded_turn and voz:
                 voz = f"El modo avanzado no respondió a tiempo, así que lo resolví con el modelo base. {voz}"
             texto_orbe = sanitize_orb_text(response.get("texto_orbe", "").strip())
             modulo_izquierdo = response.get("modulo_izquierdo")
@@ -2536,43 +2753,29 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
 
             # Coordinación visual según estado (Mini-Visualizador, Ventana Grande o Dock Normal)
             # visualizer.js ejecuta el ducking de 120 ms automáticamente sobre el acuse de RAM si aún suena
-            if is_minimized:
-                if current_left_module_html and dock_window:
-                    html_safe = json.dumps(current_left_module_html)
-                    dock_window.evaluate_js(f"if(typeof window.setSplitView === 'function') window.setSplitView({html_safe});")
-                b64_safe = json.dumps(b64_audio)
-                orbe_safe = json.dumps(texto_orbe)
-                dock_window.evaluate_js(f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({b64_safe}, {orbe_safe}, null, {str(espera).lower()}, 'final');")
+            _dispatch_final_ui_response(
+                b64_audio=b64_audio,
+                texto_orbe=texto_orbe,
+                html_rendered=html_rendered,
+                espera=espera,
+            )
 
-            elif is_expanded_open:
-                if modulo_izquierdo and html_rendered and expanded_window:
-                    if expanded_window_mode == "console":
-                        expanded_window.evaluate_js(
-                            "if(typeof window.setHasContentAvailable === 'function') window.setHasContentAvailable(true);"
-                        )
-                    else:
-                        expanded_window.evaluate_js(
-                            f"if(typeof window.updateExpandedContent === 'function') window.updateExpandedContent({json.dumps(html_rendered)});"
-                        )
-                set_dock_hit_region(has_left_module=False)
+            # Refresco post-turno condicional (0 tokens extra en reposo) solo si Tokens es visible (Spec 023 RF-2)
+            if (
+                not is_quota_exceeded_turn
+                and quota_monitor
+                and is_expanded_open
+                and expanded_window_mode == "console"
+                and console_active_tab == "tokens"
+            ):
+                async def _refresh_tokens_post_turn() -> None:
+                    try:
+                        snap = await quota_monitor.get_usage(force=False, timeout=15.0)
+                        _push_tokens_snapshot_to_ui(snap)
+                    except Exception:
+                        pass
 
-                b64_safe = json.dumps(b64_audio)
-                orbe_safe = json.dumps(texto_orbe)
-                dock_window.evaluate_js(f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({b64_safe}, {orbe_safe}, null, {str(espera).lower()}, 'final');")
-
-            else:
-                if current_left_module_html:
-                    set_dock_hit_region(has_left_module=True)
-                    b64_safe = json.dumps(b64_audio)
-                    orbe_safe = json.dumps(texto_orbe)
-                    html_safe = json.dumps(current_left_module_html)
-                    dock_window.evaluate_js(f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({b64_safe}, {orbe_safe}, {html_safe}, {str(espera).lower()}, 'final');")
-                else:
-                    set_dock_hit_region(has_left_module=False)
-                    dock_window.evaluate_js("if(typeof window.clearSplitView === 'function') window.clearSplitView();")
-                    b64_safe = json.dumps(b64_audio)
-                    orbe_safe = json.dumps(texto_orbe)
-                    dock_window.evaluate_js(f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({b64_safe}, {orbe_safe}, null, {str(espera).lower()}, 'final');")
+                asyncio.create_task(_refresh_tokens_post_turn())
 
         except Exception as ex:
             print(f"[Backend] Excepción en Deep Brain: {ex}")
