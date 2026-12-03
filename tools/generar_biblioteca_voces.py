@@ -1,17 +1,18 @@
 """
 Generador de Biblioteca y Suite de Audición de Voces para Akai OS Assistant.
-Sintetiza las 18 voces candidatas (Multilingües, Latinoamericanas y Peninsulares)
-con Edge-TTS y genera un reproductor interactivo Glassmorphism autocontenido.
+Sintetiza las 28 voces candidatas (Multilingües, Latinoamericanas y Español Peninsular e Hispano)
+con Edge-TTS (doble muestra: Saludo cálido + Spanglish/Corto) y genera un reproductor
+interactivo Glassmorphism autocontenido.
 """
 
 import asyncio
 import base64
 import os
-import sys
 import webbrowser
 import edge_tts
 
 SAMPLE_PHRASE = "Hola, soy Akai. Estoy sincronizada con tus procesos y lista para lo que necesites hoy."
+SAMPLE_PHRASE_TECH = "Listo, modo normal activado. Abriendo Visual Studio Code, son las 6:32 PM."
 
 VOICES_METADATA = [
     {
@@ -19,9 +20,9 @@ VOICES_METADATA = [
         "name": "Vivienne (Multilingüe)",
         "region": "Francia / Internacional",
         "category": "Multilingües Neuronales",
-        "badge": "Voz Oficial Actual",
-        "badge_type": "active",
-        "description": "Voz sofisticada, elegante y técnica. Es la identidad vocal principal de Akai desde la Spec 012.",
+        "badge": "Previa · Retirada GA",
+        "badge_type": "fallback",
+        "description": "Voz sofisticada, cálida y con buena dicción (Spec 012). Retirada del catálogo oficial GA; cambia a acento francés en frases cortas.",
         "flag": "🇫🇷"
     },
     {
@@ -29,8 +30,8 @@ VOICES_METADATA = [
         "name": "Ava (Multilingüe)",
         "region": "EE. UU. / Internacional",
         "category": "Multilingües Neuronales",
-        "badge": "Candidata",
-        "badge_type": "candidate",
+        "badge": "Oficial GA",
+        "badge_type": "active",
         "description": "Tono moderno, juvenil, natural y muy claro en español.",
         "flag": "🇺🇸"
     },
@@ -39,19 +40,29 @@ VOICES_METADATA = [
         "name": "Emma (Multilingüe)",
         "region": "EE. UU. / Internacional",
         "category": "Multilingües Neuronales",
-        "badge": "Candidata",
-        "badge_type": "candidate",
+        "badge": "Oficial GA",
+        "badge_type": "active",
         "description": "Dicción expresiva, suave, cálida y empática.",
         "flag": "🇺🇸"
+    },
+    {
+        "id": "pt-BR-ThalitaMultilingualNeural",
+        "name": "Thalita (Multilingüe)",
+        "region": "Brasil / Internacional",
+        "category": "Multilingües Neuronales",
+        "badge": "Nueva · Oficial GA",
+        "badge_type": "new",
+        "description": "Multilingüe neuronal oficial GA (nueva en biblioteca). Tono cálido, amigable y dicción moderna tipo HD.",
+        "flag": "🇧🇷"
     },
     {
         "id": "de-DE-SeraphinaMultilingualNeural",
         "name": "Seraphina (Multilingüe)",
         "region": "Alemania / Internacional",
         "category": "Multilingües Neuronales",
-        "badge": "Candidata",
-        "badge_type": "candidate",
-        "description": "Tono sobrio, maduro, fluido y altamente refinado.",
+        "badge": "Retirada GA",
+        "badge_type": "fallback",
+        "description": "Tono sobrio, maduro, fluido y altamente refinado (retirada del catálogo oficial GA).",
         "flag": "🇩🇪"
     },
     {
@@ -75,11 +86,21 @@ VOICES_METADATA = [
         "flag": "🌎"
     },
     {
+        "id": "es-CL-CatalinaNeural",
+        "name": "Catalina",
+        "region": "Chile",
+        "category": "Español Latinoamericano",
+        "badge": "Voz Oficial Actual",
+        "badge_type": "active",
+        "description": "Tono chileno neutralizado, ágil y resolutivo.",
+        "flag": "🇨🇱"
+    },
+    {
         "id": "es-MX-DaliaNeural",
         "name": "Dalia",
         "region": "México",
         "category": "Español Latinoamericano",
-        "badge": "Candidata",
+        "badge": "Respaldo 1 · GA",
         "badge_type": "candidate",
         "description": "Acento neutro mexicano suave, entonación natural, dulce y profesional.",
         "flag": "🇲🇽"
@@ -113,16 +134,6 @@ VOICES_METADATA = [
         "badge_type": "candidate",
         "description": "Cadencia rioplatense fluida y bien modulada.",
         "flag": "🇦🇷"
-    },
-    {
-        "id": "es-CL-CatalinaNeural",
-        "name": "Catalina",
-        "region": "Chile",
-        "category": "Español Latinoamericano",
-        "badge": "Candidata",
-        "badge_type": "candidate",
-        "description": "Tono chileno neutralizado, ágil y resolutivo.",
-        "flag": "🇨🇱"
     },
     {
         "id": "es-EC-AndreaNeural",
@@ -175,24 +186,114 @@ VOICES_METADATA = [
         "flag": "🇻🇪"
     },
     {
+        "id": "es-BO-SofiaNeural",
+        "name": "Sofía",
+        "region": "Bolivia",
+        "category": "Español Latinoamericano",
+        "badge": "Nueva · Oficial GA",
+        "badge_type": "new",
+        "description": "Acento andino-boliviano suave, claro, amigable y bien articulado.",
+        "flag": "🇧🇴"
+    },
+    {
+        "id": "es-SV-LorenaNeural",
+        "name": "Lorena",
+        "region": "El Salvador",
+        "category": "Español Latinoamericano",
+        "badge": "Nueva · Oficial GA",
+        "badge_type": "new",
+        "description": "Tono centroamericano cálido, equilibrado y de ritmo natural.",
+        "flag": "🇸🇻"
+    },
+    {
+        "id": "es-GT-MartaNeural",
+        "name": "Marta",
+        "region": "Guatemala",
+        "category": "Español Latinoamericano",
+        "badge": "Nueva · Oficial GA",
+        "badge_type": "new",
+        "description": "Entonación guatemalteca pausada, nítida y serena.",
+        "flag": "🇬🇹"
+    },
+    {
+        "id": "es-HN-KarlaNeural",
+        "name": "Karla",
+        "region": "Honduras",
+        "category": "Español Latinoamericano",
+        "badge": "Nueva · Oficial GA",
+        "badge_type": "new",
+        "description": "Voz cálida, expresiva y de cadencia fluida.",
+        "flag": "🇭🇳"
+    },
+    {
+        "id": "es-NI-YolandaNeural",
+        "name": "Yolanda",
+        "region": "Nicaragua",
+        "category": "Español Latinoamericano",
+        "badge": "Nueva · Oficial GA",
+        "badge_type": "new",
+        "description": "Tono nicaragüense claro, cercano y conversacional.",
+        "flag": "🇳🇮"
+    },
+    {
+        "id": "es-PY-TaniaNeural",
+        "name": "Tania",
+        "region": "Paraguay",
+        "category": "Español Latinoamericano",
+        "badge": "Nueva · Oficial GA",
+        "badge_type": "new",
+        "description": "Cadencia paraguaya dulce, suave y estable.",
+        "flag": "🇵🇾"
+    },
+    {
+        "id": "es-CU-BelkysNeural",
+        "name": "Belkys",
+        "region": "Cuba",
+        "category": "Español Latinoamericano",
+        "badge": "Nueva · Oficial GA",
+        "badge_type": "new",
+        "description": "Tono caribeño expresivo, cálido y directo.",
+        "flag": "🇨🇺"
+    },
+    {
+        "id": "es-DO-RamonaNeural",
+        "name": "Ramona",
+        "region": "República Dominicana",
+        "category": "Español Latinoamericano",
+        "badge": "Nueva · Oficial GA",
+        "badge_type": "new",
+        "description": "Voz dominicana viva, cercana y de pronunciación marcada.",
+        "flag": "🇩🇴"
+    },
+    {
         "id": "es-ES-ElviraNeural",
         "name": "Elvira",
         "region": "España",
-        "category": "Español Peninsular (España)",
+        "category": "Español Peninsular e Hispano",
         "badge": "Fallback Previo",
         "badge_type": "fallback",
-        "description": "Castellano peninsular con distinción 'c/z'. Es la voz que se activó en la última respuesta.",
+        "description": "Castellano peninsular con distinción 'c/z'.",
         "flag": "🇪🇸"
     },
     {
         "id": "es-ES-XimenaNeural",
         "name": "Ximena",
         "region": "España",
-        "category": "Español Peninsular (España)",
+        "category": "Español Peninsular e Hispano",
         "badge": "Candidata",
         "badge_type": "candidate",
         "description": "Castellano peninsular alternativo, más juvenil, fresco y conversacional.",
         "flag": "🇪🇸"
+    },
+    {
+        "id": "es-GQ-TeresaNeural",
+        "name": "Teresa",
+        "region": "Guinea Ecuatorial",
+        "category": "Español Peninsular e Hispano",
+        "badge": "Nueva · Oficial GA",
+        "badge_type": "new",
+        "description": "Español hispano-africano muy articulado, sobrio y de dicción precisa.",
+        "flag": "🇬🇶"
     }
 ]
 
@@ -442,6 +543,12 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       color: #E74C3C;
     }
 
+    .badge-new {
+      background: rgba(26, 188, 156, 0.15);
+      border: 1px solid rgba(26, 188, 156, 0.45);
+      color: #1ABC9C;
+    }
+
     .voice-desc {
       font-size: 13px;
       color: #C0B0B8;
@@ -459,25 +566,41 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       width: fit-content;
     }
 
+    .samples-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 4px;
+    }
+
+    .sample-label {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.7px;
+      color: var(--text-muted);
+      width: 106px;
+      flex-shrink: 0;
+    }
+
     .controls-row {
       display: flex;
       align-items: center;
-      gap: 12px;
-      margin-top: 4px;
+      gap: 10px;
     }
 
     .play-btn {
       background: var(--accent);
       color: #FFF;
       border: none;
-      width: 44px;
-      height: 44px;
+      width: 38px;
+      height: 38px;
       border-radius: 50%;
       cursor: pointer;
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 18px;
+      font-size: 15px;
       transition: all 0.2s ease;
       flex-shrink: 0;
       box-shadow: 0 4px 12px var(--accent-glow);
@@ -514,8 +637,15 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       font-family: 'JetBrains Mono', monospace;
       font-size: 11px;
       color: var(--text-muted);
-      width: 32px;
+      width: 34px;
       text-align: right;
+    }
+
+    .phrases-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      align-items: center;
     }
 
     footer {
@@ -538,12 +668,18 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       <div class="logo-badge">Akai OS Assistant — Suite de Audición</div>
       <h1>Biblioteca Oficial de Voces Candidatas</h1>
       <p class="subtitle">
-        Escucha y compara las 18 identidades vocales neuronales para seleccionar tu voz principal definitiva
-        y la terna de contingencia (fallback silencioso) de Akai.
+        Escucha y compara las <!-- TOTAL_VOICES --> identidades vocales neuronales para seleccionar tu voz principal definitiva
+        y la terna de contingencia (fallback silencioso) de Akai. Incluye las 10 voces oficiales GA nuevas.
       </p>
-      <div class="phrase-box">
-        <span>FRASE DE MUESTRA:</span>
-        "Hola, soy Akai. Estoy sincronizada con tus procesos y lista para lo que necesites hoy."
+      <div class="phrases-grid">
+        <div class="phrase-box">
+          <span>SALUDO:</span>
+          "Hola, soy Akai. Estoy sincronizada con tus procesos y lista para lo que necesites hoy."
+        </div>
+        <div class="phrase-box">
+          <span>SPANGLISH / CORTO:</span>
+          "Listo, modo normal activado. Abriendo Visual Studio Code, son las 6:32 PM."
+        </div>
       </div>
     </header>
 
@@ -564,8 +700,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     function togglePlay(btn, audioId) {
       const audio = document.getElementById(audioId);
       const card = btn.closest('.voice-card');
-      const fill = card.querySelector('.progress-fill');
-      const timeLabel = card.querySelector('.time-label');
+      const row = btn.closest('.controls-row');
+      const fill = row.querySelector('.progress-fill');
+      const timeLabel = row.querySelector('.time-label');
 
       if (currentAudio && currentAudio !== audio) {
         currentAudio.pause();
@@ -590,8 +727,10 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           if (audio.duration) {
             const pct = (audio.currentTime / audio.duration) * 100;
             fill.style.width = pct + '%';
-            const s = Math.floor(audio.currentTime);
-            timeLabel.textContent = '0:0' + s;
+            const totalSecs = Math.floor(audio.currentTime);
+            const mins = Math.floor(totalSecs / 60);
+            const secs = String(totalSecs % 60).padStart(2, '0');
+            timeLabel.textContent = mins + ':' + secs;
           }
         };
 
@@ -613,49 +752,83 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 </html>
 """
 
+async def _synth_with_retry(text: str, voice_id: str, max_attempts: int = 3) -> bytes:
+    """Sintetiza un fragmento de voz con reintentos ante cierres tempranos del servicio."""
+    delays = (0.25, 0.5)
+    last_err: Exception | None = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            communicate = edge_tts.Communicate(
+                text,
+                voice=voice_id,
+                connect_timeout=8,
+                receive_timeout=15,
+            )
+            b = bytearray()
+            async for chunk in communicate.stream():
+                if chunk["type"] == "audio":
+                    b.extend(chunk["data"])
+            if len(b) > 0:
+                return bytes(b)
+            raise RuntimeError("Buffer de audio vacío")
+        except Exception as e:
+            last_err = e
+            if attempt < max_attempts:
+                await asyncio.sleep(delays[min(attempt - 1, len(delays) - 1)])
+    raise last_err if last_err else RuntimeError("Fallo desconocido en síntesis")
+
+
 async def synthesize_all():
     script_dir = os.path.dirname(os.path.abspath(__file__))
     output_dir = os.path.join(script_dir, "biblioteca_voces")
     audios_dir = os.path.join(output_dir, "audios")
     os.makedirs(audios_dir, exist_ok=True)
 
+    total_voices = len(VOICES_METADATA)
     print("=" * 70)
-    print("  AKAI OS ASSISTANT - GENERADOR DE BIBLIOTECA DE 18 VOCES")
+    print(f"  AKAI OS ASSISTANT - GENERADOR DE BIBLIOTECA DE {total_voices} VOCES")
     print("=" * 70)
     print(f"Directorio de salida: {output_dir}\n")
 
-    audio_base64_map = {}
+    audio_base64_map: dict[str, dict[str, str]] = {}
+    semaphore = asyncio.Semaphore(4)
 
-    for idx, v in enumerate(VOICES_METADATA, 1):
+    async def process_voice(idx: int, v: dict) -> tuple[int, str, str, dict[str, str], str]:
         voice_id = v["id"]
         voice_name = v["name"]
-        mp3_path = os.path.join(audios_dir, f"{idx:02d}_{voice_id}.mp3")
-        
-        print(f"[{idx:02d}/18] Sintetizando {voice_name} ({voice_id})...", end=" ", flush=True)
-        try:
-            communicate = edge_tts.Communicate(SAMPLE_PHRASE, voice=voice_id)
-            b = bytearray()
-            async for chunk in communicate.stream():
-                if chunk["type"] == "audio":
-                    b.extend(chunk["data"])
-            
-            # Guardar archivo MP3 físico
-            with open(mp3_path, "wb") as f:
-                f.write(b)
-            
-            # Guardar base64 para el HTML autocontenido
-            b64_str = base64.b64encode(b).decode("utf-8")
-            audio_base64_map[voice_id] = b64_str
-            print(f"OK ({len(b):,} bytes)")
-        except Exception as e:
-            print(f"ERROR ({e})")
-            audio_base64_map[voice_id] = ""
+        mp3_warm = os.path.join(audios_dir, f"{idx:02d}_{voice_id}_saludo.mp3")
+        mp3_tech = os.path.join(audios_dir, f"{idx:02d}_{voice_id}_spanglish.mp3")
+        entry = {"warm": "", "tech": ""}
+
+        async with semaphore:
+            try:
+                warm_bytes, tech_bytes = await asyncio.gather(
+                    _synth_with_retry(SAMPLE_PHRASE, voice_id),
+                    _synth_with_retry(SAMPLE_PHRASE_TECH, voice_id),
+                )
+                with open(mp3_warm, "wb") as f:
+                    f.write(warm_bytes)
+                with open(mp3_tech, "wb") as f:
+                    f.write(tech_bytes)
+                entry["warm"] = base64.b64encode(warm_bytes).decode("utf-8")
+                entry["tech"] = base64.b64encode(tech_bytes).decode("utf-8")
+                status = f"OK ({len(warm_bytes):,} + {len(tech_bytes):,} bytes)"
+            except Exception as e:
+                status = f"ERROR ({e})"
+        return idx, voice_id, voice_name, entry, status
+
+    results = await asyncio.gather(
+        *(process_voice(idx, v) for idx, v in enumerate(VOICES_METADATA, 1))
+    )
+    for idx, voice_id, voice_name, entry, status in sorted(results, key=lambda x: x[0]):
+        audio_base64_map[voice_id] = entry
+        print(f"[{idx:02d}/{total_voices}] {voice_name} ({voice_id}) -> {status}")
 
     # Generar contenido HTML agrupado por categorías
     categories = [
         "Multilingües Neuronales",
         "Español Latinoamericano",
-        "Español Peninsular (España)"
+        "Español Peninsular e Hispano"
     ]
 
     content_html = ""
@@ -670,8 +843,9 @@ async def synthesize_all():
 
         for v in cat_voices:
             voice_id = v["id"]
-            audio_b64 = audio_base64_map.get(voice_id, "")
-            audio_id = f"audio_{voice_id.replace('-', '_')}"
+            audio_pair = audio_base64_map.get(voice_id, {"warm": "", "tech": ""})
+            audio_id_warm = f"audio_{voice_id.replace('-', '_')}_warm"
+            audio_id_tech = f"audio_{voice_id.replace('-', '_')}_tech"
 
             badge_class = f"badge-{v.get('badge_type', 'candidate')}"
             badge_text = v.get("badge", "Candidata")
@@ -692,22 +866,40 @@ async def synthesize_all():
           <p class="voice-desc">{v['description']}</p>
           <div class="voice-id-tag">{voice_id}</div>
 
-          <audio id="{audio_id}" preload="none">
-            <source src="data:audio/mp3;base64,{audio_b64}" type="audio/mp3">
+          <audio id="{audio_id_warm}" preload="none">
+            <source src="data:audio/mp3;base64,{audio_pair['warm']}" type="audio/mp3">
+          </audio>
+          <audio id="{audio_id_tech}" preload="none">
+            <source src="data:audio/mp3;base64,{audio_pair['tech']}" type="audio/mp3">
           </audio>
 
-          <div class="controls-row">
-            <button class="play-btn" onclick="togglePlay(this, '{audio_id}')">&#9658;</button>
-            <div class="progress-bar-container">
-              <div class="progress-fill"></div>
+          <div class="samples-stack">
+            <div class="controls-row">
+              <span class="sample-label">Saludo</span>
+              <button class="play-btn" onclick="togglePlay(this, '{audio_id_warm}')">&#9658;</button>
+              <div class="progress-bar-container">
+                <div class="progress-fill"></div>
+              </div>
+              <div class="time-label">0:00</div>
             </div>
-            <div class="time-label">0:00</div>
+            <div class="controls-row">
+              <span class="sample-label">Spanglish / Corto</span>
+              <button class="play-btn" onclick="togglePlay(this, '{audio_id_tech}')">&#9658;</button>
+              <div class="progress-bar-container">
+                <div class="progress-fill"></div>
+              </div>
+              <div class="time-label">0:00</div>
+            </div>
           </div>
         </div>
 """
         content_html += '</div>\n'
 
-    full_html = HTML_TEMPLATE.replace("<!-- CONTENT_PLACEHOLDER -->", content_html)
+    full_html = (
+        HTML_TEMPLATE
+        .replace("<!-- TOTAL_VOICES -->", str(total_voices))
+        .replace("<!-- CONTENT_PLACEHOLDER -->", content_html)
+    )
     index_html_path = os.path.join(output_dir, "index.html")
 
     with open(index_html_path, "w", encoding="utf-8") as f:

@@ -96,3 +96,31 @@
 
 ## Notas Históricas de Metas Futuras (Consolidado en `docs/roadmap.md`)
 *   Calibración fina de Wake Word (`"Oye Akai"`), fluidez y micro-animaciones orgánicas GPU (`Spec 025`), ecosistema MCP propio y portabilidad universal de cerebro (`11.5`), refinamiento visual y `Mic-In-Use Lock` (`14.2`), `Resource Monitor Lock`, memoria espacial multi-monitor, capacidad de investigación web, síntesis de voz TTS y documento oficial de ruta en `docs/roadmap.md`.
+
+
+---
+
+### Hotfix HF-017 — Blindaje y Resiliencia TTS para Vivienne (`edge-tts 7.4.2` + Reintentos)
+- **Fecha:** 2026-12-03 | **Estado:** VERIFICADO | **Documento:** `hotfixes/HF-017-vivienne-tts-resilience/hotfix.md`
+- **Archivos Afectados:** `src/backend/instant_ack.py`, `src/backend/core.py` (y upgrade `edge-tts` `7.3.1 -> 7.4.2` en `.venv`).
+- **Diagnóstico (RCA):**
+  1. `fr-FR-VivienneMultilingualNeural` fue retirada del catálogo público `/voices/list` de Edge Read Aloud, provocando cierres tempranos sin audio (~15–20% en primer intento con `NoAudioReceived`), agravado por `edge-tts 7.3.1` y una política de `1` solo intento en `VOICE_CASCADE` que saltaba de inmediato a `Catalina`.
+  2. Se comprobó empíricamente que Edge Read Aloud ignora `xml:lang` en `<speak>` y el header `Accept-Language` para voces `MultilingualNeural`, y rechaza etiquetas inline `<lang>`, `<s>` y `<p>` (`0` bytes). El acento francés ocasional en frases cortas/técnicas depende del servidor de Microsoft; por decisión del usuario se mantuvo a `Vivienne` como voz oficial intacta.
+- **Intervención:**
+  - Actualización a `edge-tts==7.4.2` (recuperación ante cierres tempranos WebSocket, manteniendo compatibilidad con `mkssml`).
+  - Incorporación de `PRIMARY_VOICE_MAX_ATTEMPTS = 3` y `PRIMARY_VOICE_RETRY_DELAYS = (0.2, 0.4)` en `src/backend/instant_ack.py` y reutilización en `src/backend/core.py` con `connect_timeout`/`receive_timeout` acotados y validación de buffer no vacío antes de descender en `VOICE_CASCADE`.
+- **Verificación QA:**
+  - `py_compile` + CRLF intacto (`483/483` en `instant_ack.py`, `3604/3604` en `core.py`).
+  - `5/5` pruebas deterministas in-memory (recuperación en intento 3, fallback exacto a Catalina tras 3 fallos, `None` silencioso en fallo total y reintento ante buffer vacío).
+  - Prueba en vivo contra Edge-TTS: `10/10` en `synthesize_speech_bytes` + `3/3` en `synthesize_ack_audio` (`20.22s`, `0` caídas a Catalina, `0` errores nuevos en `logs/akai.log`).
+  - `tools/qa_baseline.py --all` → `PASS` (`compile`, `static`, `git`, `resources`), `0` procesos zombi y repositorio limpio.
+
+
+### Actualización Definitiva HF-017 — Promoción Oficial de Catalina (`Catalina -> Dalia`) y Regeneración de Acuses RAM
+- **Fecha:** 2026-12-03 | **Estado:** VERIFICADO
+- **Archivos Adicionales:** `src/backend/cached_acks.py`, `tools/generar_biblioteca_voces.py`, `assets/cached_acks/*.mp3`
+- **Resolución:** Tras confirmar en vivo que `Vivienne` mantenía cambios esporádicos a fonología francesa gobernados del lado del servidor de Microsoft, y tras audicionar las 28 voces oficiales GA en `tools/generar_biblioteca_voces.py` (ampliada con 10 voces GA nuevas y muestra doble *Saludo* + *Spanglish / Corto*), el usuario promovió a **`es-CL-CatalinaNeural` (`Catalina`)** como voz oficial principal y **`es-MX-DaliaNeural` (`Dalia`)** como respaldo único.
+- **Verificación QA:**
+  - `VOICE_CASCADE` validada con 2 niveles (`Catalina -> Dalia`), `0` referencias activas a `Vivienne` o `Seraphina`.
+  - `15/15` acuses en `assets/cached_acks/` regenerados con `Catalina` (`276.2 KB` en RAM, `CachedAcksManager().load_to_ram()` = `True`).
+  - `py_compile` + CRLF intacto + `3/3` pruebas deterministas de cascada + `5/5` y `2/2` en vivo con `Catalina` (`10.78s`, `0` caídas) + `tools/qa_baseline.py --all` → `PASS`.

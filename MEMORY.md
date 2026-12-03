@@ -11,7 +11,7 @@
 ## Decisiones Arquitectónicas Clave
 *   **Procesamiento LLM:** Nube vía Antigravity (`agy.exe`: `LOW = gemini-4-hydrogen-high`, `HIGH = gemini-4-neon-high`) y Groq para acuses instantáneos. API Keys en `.env` (ignorado en Git; plantilla `.env.example`).
 *   **Framework de Interfaz:** **PyWebView** (HTML/CSS/JS nativo, Glassmorphism con acento `#D60B0B`, Boxicons). Prohibido migrar a Electron/Tauri/PyQt.
-*   **Búsqueda y Audio:** Búsqueda nativa PowerShell (Everything purgado en Spec 016), **OpenWakeWord** (`models/oye_akai.onnx`) y **Edge-TTS** (`Vivienne -> Catalina -> Dalia`, `xml:lang='es-ES'`).
+*   **Búsqueda y Audio:** Búsqueda nativa PowerShell (Everything purgado en Spec 016), **OpenWakeWord** (`models/oye_akai.onnx`) y **Edge-TTS** (`Catalina -> Dalia`, `xml:lang='es-ES'`).
 *   **Persistencia y Blueprints:** Estado dinámico desacoplado de Git (`config.json`, `.env`, `long_term_memory.json`, `last_session_context.json`, `lighting_devices.json`, `lighting_scenes.json`) e inicializado por `blueprints/` + `src/backend/bootstrap.py` (`< 11 ms`).
 *   **Flujo SDD en 3 Niveles:** `/hotfix` (`<= 2` archivos), `/sdd-lite` (`3–6` archivos / 1 subsistema, 2 subagentes: Dev `pro` + QA `flash`), `/sdd-team` (`> 6` archivos / multi-subsistema, 5 subagentes con *Model Tiering*).
 *   **Memoria en 2 Niveles (`MEMORY.md` + `docs/history.md`):** Este archivo conserva solo contexto recurrente, estado activo y resúmenes de 1 línea (`<= 10 KB`). El detalle técnico completo de specs/hotfixes pasados vive en [docs/history.md](docs/history.md) (*On-Demand Only*).
@@ -55,3 +55,4 @@
 *   **Spec 008:** Doble ventana PyWebView (Dock + Expanded), orbe 3D Three.js, transparencia Windows 11 y parser Markdown.
 *   **Specs 001–006:** Búsqueda difusa MVP, núcleo conversacional, UI Glassmorphism, TTS/Barge-in, LTM categorizada y tarjetas numeradas.
 *   **Hotfixes `HF-001`–`HF-014`:** Tray Dark Mode (`HF-001`), arranque sin delays (`HF-002`), Instant Ack (`HF-003`), Wake Word `"Oye Akai"` (`HF-004`), cascada vocal sin Seraphina (`HF-005`, `HF-014`), filtro Standby (`HF-006`), snap multi-monitor (`HF-007`), VAD 1 palabra (`HF-008`), iconografía `akai-3-01.png` (`HF-009`), purga de pipes en cancelación (`HF-010`), pausa VAD 4s (`HF-011`), patrones Deep Focus (`HF-012`) y detección `xml:lang='es-ES'` (`HF-013`).
+*   **Hotfix `HF-017`:** Resiliencia TTS (`edge-tts 7.4.2` + `3` reintentos `0.2s/0.4s` en `instant_ack.py` y `core.py`), biblioteca ampliada a 28 voces oficiales GA y promoción definitiva de `Catalina -> Dalia` (`15/15` acuses RAM regenerados `276.2 KB`; `5/5` + `2/2` en vivo sin caídas).

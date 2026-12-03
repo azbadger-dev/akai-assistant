@@ -2,7 +2,7 @@
 Banco Pre-Cacheado de Instant ACKs en RAM (< 20 ms) — Spec 018.
 
 Mantiene un catálogo cerrado de 15 acuses pre-sintetizados con la voz neuronal oficial de
-Vivienne (fr-FR-VivienneMultilingualNeural, xml:lang='es-ES') precargados en memoria RAM
+Catalina (es-CL-CatalinaNeural, xml:lang='es-ES') precargados en memoria RAM
 como cadenas Base64 (~600 KB total). Despacha acuses instantáneos a la UI en < 20 ms
 ante consultas dirigidas a Deep Brain.
 """
@@ -93,16 +93,18 @@ def _ensure_edge_tts_patched() -> None:
 
 
 async def _synthesize_ack_file(text: str, output_path: str) -> bool:
-    """Sintetiza una frase con Vivienne y la guarda en disco como archivo MP3."""
+    """Sintetiza una frase con Catalina y la guarda en disco como archivo MP3."""
     _ensure_edge_tts_patched()
-    voice = "fr-FR-VivienneMultilingualNeural"
+    voice = "es-CL-CatalinaNeural"
     try:
         communicate = edge_tts.Communicate(
             text,
             voice=voice,
             pitch="+0Hz",
             rate="+5%",
-            volume="+0%"
+            volume="+0%",
+            connect_timeout=8,
+            receive_timeout=15,
         )
         buffer = bytearray()
         async for chunk in communicate.stream():

@@ -133,7 +133,7 @@ def ensure_edge_tts_patched() -> None:
     """
     Parchea edge_tts.communicate.mkssml para inyectar xml:lang='es-ES' por defecto
     (HF-013) o conmutar dinámicamente a xml:lang='en-US' cuando la frase sea en inglés.
-    Garantiza que Vivienne entone en español nativo sin falso acento anglosajón.
+    Garantiza entonación nativa en español para Catalina y voces de respaldo.
     """
     global _edge_tts_patched
     if _edge_tts_patched:
@@ -167,12 +167,16 @@ def ensure_edge_tts_patched() -> None:
 # Aplicar parche al importar el módulo
 ensure_edge_tts_patched()
 
-# Jerarquía oficial de voces para síntesis (Voz Principal + Cadena de Contingencia Escalada)
+# Jerarquía oficial de voces para síntesis (Voz Principal + Contingencia)
 VOICE_CASCADE = [
-    ("fr-FR-VivienneMultilingualNeural", "Vivienne (Oficial)"),
-    ("es-CL-CatalinaNeural", "Catalina (Respaldo 1)"),
-    ("es-MX-DaliaNeural", "Dalia (Respaldo 2)")
+    ("es-CL-CatalinaNeural", "Catalina (Oficial)"),
+    ("es-MX-DaliaNeural", "Dalia (Respaldo 1)")
 ]
+
+# HF-017: Reintentos rápidos para la voz principal (Catalina) ante cierres tempranos
+# / NoAudioReceived intermitentes de Microsoft Edge-TTS antes de caer en cascada.
+PRIMARY_VOICE_MAX_ATTEMPTS: int = 3
+PRIMARY_VOICE_RETRY_DELAYS: tuple[float, ...] = (0.2, 0.4)
 
 class InstantAckSpeaker:
     PRIMARY_MODELS = [
@@ -420,38 +424,59 @@ class InstantAckSpeaker:
     async def synthesize_ack_audio(self, ack_text: str) -> Optional[str]:
         """
         Sintetiza la frase de acuse en memoria (Base64) usando Edge-TTS (RF-9, RF-10).
-        Voz oficial: fr-FR-VivienneMultilingualNeural (cascada: Catalina -> Dalia). Zero-Bloatware sin tocar disco.
+        Voz oficial: es-CL-CatalinaNeural (cascada: Dalia). Zero-Bloatware sin tocar disco.
         """
         if not ack_text or not ack_text.strip():
             return None
 
         ensure_edge_tts_patched()
         for idx, (voice_id, voice_label) in enumerate(VOICE_CASCADE):
-            try:
-                communicate = edge_tts.Communicate(
-                    ack_text,
-                    voice=voice_id,
-                    pitch="+0Hz",
-                    rate="+10%",
-                    volume="+0%"
-                )
-                buffer = bytearray()
-                async for chunk in communicate.stream():
-                    if chunk["type"] == "audio":
-                        buffer.extend(chunk["data"])
+            max_attempts = PRIMARY_VOICE_MAX_ATTEMPTS if idx == 0 else 1
+            for attempt in range(1, max_attempts + 1):
+                try:
+                    communicate = edge_tts.Communicate(
+                        ack_text,
+                        voice=voice_id,
+                        pitch="+0Hz",
+                        rate="+10%",
+                        volume="+0%",
+                        connect_timeout=6,
+                        receive_timeout=12,
+                    )
+                    buffer = bytearray()
+                    async for chunk in communicate.stream():
+                        if chunk["type"] == "audio":
+                            buffer.extend(chunk["data"])
 
-                if len(buffer) > 0:
-                    if idx > 0:
+                    if len(buffer) == 0:
+                        raise RuntimeError("Empty audio buffer received from Edge-TTS")
+
+                    if idx == 0 and attempt > 1:
+                        logger.info(
+                            f"[InstantAck] Acuse recuperado con {voice_label} ({voice_id}) "
+                            f"en intento {attempt}/{max_attempts}."
+                        )
+                    elif idx > 0:
                         logger.warning(
                             f"[InstantAck] Acuse sintetizado con éxito usando voz de contingencia: {voice_label} ({voice_id})"
                         )
                     return base64.b64encode(bytes(buffer)).decode('utf-8')
-            except Exception as e:
-                logger.warning(
-                    f"[InstantAck] Error sintetizando acuse con {voice_label} ({voice_id}): {e}. "
-                    f"Probando siguiente voz en cascada..."
-                )
-                await asyncio.sleep(0.1)
+                except Exception as e:
+                    if attempt < max_attempts:
+                        delay = PRIMARY_VOICE_RETRY_DELAYS[
+                            min(attempt - 1, len(PRIMARY_VOICE_RETRY_DELAYS) - 1)
+                        ]
+                        logger.warning(
+                            f"[InstantAck] Fallo transitorio con {voice_label} ({voice_id}) "
+                            f"[intento {attempt}/{max_attempts}]: {e}. Reintentando en {delay:.2f}s..."
+                        )
+                        await asyncio.sleep(delay)
+                    else:
+                        logger.warning(
+                            f"[InstantAck] Error sintetizando acuse con {voice_label} ({voice_id}) "
+                            f"tras {max_attempts} intento(s): {e}. Probando siguiente voz en cascada..."
+                        )
+                        await asyncio.sleep(0.1)
 
         logger.error("[InstantAck] Error crítico: Todas las voces en la cadena de contingencia fallaron para el acuse.")
         return None

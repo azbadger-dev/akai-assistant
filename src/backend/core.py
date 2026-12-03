@@ -57,7 +57,15 @@ from antigravity_daemon import AntigravityDaemon
 from audio_engine import AudioEngine
 from search_engine import SearchEngine
 from ltm_manager import LtmManager
-from instant_ack import InstantAckSpeaker, sanitize_ack_orb_text, VOICE_CASCADE, ensure_edge_tts_patched, detect_speech_language
+from instant_ack import (
+    InstantAckSpeaker,
+    sanitize_ack_orb_text,
+    VOICE_CASCADE,
+    PRIMARY_VOICE_MAX_ATTEMPTS,
+    PRIMARY_VOICE_RETRY_DELAYS,
+    ensure_edge_tts_patched,
+    detect_speech_language,
+)
 from fast_path_router import (
     FastPathRouter,
     FastPathResult,
@@ -2206,7 +2214,7 @@ def _dispatch_fast_path_result(
     current_id: int,
     audio: Optional[AudioEngine],
 ) -> None:
-    """Despacha localmente (< 150 ms) una respuesta FastPathResult vía Vivienne sin tocar la nube."""
+    """Despacha localmente (< 150 ms) una respuesta FastPathResult vía Catalina sin tocar la nube."""
     global last_espera_respuesta, current_command_task, pending_fast_path_intent, current_engine_status
     print(
         f"[Backend] Fast-Path Router resolvió localmente (< 150 ms): "
@@ -2226,7 +2234,7 @@ def _dispatch_fast_path_result(
     async def execute_fast_path() -> None:
         global pending_fast_path_intent, current_engine_status
         try:
-            # Síntesis local in-memory con Vivienne (< 100 ms)
+            # Síntesis local in-memory con Catalina (< 100 ms)
             audio_bytes = await synthesize_speech_bytes(fp_result.voz, rate="+0%")
             b64_audio = base64.b64encode(audio_bytes).decode("utf-8") if audio_bytes else ""
 
@@ -2868,35 +2876,57 @@ def on_audio_processing():
 # CONTROL DE CICLO DE VIDA, SYSTEM TRAY Y ARRANQUE NATIVO
 # ==============================================================================
 async def synthesize_speech_bytes(text_to_speak: str, rate: str = "+0%") -> bytes | None:
-    """Sintetiza locución TTS en memoria con la jerarquía de contingencia oficial: Vivienne -> Catalina -> Dalia."""
+    """Sintetiza locución TTS en memoria con la jerarquía de contingencia oficial: Catalina -> Dalia."""
     if not text_to_speak:
         return None
     import edge_tts
     ensure_edge_tts_patched()
     for idx, (voice_id, voice_label) in enumerate(VOICE_CASCADE):
-        try:
-            communicate = edge_tts.Communicate(
-                text_to_speak,
-                voice=voice_id,
-                pitch="+0Hz",
-                rate=rate,
-                volume="+0%"
-            )
-            b = bytearray()
-            async for chunk in communicate.stream():
-                if chunk["type"] == "audio":
-                    b.extend(chunk["data"])
-            if len(b) > 0:
-                if idx > 0:
+        max_attempts = PRIMARY_VOICE_MAX_ATTEMPTS if idx == 0 else 1
+        for attempt in range(1, max_attempts + 1):
+            try:
+                communicate = edge_tts.Communicate(
+                    text_to_speak,
+                    voice=voice_id,
+                    pitch="+0Hz",
+                    rate=rate,
+                    volume="+0%",
+                    connect_timeout=8,
+                    receive_timeout=20,
+                )
+                b = bytearray()
+                async for chunk in communicate.stream():
+                    if chunk["type"] == "audio":
+                        b.extend(chunk["data"])
+                if len(b) == 0:
+                    raise RuntimeError("Empty audio buffer received from Edge-TTS")
+
+                if idx == 0 and attempt > 1:
+                    logging.info(
+                        f"[Core] TTS recuperado con {voice_label} ({voice_id}) "
+                        f"en intento {attempt}/{max_attempts}."
+                    )
+                elif idx > 0:
                     logging.warning(
                         f"[Core] TTS sintetizado con éxito usando voz de contingencia: {voice_label} ({voice_id})"
                     )
                 return bytes(b)
-        except Exception as e:
-            logging.warning(
-                f"[Core] Error en síntesis TTS con {voice_label} ({voice_id}): {e}. Probando siguiente voz en cascada..."
-            )
-            await asyncio.sleep(0.15)
+            except Exception as e:
+                if attempt < max_attempts:
+                    delay = PRIMARY_VOICE_RETRY_DELAYS[
+                        min(attempt - 1, len(PRIMARY_VOICE_RETRY_DELAYS) - 1)
+                    ]
+                    logging.warning(
+                        f"[Core] Fallo transitorio TTS con {voice_label} ({voice_id}) "
+                        f"[intento {attempt}/{max_attempts}]: {e}. Reintentando en {delay:.2f}s..."
+                    )
+                    await asyncio.sleep(delay)
+                else:
+                    logging.warning(
+                        f"[Core] Error en síntesis TTS con {voice_label} ({voice_id}) "
+                        f"tras {max_attempts} intento(s): {e}. Probando siguiente voz en cascada..."
+                    )
+                    await asyncio.sleep(0.15)
 
     logging.error("[Core] Error crítico: Todas las voces en la cadena de contingencia fallaron para la locución.")
     return None
