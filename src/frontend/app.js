@@ -15,6 +15,13 @@
   let settingsToggleInFlight = false;
   let currentSettingsStatusKey = 'WAITING';
   let currentSettingsStatusLabel = 'En espera';
+  let currentVoiceVolume = 1.0;
+  let lastAudibleVoiceVolume = 0.20;
+  let hasAudibleVoiceHistory = false;
+  let hasUserAdjustedVolume = false;
+  let isDraggingVoiceSlider = false;
+  let cachedPreviewAudioB64 = null;
+  let wheelCommitTimer = null;
 
   function getSettingsButton() {
     return document.getElementById('btn-settings-dock');
@@ -30,6 +37,136 @@
 
   function getSettingsProfileLabel() {
     return document.getElementById('settings-profile-label');
+  }
+
+  function normalizeVoiceVolume(rawVol) {
+    const parsed = Number(rawVol);
+    if (!Number.isFinite(parsed)) {
+      return 1.0;
+    }
+    const clamped = Math.max(0.0, Math.min(1.0, parsed));
+    return Math.round(clamped * 100) / 100;
+  }
+
+  function renderVoiceVolumeUI(vol) {
+    const normalized = normalizeVoiceVolume(vol);
+    const pct = Math.round(normalized * 100);
+    const isMuted = (pct <= 0);
+
+    const row = document.getElementById('voice-volume-control');
+    const btnMute = document.getElementById('btn-voice-mute');
+    const slider = document.getElementById('voice-volume-slider');
+    const percentLabel = document.getElementById('voice-volume-percent');
+
+    if (row) {
+      row.classList.toggle('is-muted', isMuted);
+    }
+    if (btnMute) {
+      btnMute.classList.toggle('is-muted', isMuted);
+      btnMute.setAttribute('aria-pressed', isMuted ? 'true' : 'false');
+      btnMute.title = isMuted ? 'Reactivar voz de Akai' : 'Silenciar voz de Akai';
+    }
+    if (slider) {
+      slider.value = String(pct);
+      slider.style.setProperty('--volume-pct', pct + '%');
+      slider.setAttribute('aria-valuenow', String(pct));
+      slider.setAttribute('aria-valuetext', pct + '%');
+    }
+    if (percentLabel) {
+      percentLabel.textContent = pct + '%';
+    }
+  }
+
+  function applyLocalVoiceVolume(vol) {
+    const normalized = normalizeVoiceVolume(vol);
+    currentVoiceVolume = normalized;
+    if (normalized > 0) {
+      lastAudibleVoiceVolume = normalized;
+      hasAudibleVoiceHistory = true;
+    }
+    renderVoiceVolumeUI(normalized);
+    const viz = getVisualizer();
+    if (viz && typeof viz.setVoiceVolume === 'function') {
+      viz.setVoiceVolume(normalized);
+    }
+    return normalized;
+  }
+
+  function isAkaiBusyForVolumePreview() {
+    const viz = getVisualizer();
+    if (viz && (
+      viz.isAckPlaying ||
+      viz.isFinalPlaying ||
+      viz.duckingTimeout ||
+      viz.state === 'LISTENING' ||
+      viz.state === 'THINKING' ||
+      (viz.state === 'SPEAKING' && !viz.isPreviewPlaying)
+    )) {
+      return true;
+    }
+    if (
+      currentSettingsStatusKey === 'LISTENING' ||
+      currentSettingsStatusKey === 'THINKING' ||
+      currentSettingsStatusKey === 'REASONING_HIGH' ||
+      (currentSettingsStatusKey === 'SPEAKING' && !(viz && viz.isPreviewPlaying))
+    ) {
+      return true;
+    }
+    if (
+      desiredVizState === 'LISTENING' ||
+      desiredVizState === 'THINKING' ||
+      (desiredVizState === 'SPEAKING' && !(viz && viz.isPreviewPlaying))
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  async function commitVoiceVolume(vol, triggerPreview = true) {
+    const normalized = applyLocalVoiceVolume(vol);
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.set_voice_volume) {
+      try {
+        await window.pywebview.api.set_voice_volume(normalized);
+      } catch (_) {}
+    }
+
+    if (!triggerPreview || normalized <= 0 || isAkaiBusyForVolumePreview()) {
+      return;
+    }
+
+    let previewB64 = cachedPreviewAudioB64;
+    if (!previewB64 && window.pywebview && window.pywebview.api && window.pywebview.api.get_volume_preview_audio) {
+      try {
+        const res = await window.pywebview.api.get_volume_preview_audio();
+        if (res && res.ok && res.audio) {
+          cachedPreviewAudioB64 = res.audio;
+          previewB64 = res.audio;
+        }
+      } catch (_) {}
+    }
+
+    if (!previewB64 || currentVoiceVolume <= 0 || isAkaiBusyForVolumePreview()) {
+      return;
+    }
+
+    const viz = getVisualizer();
+    if (viz && typeof viz.playVolumePreview === 'function') {
+      viz.playVolumePreview(previewB64);
+    }
+  }
+
+  async function syncVoiceVolumeFromBackend() {
+    if (hasUserAdjustedVolume) {
+      return;
+    }
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.get_voice_volume) {
+      try {
+        const vol = await window.pywebview.api.get_voice_volume();
+        if (!hasUserAdjustedVolume && typeof vol === 'number' && Number.isFinite(vol)) {
+          applyLocalVoiceVolume(vol);
+        }
+      } catch (_) {}
+    }
   }
 
   function syncSettingsStatusIndicator(statusKey, labelText, profileLabelOverride) {
@@ -94,6 +231,12 @@
       } else {
         container.classList.remove('settings-open');
         isSettingsOpen = false;
+        const settingsModule = document.getElementById('settings-module');
+        if (settingsModule && document.activeElement && settingsModule.contains(document.activeElement)) {
+          try {
+            document.activeElement.blur();
+          } catch (_) {}
+        }
       }
     }
     if (btn) {
@@ -120,12 +263,19 @@
       }
     }
     applySettingsOpenState(!!state.open);
+    if (typeof state.voice_volume === 'number' && !isDraggingVoiceSlider) {
+      applyLocalVoiceVolume(state.voice_volume);
+    }
     syncSettingsStatusIndicator(
       state.engine_status || currentSettingsStatusKey,
       state.status_label || '',
       state.profile_label || ''
     );
   }
+
+  window.setVoiceVolumeState = function(vol) {
+    applyLocalVoiceVolume(vol);
+  };
 
   window.setSettingsPanelOpen = function(openState) {
     applySettingsOpenState(openState);
@@ -205,6 +355,10 @@
   window.onVisualizerReady = function(viz) {
     visualizerInstance = viz;
     console.log("[Akai app.js] Visualizador 3D conectado exitosamente.");
+    if (typeof viz.setVoiceVolume === 'function') {
+      viz.setVoiceVolume(currentVoiceVolume);
+    }
+    syncVoiceVolumeFromBackend();
     if (isDeepFocusActive && typeof viz.setDeepFocusMode === 'function') {
       viz.setDeepFocusMode(true);
     }
@@ -674,8 +828,12 @@
   };
 
   // Event Listeners
+  window.addEventListener('pywebviewready', syncVoiceVolumeFromBackend);
+
   document.addEventListener('DOMContentLoaded', function() {
     syncSettingsStatusIndicator(currentSettingsStatusKey, currentSettingsStatusLabel);
+    renderVoiceVolumeUI(currentVoiceVolume);
+    syncVoiceVolumeFromBackend();
 
     const btnSettingsDock = getSettingsButton();
     if (btnSettingsDock) {
@@ -714,6 +872,74 @@
           window.pywebview.api.open_live_console();
         }
       });
+    }
+
+    const btnVoiceMute = document.getElementById('btn-voice-mute');
+    if (btnVoiceMute) {
+      btnVoiceMute.addEventListener('click', function(e) {
+        e.stopPropagation();
+        hasUserAdjustedVolume = true;
+        isDraggingVoiceSlider = false;
+        if (wheelCommitTimer) {
+          clearTimeout(wheelCommitTimer);
+          wheelCommitTimer = null;
+        }
+        if (currentVoiceVolume > 0) {
+          lastAudibleVoiceVolume = currentVoiceVolume;
+          hasAudibleVoiceHistory = true;
+          commitVoiceVolume(0.0, false);
+        } else {
+          const restoreVol = (hasAudibleVoiceHistory && lastAudibleVoiceVolume > 0)
+            ? lastAudibleVoiceVolume
+            : 0.20;
+          commitVoiceVolume(restoreVol, false);
+        }
+      });
+    }
+
+    const voiceSlider = document.getElementById('voice-volume-slider');
+    if (voiceSlider) {
+      voiceSlider.addEventListener('pointerdown', function() {
+        isDraggingVoiceSlider = true;
+      });
+      voiceSlider.addEventListener('mousedown', function() {
+        isDraggingVoiceSlider = true;
+      });
+      voiceSlider.addEventListener('click', function(e) {
+        e.stopPropagation();
+      });
+      voiceSlider.addEventListener('input', function() {
+        hasUserAdjustedVolume = true;
+        const vol = Number(voiceSlider.value) / 100;
+        applyLocalVoiceVolume(vol);
+      });
+      voiceSlider.addEventListener('change', function() {
+        isDraggingVoiceSlider = false;
+        hasUserAdjustedVolume = true;
+        if (wheelCommitTimer) {
+          clearTimeout(wheelCommitTimer);
+          wheelCommitTimer = null;
+        }
+        const vol = Number(voiceSlider.value) / 100;
+        commitVoiceVolume(vol, true);
+      });
+      voiceSlider.addEventListener('wheel', function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        hasUserAdjustedVolume = true;
+        const deltaStep = e.deltaY < 0 ? 5 : -5;
+        const currentPct = Math.round(currentVoiceVolume * 100);
+        const nextPct = Math.max(0, Math.min(100, currentPct + deltaStep));
+        const nextVol = nextPct / 100;
+        applyLocalVoiceVolume(nextVol);
+        if (wheelCommitTimer) {
+          clearTimeout(wheelCommitTimer);
+        }
+        wheelCommitTimer = setTimeout(function() {
+          wheelCommitTimer = null;
+          commitVoiceVolume(nextVol, true);
+        }, 180);
+      }, { passive: false });
     }
 
     const btnExpand = document.getElementById('btn-expand-dock');

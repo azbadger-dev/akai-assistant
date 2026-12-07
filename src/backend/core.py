@@ -74,7 +74,7 @@ from fast_path_router import (
     get_current_time_natural,
     number_to_spanish_words,
 )
-from bootstrap import run_bootstrap, mark_onboarding_completed, load_config
+from bootstrap import run_bootstrap, mark_onboarding_completed, load_config, update_config_atomic
 from user_profile import get_user_profile, fetch_local_weather
 from cached_acks import CachedAcksManager
 from single_instance import SingleInstanceManager
@@ -897,6 +897,8 @@ expanded_window_mode: str = "content"
 console_active_tab: str = "all"
 is_settings_open: bool = False
 current_engine_status: str = "STANDBY"
+current_voice_volume: float = 1.0
+_voice_volume_lock = threading.Lock()
 _dock_geometry_lock = threading.Lock()
 current_left_module_html = None
 last_espera_respuesta = False
@@ -917,6 +919,34 @@ def _format_engine_status_label(status: str, fallback_active: bool = False) -> s
         "FALLBACK": "Modo contingencia [Alexa]",
     }
     return labels.get(norm, "En espera")
+
+
+def sanitize_voice_volume(raw_value: Any, apply_startup_floor: bool = False) -> float:
+    """Valida y acota el volumen de voz al rango [0.0, 1.0] (2 decimales), con suelo audible opcional de 0.20."""
+    val = 1.0
+    if isinstance(raw_value, bool) or raw_value is None:
+        logging.warning(f"[AudioVolume] Valor inválido para voice_volume ({raw_value!r}); usando 1.0 por defecto.")
+        val = 1.0
+    else:
+        try:
+            parsed = float(raw_value)
+            if not math.isfinite(parsed):
+                logging.warning(f"[AudioVolume] Valor no finito para voice_volume ({raw_value!r}); usando 1.0 por defecto.")
+                val = 1.0
+            else:
+                if parsed < 0.0 or parsed > 1.0:
+                    logging.warning(f"[AudioVolume] voice_volume fuera de rango ({parsed}); acotando a [0.0, 1.0].")
+                val = max(0.0, min(1.0, parsed))
+        except (TypeError, ValueError):
+            logging.warning(f"[AudioVolume] Tipo/valor corrupto para voice_volume ({raw_value!r}); usando 1.0 por defecto.")
+            val = 1.0
+
+    val = round(val, 2)
+    if val == 0.0:
+        val = 0.0
+    if apply_startup_floor and val <= 0.0:
+        return 0.20
+    return val
 
 # Estado de Onboarding / Primera Ejecución (Spec 020)
 onboarding_pending: bool = False
@@ -1673,7 +1703,51 @@ class AkaiApi:
             "status_label": _format_engine_status_label(current_engine_status, is_audio_fallback),
             "is_fallback": bool(is_audio_fallback),
             "fallback_reason": audio_fallback_reason or "",
+            "voice_volume": current_voice_volume,
         }
+
+    def get_voice_volume(self) -> float:
+        """Retorna el nivel de volumen actual de la voz de Akai en el rango [0.0, 1.0]."""
+        return current_voice_volume
+
+    def set_voice_volume(self, volume: Any) -> Dict[str, Any]:
+        """Actualiza el volumen de voz de Akai en sesión (permite 0.0) y persiste atómicamente en config.json."""
+        global current_voice_volume
+        sanitized = sanitize_voice_volume(volume, apply_startup_floor=False)
+        repo_root = os.path.normpath(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
+        persisted = False
+        with _voice_volume_lock:
+            current_voice_volume = sanitized
+            try:
+                update_config_atomic({"voice_volume": sanitized}, repo_root=repo_root)
+                persisted = True
+            except Exception as exc:
+                logging.warning(f"[AudioVolume] Error persistiendo voice_volume={sanitized} en config.json: {exc}")
+        return {
+            "ok": True,
+            "voice_volume": sanitized,
+            "persisted": persisted,
+        }
+
+    def get_volume_preview_audio(self) -> Dict[str, Any]:
+        """Retorna una muestra breve en RAM desde cached_acks_manager sin red ni Edge-TTS (0 tokens)."""
+        if not cached_acks_manager:
+            return {"ok": False, "audio": "", "text": ""}
+        try:
+            bank = getattr(cached_acks_manager, "_ram_bank", {}) or {}
+            general_items = bank.get("general", []) or []
+            valid_items = [(phrase, b64) for phrase, b64 in general_items if b64]
+            if not valid_items:
+                for cat_items in bank.values():
+                    valid_items = [(phrase, b64) for phrase, b64 in (cat_items or []) if b64]
+                    if valid_items:
+                        break
+            if valid_items:
+                phrase, b64_audio = min(valid_items, key=lambda item: len(item[1]))
+                return {"ok": True, "audio": b64_audio, "text": phrase}
+        except Exception as exc:
+            logging.warning(f"[AudioVolume] Error obteniendo muestra de volumen en RAM: {exc}")
+        return {"ok": False, "audio": "", "text": ""}
 
     def open_logs_folder(self) -> bool:
         """Abre la carpeta de registros (logs/) en el Explorador de Windows de forma silenciosa."""
@@ -3194,18 +3268,19 @@ def _run_startup_greeting(delay_seconds: float = 0.0):
             return
 
         global is_standby, current_engine_status
-        is_standby = False
-        current_engine_status = "SPEAKING"
 
-        # Asegurar que dock_window esté disponible si la síntesis concluyó antes de que PyWebView inicialice el loop
+        # Asegurar que dock_window y DOM (incluyendo voice_volume) estén cargados antes del saludo
         wait_dock_loops = 0
         while not dock_window and wait_dock_loops < 40:
             time.sleep(0.1)
             wait_dock_loops += 1
 
-        if not dock_window:
+        if not _dock_loaded_event.wait(timeout=8.0) or not dock_window:
             logging.warning("[Core] dock_window no disponible tras espera; cancelando saludo.")
             return
+
+        is_standby = False
+        current_engine_status = "SPEAKING"
 
         set_window_visible(dock_window, True)
         if tray_manager_instance:
@@ -3337,7 +3412,7 @@ def _close_windows_and_exit():
 def main():
     global daemon_instance, audio_engine_instance, search_engine_instance, instant_ack_speaker
     global dock_window, expanded_window, tray_manager_instance, single_instance_manager
-    global is_standby, fast_path_router, cached_acks_manager, onboarding_pending
+    global is_standby, fast_path_router, cached_acks_manager, onboarding_pending, current_voice_volume
 
     parser = argparse.ArgumentParser(description="Akai OS Assistant")
     parser.add_argument("--startup", action="store_true", help="Inicia Akai silenciosamente en reposo (STANDBY)")
@@ -3364,6 +3439,24 @@ def main():
         f"is_first_run={bootstrap_result.is_first_run} | created={bootstrap_result.created_files} | "
         f"migrated={bootstrap_result.migrated_files} | recovered={bootstrap_result.recovered_files}"
     )
+
+    cfg = load_config(repo_root=repo_root)
+    has_raw_vol = "voice_volume" in cfg
+    raw_cfg_vol = cfg.get("voice_volume", 1.0)
+    current_voice_volume = sanitize_voice_volume(raw_cfg_vol, apply_startup_floor=True)
+    raw_vol_is_clean = (
+        has_raw_vol
+        and isinstance(raw_cfg_vol, (int, float))
+        and not isinstance(raw_cfg_vol, bool)
+        and math.isfinite(float(raw_cfg_vol))
+        and float(raw_cfg_vol) == current_voice_volume
+    )
+    if not raw_vol_is_clean:
+        try:
+            update_config_atomic({"voice_volume": current_voice_volume}, repo_root=repo_root)
+        except Exception as cfg_vol_err:
+            logging.warning(f"[AudioVolume] Error sincronizando voice_volume inicial en config.json: {cfg_vol_err}")
+    logging.info(f"[AudioVolume] Volumen inicial de voz configurado en {int(round(current_voice_volume * 100))}% ({current_voice_volume:.2f}).")
 
     icon_path = os.path.join(repo_root, 'assets', 'akai.ico')
     frontend_dir = os.path.join(current_dir, '..', 'frontend')
@@ -3468,6 +3561,9 @@ def main():
             configure_window_transparency(dock_window)
             remove_from_taskbar(hwnd)
             apply_win32_icon(hwnd, icon_path)
+            if dock_window:
+                vol_js = f"if(typeof window.setVoiceVolumeState === 'function') window.setVoiceVolumeState({json.dumps(current_voice_volume)});"
+                dock_window.evaluate_js(vol_js)
             if is_standby:
                 set_window_visible(dock_window, False)
             if is_audio_fallback and dock_window:

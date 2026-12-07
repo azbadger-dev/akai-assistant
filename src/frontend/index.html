@@ -76,9 +76,21 @@
             </span>
             <span class="settings-slot-action">Abrir</span>
           </button>
-          <div id="slot-voice-volume" class="settings-future-card" aria-disabled="true">
-            <span class="settings-future-title">Volumen de voz</span>
-            <span class="settings-future-badge">Próximamente</span>
+          <div id="voice-volume-control" class="settings-volume-row" title="Volumen de voz de Akai">
+            <button id="btn-voice-mute" class="settings-volume-mute-btn" type="button" aria-label="Silenciar o reactivar voz" aria-pressed="false" title="Silenciar / Reactivar voz">
+              <svg class="icon-volume-on" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              </svg>
+              <svg class="icon-volume-muted" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <line x1="23" y1="9" x2="17" y2="15"></line>
+                <line x1="17" y1="9" x2="23" y2="15"></line>
+              </svg>
+            </button>
+            <input id="voice-volume-slider" type="range" min="0" max="100" step="1" value="100" aria-label="Volumen de voz de Akai" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+            <span id="voice-volume-percent" aria-live="polite">100%</span>
           </div>
           <div id="slot-voice-replay" class="settings-future-card" aria-disabled="true">
             <span class="settings-future-title">Repetir audio</span>

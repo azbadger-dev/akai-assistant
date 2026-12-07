@@ -69,6 +69,11 @@ class AkaiVisualizer {
     this.audioElement = null; // Compatibilidad con referencias legacy
     this.duckingTimeout = null;
     this.audioInitialized = false;
+    this.masterVoiceGainNode = null;
+    this.voiceVolume = 1.0;
+    this.isPreviewPlaying = false;
+    this.previewReturnState = 'WAITING';
+    this._previewCleanup = null;
 
     this.smoothedBass = 0;
     this.smoothedMid = 0;
@@ -270,6 +275,14 @@ class AkaiVisualizer {
       this.analyser.smoothingTimeConstant = 0.8;
       this.dataArray = new Uint8Array(this.analyser.frequencyBinCount);
 
+      // Ganancia maestra exclusiva para voz de Akai (post-analyser / pre-fader para reactividad constante - Spec 024)
+      this.masterVoiceGainNode = this.audioCtx.createGain();
+      this.masterVoiceGainNode.gain.setValueAtTime(
+        this._linearToPerceptualGain(this.voiceVolume),
+        this.audioCtx.currentTime
+      );
+      this.masterVoiceGainNode.connect(this.audioCtx.destination);
+
       // Canal 1: Instant ACK (RAM Banco)
       this.ackAudio = document.getElementById('akai-ack-audio');
       if (!this.ackAudio) {
@@ -283,7 +296,7 @@ class AkaiVisualizer {
       this.ackGainNode.gain.setValueAtTime(1.0, this.audioCtx.currentTime);
       this.ackSourceNode.connect(this.ackGainNode);
       this.ackGainNode.connect(this.analyser);
-      this.ackGainNode.connect(this.audioCtx.destination);
+      this.ackGainNode.connect(this.masterVoiceGainNode);
 
       // Canal 2: Final Speech (Deep Brain / Fast Path)
       this.finalAudio = document.getElementById('akai-final-audio') || document.getElementById('akai-voice-audio');
@@ -299,7 +312,7 @@ class AkaiVisualizer {
       this.finalGainNode.gain.setValueAtTime(1.0, this.audioCtx.currentTime);
       this.finalSourceNode.connect(this.finalGainNode);
       this.finalGainNode.connect(this.analyser);
-      this.finalGainNode.connect(this.audioCtx.destination);
+      this.finalGainNode.connect(this.masterVoiceGainNode);
 
       this.audioInitialized = true;
     } catch (e) {
@@ -308,7 +321,7 @@ class AkaiVisualizer {
   }
 
   getAudioFrequencies() {
-    if (!this.analyser || !this.dataArray || this.state !== 'SPEAKING') {
+    if (!this.analyser || !this.dataArray || this.state !== 'SPEAKING' || this.voiceVolume <= 0) {
       return { bass: 0, mid: 0 };
     }
 
@@ -529,6 +542,9 @@ class AkaiVisualizer {
 
   playBase64Audio(b64Audio, onFinished, esperaRespuesta = false, audioType = 'final') {
     this.initAudio();
+    if (this.isPreviewPlaying || this._previewCleanup) {
+      this.stopPreviewAudio(false);
+    }
     if (!this.finalAudio && !this.audioElement) {
       if (onFinished) onFinished();
       return;
@@ -687,7 +703,171 @@ class AkaiVisualizer {
     }
   }
 
+  _linearToPerceptualGain(v) {
+    const num = Number(v);
+    if (!Number.isFinite(num)) return 1.0;
+    const clamped = Math.max(0, Math.min(1, num));
+    return clamped * clamped;
+  }
+
+  setVoiceVolume(volume) {
+    const num = Number(volume);
+    const clamped = Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : 1.0;
+    this.voiceVolume = clamped;
+    const perceptualGain = this._linearToPerceptualGain(clamped);
+
+    if (this.masterVoiceGainNode && this.audioCtx) {
+      const now = this.audioCtx.currentTime;
+      const gainParam = this.masterVoiceGainNode.gain;
+      try {
+        if (typeof gainParam.cancelScheduledValues === 'function') {
+          gainParam.cancelScheduledValues(now);
+        }
+        if (this.audioCtx.state === 'running' && typeof gainParam.setTargetAtTime === 'function') {
+          gainParam.setTargetAtTime(perceptualGain, now, 0.015);
+        } else {
+          gainParam.setValueAtTime(perceptualGain, now);
+        }
+      } catch (_) {
+        try {
+          gainParam.setValueAtTime(perceptualGain, now);
+        } catch (__) {}
+      }
+    }
+
+    if (clamped <= 0 && (this.isPreviewPlaying || this._previewCleanup)) {
+      this.stopPreviewAudio(true);
+    }
+  }
+
+  stopPreviewAudio(restoreState = true) {
+    if (this._previewCleanup) {
+      const cleanup = this._previewCleanup;
+      this._previewCleanup = null;
+      cleanup(restoreState);
+      return;
+    }
+    const wasPreview = this.isPreviewPlaying;
+    if (wasPreview && this.ackAudio && !this.ackAudio.paused) {
+      try {
+        this.ackAudio.pause();
+        this.ackAudio.currentTime = 0;
+      } catch (_) {}
+    }
+    this.isPreviewPlaying = false;
+    if (wasPreview && restoreState && !this.isAckPlaying && !this.isFinalPlaying && !this.duckingTimeout) {
+      const targetState = (this.previewReturnState && this.previewReturnState !== 'SPEAKING')
+        ? this.previewReturnState
+        : 'WAITING';
+      this.setState(targetState);
+    }
+  }
+
+  playVolumePreview(b64Audio) {
+    if (
+      !b64Audio ||
+      this.isAckPlaying ||
+      this.isFinalPlaying ||
+      this.duckingTimeout ||
+      this.voiceVolume <= 0 ||
+      this.state === 'LISTENING' ||
+      this.state === 'THINKING'
+    ) {
+      return;
+    }
+
+    this.initAudio();
+    if (!this.ackAudio) {
+      return;
+    }
+
+    try {
+      if (this.audioCtx && this.audioCtx.state === 'suspended') {
+        this.audioCtx.resume().catch(() => {});
+      }
+
+      if (this.isPreviewPlaying || this._previewCleanup) {
+        this.stopPreviewAudio(false);
+      } else {
+        this.previewReturnState = (this.state && this.state !== 'SPEAKING') ? this.state : 'WAITING';
+      }
+
+      const byteCharacters = atob(b64Audio);
+      const byteNumbers = new Array(byteCharacters.length);
+      for (let i = 0; i < byteCharacters.length; i++) {
+        byteNumbers[i] = byteCharacters.charCodeAt(i);
+      }
+      const byteArray = new Uint8Array(byteNumbers);
+      const blob = new Blob([byteArray], { type: 'audio/mp3' });
+      const objectUrl = URL.createObjectURL(blob);
+
+      if (this.ackGainNode && this.audioCtx) {
+        this.ackGainNode.gain.setValueAtTime(1.0, this.audioCtx.currentTime);
+      }
+
+      this.ackAudio.src = objectUrl;
+      this.isPreviewPlaying = true;
+
+      let cleaned = false;
+      const cleanup = (restoreState = true) => {
+        if (cleaned) return;
+        cleaned = true;
+        if (this._previewCleanup === cleanup) {
+          this._previewCleanup = null;
+        }
+        this.isPreviewPlaying = false;
+        this.ackAudio.removeEventListener('ended', onEnded);
+        this.ackAudio.removeEventListener('error', onError);
+        if (!this.ackAudio.paused) {
+          try {
+            this.ackAudio.pause();
+            this.ackAudio.currentTime = 0;
+          } catch (_) {}
+        }
+        try {
+          URL.revokeObjectURL(objectUrl);
+        } catch (_) {}
+        if (restoreState && !this.isAckPlaying && !this.isFinalPlaying && !this.duckingTimeout) {
+          const targetState = (this.previewReturnState && this.previewReturnState !== 'SPEAKING')
+            ? this.previewReturnState
+            : 'WAITING';
+          this.setState(targetState);
+        }
+      };
+
+      const onEnded = () => cleanup(true);
+      const onError = () => cleanup(true);
+
+      this._previewCleanup = cleanup;
+      this.ackAudio.addEventListener('ended', onEnded);
+      this.ackAudio.addEventListener('error', onError);
+
+      this.setState('SPEAKING');
+      const playPromise = this.ackAudio.play();
+      if (playPromise !== undefined) {
+        playPromise.catch(err => {
+          console.warn('[AkaiVisualizer] Preview play() fue rechazado:', err);
+          cleanup(true);
+        });
+      }
+    } catch (e) {
+      console.warn('[AkaiVisualizer] Error reproduciendo muestra de volumen:', e);
+      this.isPreviewPlaying = false;
+      if (!this.isAckPlaying && !this.isFinalPlaying && !this.duckingTimeout) {
+        const targetState = (this.previewReturnState && this.previewReturnState !== 'SPEAKING')
+          ? this.previewReturnState
+          : 'WAITING';
+        this.setState(targetState);
+      }
+    }
+  }
+
   stopVoice() {
+    if (this.isPreviewPlaying || this._previewCleanup) {
+      this.stopPreviewAudio(false);
+    }
+    this.isPreviewPlaying = false;
+
     if (this.duckingTimeout) {
       clearTimeout(this.duckingTimeout);
       this.duckingTimeout = null;

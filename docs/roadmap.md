@@ -233,9 +233,9 @@ Este documento contiene la visión arquitectónica a mediano y largo plazo para 
 
 ---
 
-## 7. `[ ]` Control Independiente de Volumen de Voz de Akai (Slider Integrado en el Panel del Engranaje)
+## 7. `[x]` Control Independiente de Volumen de Voz de Akai (Slider Integrado en el Panel del Engranaje — Completado — Spec 024)
 
-> **Visión y Objetivo:** Permitir al usuario nivelar de forma independiente el volumen de la voz de Akai (`0%` a `100%` + silenciado rápido) directamente desde el panel modular superior del engranaje (**Sección 4**), sin alterar el volumen maestro de Windows ni el audio de otras aplicaciones (juegos, música, Discord).
+> **Visión y Objetivo:** Permitir al usuario nivelar de forma independiente el volumen de la voz de Akai (`0%` a `100%` + silenciado rápido) directamente desde el panel modular superior del engranaje (**Sección 4**), sin alterar el volumen maestro de Windows ni el audio de otras aplicaciones (juegos, música, Discord). Implementado y certificado al 100% en **Spec 024** (`specs/024-independent-voice-volume/`, `15/15 PASA`).
 
 ### 7.1. Diagnóstico Actual
 * En `src/frontend/visualizer.js`, los nodos `ackGainNode` (Track A: acuses en RAM) y `finalGainNode` (Track B: locuciones de Fast-Path, saludo de inicio y respuestas de Gemini) operan con ganancia fija en `1.0` conectados directamente a `audioCtx.destination`, sin nivelador maestro ni persistencia de preferencia entre sesiones.
