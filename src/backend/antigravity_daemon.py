@@ -20,6 +20,28 @@ DEFAULT_BASE_MODEL, DEFAULT_BASE_EFFORT = REASONING_PROFILES[BASE_REASONING_MODE
 HIGH_REASONING_MODEL, HIGH_REASONING_EFFORT = REASONING_PROFILES["HIGH"]
 SWITCH_WATCHDOG_TIMEOUT: float = 8.0
 
+# Patrones de cierre espurio de razonamiento avanzado emitidos por inercia en modo LOW (HF-018)
+_SPURIOUS_REASONING_CONJOINED_RE = re.compile(
+    r"(?:\s*,\s*|\s+y\s+)(?:¿\s*)?"
+    r"(?:deseas|quieres|te\s+gustar[ií]a|prefieres)\s+(?:que\s+)?"
+    r"(?:contin[uú]e(?:mos)?|sigamos|siga|avance(?:mos)?|continuar|seguir)"
+    r"(?:\s+con)?(?:\s+el\s+siguiente\s+paso)?"
+    r"\s+(?:(?:con|en|usando|bajo)\s+)?(?:(?:el|tu)\s+)?"
+    r"(?:razonamiento|pensamiento|modo)\s+(?:avanzado|extendido|profundo)"
+    r"\s*\??\s*$",
+    re.IGNORECASE,
+)
+_SPURIOUS_REASONING_STANDALONE_RE = re.compile(
+    r"(?:^|(?<=[\.\!\?\n]))\s*¿?\s*"
+    r"(?:(?:deseas|quieres|te\s+gustar[ií]a|prefieres)\s+(?:que\s+)?"
+    r"(?:contin[uú]e(?:mos)?|sigamos|siga|avance(?:mos)?|continuar|seguir)|continuamos)"
+    r"(?:\s+con)?(?:\s+el\s+siguiente\s+paso)?"
+    r"\s+(?:(?:con|en|usando|bajo)\s+)?(?:(?:el|tu)\s+)?"
+    r"(?:razonamiento|pensamiento|modo)\s+(?:avanzado|extendido|profundo)"
+    r"\s*\??\s*$",
+    re.IGNORECASE,
+)
+
 
 class AntigravityDaemon:
     def __init__(
@@ -83,6 +105,47 @@ class AntigravityDaemon:
         if model_lower == DEFAULT_BASE_MODEL.lower() or "hydrogen" in model_lower:
             return "LOW"
         return BASE_REASONING_MODE
+
+    def _format_reasoning_mode_banner(self) -> str:
+        """Genera un encabezado inequívoco del modo de razonamiento activo para agy.exe (HF-018)."""
+        if self.current_reasoning_mode == "HIGH":
+            return (
+                "[MODO DE RAZONAMIENTO ACTIVO: HIGH (Avanzado · Neon) — "
+                "Razonamiento avanzado ACTIVO]"
+            )
+        return (
+            "[MODO DE RAZONAMIENTO ACTIVO: LOW (Base · Hydrogen) — "
+            "Razonamiento avanzado INACTIVO: NO preguntes ni ofrezcas continuar en razonamiento avanzado]"
+        )
+
+    @staticmethod
+    def _strip_spurious_reasoning_offer(voz_text: str) -> str:
+        """
+        Elimina de forma quirúrgica cierres espurios de oferta de razonamiento avanzado
+        cuando el turno corre en modo LOW o al hidratar historial previo (HF-018).
+        """
+        if not voz_text or not isinstance(voz_text, str):
+            return voz_text
+
+        original = voz_text.strip()
+        if not original:
+            return voz_text
+
+        cleaned = _SPURIOUS_REASONING_STANDALONE_RE.sub("", original).strip()
+        if cleaned == original:
+            match = _SPURIOUS_REASONING_CONJOINED_RE.search(original)
+            if match:
+                prefix = original[:match.start()].rstrip()
+                if prefix:
+                    has_unclosed_q = prefix.rfind("¿") > prefix.rfind("?")
+                    if has_unclosed_q:
+                        cleaned = f"{prefix}?"
+                    elif prefix[-1] not in ".!?":
+                        cleaned = f"{prefix}."
+                    else:
+                        cleaned = prefix
+
+        return cleaned if cleaned else original
 
     @property
     def lock(self) -> asyncio.Lock:
@@ -150,15 +213,17 @@ class AntigravityDaemon:
                         if role == "user":
                             turn_lines.append(f"Usuario: {t.get('text', '')}")
                         elif role == "akai":
-                            voz = t.get("voz", "")
+                            voz = self._strip_spurious_reasoning_offer(str(t.get("voz", "")))
                             turn_lines.append(f"Akai: {voz}")
                     if turn_lines:
                         recent_turns_str = "\n".join(turn_lines)
             except Exception as e:
                 self.logger.warning(f"No se pudo leer last_session_context.json: {e}")
 
+        mode_banner = self._format_reasoning_mode_banner()
         prompt_parts = [
             "[CONTEXTO DE ARRANQUE EN FRÍO - MEMORIA Y SESIÓN PREVIA]",
+            mode_banner,
             "=== MEMORIA A LARGO PLAZO ===",
             ltm_content
         ]
@@ -171,6 +236,7 @@ class AntigravityDaemon:
         if user_text:
             prompt_parts.extend([
                 "",
+                mode_banner,
                 "[INSTRUCCIÓN DEL USUARIO]:",
                 user_text
             ])
@@ -560,11 +626,15 @@ class AntigravityDaemon:
                     stderr_task = asyncio.create_task(_pump_stderr())
 
                 # Inyectar el contexto de arranque en frío por única vez en el turno #1 (RF-11, RF-12)
+                # e incluir siempre el encabezado explícito del modo de razonamiento activo (HF-018)
                 if not self._initialized_session:
                     prompt_to_send = self.build_initial_context_prompt(user_text)
                     self._initialized_session = True
                 else:
-                    prompt_to_send = user_text
+                    prompt_to_send = (
+                        f"{self._format_reasoning_mode_banner()}\n\n"
+                        f"[INSTRUCCIÓN DEL USUARIO]:\n{user_text}"
+                    )
 
                 message_payload = {
                     "event": "user",
@@ -693,6 +763,13 @@ class AntigravityDaemon:
                     raise RuntimeError(f"agy.exe finalizó prematuramente con código {self.process.returncode}")
 
                 parsed_response = self._sanitize_and_parse_response(raw_response)
+                if self.current_reasoning_mode != "HIGH" and parsed_response.get("voz"):
+                    cleaned_voz = self._strip_spurious_reasoning_offer(parsed_response["voz"])
+                    if cleaned_voz != parsed_response["voz"]:
+                        self.logger.info(
+                            "[Guardrail HF-018] Suprimida oferta espuria de razonamiento avanzado en modo LOW."
+                        )
+                        parsed_response["voz"] = cleaned_voz
                 self._record_turn_to_session_context(user_text, parsed_response)
                 return parsed_response
 
