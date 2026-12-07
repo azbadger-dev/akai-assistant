@@ -949,6 +949,59 @@ def sanitize_voice_volume(raw_value: Any, apply_startup_floor: bool = False) -> 
         return 0.20
     return val
 
+DEFAULT_MAX_DICTATION_SEGMENTS = 15
+
+def sanitize_max_dictation_segments(raw_value: Any) -> int:
+    """Valida max_dictation_segments (0 = ilimitado, entero >= 1 = límite). Sanea valores corruptos a 15."""
+    if isinstance(raw_value, bool) or raw_value is None:
+        logging.warning(
+            f"[Dictation] Valor inválido para max_dictation_segments ({raw_value!r}); "
+            f"usando {DEFAULT_MAX_DICTATION_SEGMENTS} por defecto."
+        )
+        return DEFAULT_MAX_DICTATION_SEGMENTS
+
+    if isinstance(raw_value, int):
+        parsed_int = raw_value
+    elif isinstance(raw_value, float):
+        if not math.isfinite(raw_value) or not raw_value.is_integer():
+            logging.warning(
+                f"[Dictation] Valor float inválido para max_dictation_segments ({raw_value!r}); "
+                f"usando {DEFAULT_MAX_DICTATION_SEGMENTS} por defecto."
+            )
+            return DEFAULT_MAX_DICTATION_SEGMENTS
+        parsed_int = int(raw_value)
+    elif isinstance(raw_value, str):
+        stripped = raw_value.strip()
+        if not stripped:
+            logging.warning(
+                f"[Dictation] Valor vacío para max_dictation_segments ({raw_value!r}); "
+                f"usando {DEFAULT_MAX_DICTATION_SEGMENTS} por defecto."
+            )
+            return DEFAULT_MAX_DICTATION_SEGMENTS
+        try:
+            parsed_int = int(stripped)
+        except ValueError:
+            logging.warning(
+                f"[Dictation] Valor no numérico para max_dictation_segments ({raw_value!r}); "
+                f"usando {DEFAULT_MAX_DICTATION_SEGMENTS} por defecto."
+            )
+            return DEFAULT_MAX_DICTATION_SEGMENTS
+    else:
+        logging.warning(
+            f"[Dictation] Tipo inválido para max_dictation_segments ({raw_value!r}); "
+            f"usando {DEFAULT_MAX_DICTATION_SEGMENTS} por defecto."
+        )
+        return DEFAULT_MAX_DICTATION_SEGMENTS
+
+    if parsed_int < 0:
+        logging.warning(
+            f"[Dictation] max_dictation_segments negativo ({parsed_int}); "
+            f"usando {DEFAULT_MAX_DICTATION_SEGMENTS} por defecto."
+        )
+        return DEFAULT_MAX_DICTATION_SEGMENTS
+
+    return parsed_int
+
 # Estado de Onboarding / Primera Ejecución (Spec 020)
 onboarding_pending: bool = False
 _onboarding_in_progress: bool = False
@@ -967,6 +1020,8 @@ _last_drag_mini_time = 0.0
 # Control de Audio Dual y Secuenciador Anti-Colisión (Spec 009)
 ack_audio_playing = False
 ack_finished_event: asyncio.Event = None
+_dictation_prompt_done_event = threading.Event()
+_dictation_prompt_done_event.set()
 
 def sanitize_orb_text(text: str, max_chars: int = 60) -> str:
     """Truncamiento defensivo para el orbe de estado (≤ 60 caracteres) con elipsis (RF-5, RNF-5)."""
@@ -1984,6 +2039,7 @@ class AkaiApi:
         print(f"[Backend] Locución TTS culminada. Tipo: '{audio_type}'. Espera respuesta: {last_espera_respuesta} | Modo: {current_reasoning_mode}")
         if audio_type == "ack":
             ack_audio_playing = False
+            _dictation_prompt_done_event.set()
             if current_engine_status == "SPEAKING":
                 current_engine_status = "REASONING_HIGH" if current_reasoning_mode == "HIGH" else "THINKING"
             if ack_finished_event and backend_async_loop.loop.is_running():
@@ -2135,6 +2191,7 @@ class AkaiApi:
         if expanded_window:
             expanded_window.evaluate_js("if(typeof window.stopAkaiVoice === 'function') window.stopAkaiVoice();")
 
+        _dictation_prompt_done_event.set()
         if audio_engine_instance:
             audio_engine_instance.abort_recording()
         if tray_manager_instance:
@@ -2178,6 +2235,7 @@ class AkaiApi:
             except Exception:
                 pass
 
+        _dictation_prompt_done_event.set()
         if audio_engine_instance:
             audio_engine_instance.abort_recording()
         if tray_manager_instance:
@@ -2210,6 +2268,9 @@ def on_wake_word_detected() -> bool:
     global_interaction_id += 1
     ack_audio_playing = False
     is_replay_playing = False
+    _dictation_prompt_done_event.set()
+    if audio_engine_instance:
+        audio_engine_instance.is_processing_locked = True
     current_engine_status = "LISTENING"
     if ack_finished_event and backend_async_loop.loop.is_running():
         backend_async_loop.loop.call_soon_threadsafe(ack_finished_event.set)
@@ -2556,6 +2617,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
             dock_window.evaluate_js("if(typeof window.stopAkaiVoice === 'function') window.stopAkaiVoice();")
         if is_expanded_open and expanded_window:
             expanded_window.evaluate_js("if(typeof window.stopAkaiVoice === 'function') window.stopAkaiVoice();")
+        _dictation_prompt_done_event.set()
         if audio_engine_instance:
             audio_engine_instance.abort_recording()
         if tray_manager_instance:
@@ -2962,6 +3024,9 @@ def on_timeout():
     print("[Backend] Timeout de micrófono detectado.")
     pending_fast_path_intent = None
     awaiting_shutdown_confirmation = False
+    _dictation_prompt_done_event.set()
+    if audio_engine_instance:
+        audio_engine_instance.is_processing_locked = False
     if current_reasoning_mode == "HIGH" or awaiting_reasoning_confirmation:
         print("[Backend] Timeout en modo razonamiento extendido. Revirtiendo a modo base LOW (Bias a Base)...")
         current_reasoning_mode = "LOW"
@@ -2987,6 +3052,99 @@ def on_audio_processing():
         tray_manager_instance.update_status("THINKING")
     if dock_window:
         dock_window.evaluate_js("if(typeof window.setProcessing === 'function') window.setProcessing('PROCESANDO AUDIO...');")
+
+def _wait_dictation_prompt_or_abort(timeout_sec: float = 4.5) -> bool:
+    """Espera sincronizada del fin de reproducción del aviso de dictado o aborto inmediato (slices 50 ms)."""
+    deadline = time.monotonic() + max(0.05, float(timeout_sec))
+    while time.monotonic() < deadline:
+        if _dictation_prompt_done_event.is_set():
+            return True
+        if audio_engine_instance and audio_engine_instance._abort_listen.is_set():
+            return False
+        if is_standby:
+            return False
+        _dictation_prompt_done_event.wait(timeout=0.05)
+
+    if _dictation_prompt_done_event.is_set():
+        return True
+    if audio_engine_instance and audio_engine_instance._abort_listen.is_set():
+        return False
+    logging.warning(f"[Dictation] Timeout defensivo ({timeout_sec:.1f}s) esperando fin de aviso vocal; reabriendo ciclo.")
+    _dictation_prompt_done_event.set()
+    return False
+
+def on_dictation_cue(
+    cue_type: str,
+    segment_idx: int,
+    wait_for_finish: bool = False,
+    wait_previous_first: bool = False,
+) -> None:
+    """Reproduce avisos vocales de transición/reintento pre-cacheados en RAM como Track A ('ack')."""
+    global current_engine_status
+    if audio_engine_instance and audio_engine_instance._abort_listen.is_set():
+        return
+
+    if wait_previous_first:
+        _wait_dictation_prompt_or_abort(timeout_sec=3.5)
+        if audio_engine_instance and audio_engine_instance._abort_listen.is_set():
+            return
+
+    if not cached_acks_manager:
+        return
+
+    cue_text, cue_b64 = cached_acks_manager.select_dictation_cue(cue_type)
+    if not cue_b64 or not dock_window:
+        _dictation_prompt_done_event.set()
+        return
+
+    _dictation_prompt_done_event.clear()
+    current_engine_status = "SPEAKING"
+    if tray_manager_instance:
+        tray_manager_instance.update_status("SPEAKING")
+
+    b64_safe = json.dumps(cue_b64)
+    text_safe = json.dumps(sanitize_orb_text(cue_text))
+    try:
+        dispatched = dock_window.evaluate_js(
+            f"(function(){{ if(typeof window.playAkaiVoice === 'function'){{ window.playAkaiVoice({b64_safe}, {text_safe}, null, false, 'ack'); return true; }} return false; }})()"
+        )
+        if not dispatched:
+            _dictation_prompt_done_event.set()
+            return
+    except Exception as exc:
+        logging.warning(f"[Dictation] Error invocando playAkaiVoice para '{cue_type}': {exc}")
+        _dictation_prompt_done_event.set()
+        return
+
+    if wait_for_finish:
+        _wait_dictation_prompt_or_abort(timeout_sec=4.5)
+
+def on_dictation_state(phase: str, segment_idx: int) -> None:
+    """Actualiza estado visual y de bandeja durante transiciones de dictado continuo por lotes."""
+    global current_engine_status
+    if audio_engine_instance and audio_engine_instance._abort_listen.is_set():
+        return
+
+    seg_num = max(1, int(segment_idx))
+    if phase == "processing":
+        current_engine_status = "THINKING"
+        if tray_manager_instance:
+            tray_manager_instance.update_status("THINKING")
+        if dock_window:
+            label_safe = json.dumps(f"PROCESANDO PARTE {seg_num}...")
+            dock_window.evaluate_js(
+                f"if(typeof window.setProcessing === 'function') window.setProcessing({label_safe});"
+            )
+    elif phase in ("listening", "listening_retry"):
+        is_retry = (phase == "listening_retry")
+        current_engine_status = "LISTENING"
+        if tray_manager_instance:
+            tray_manager_instance.update_status("LISTENING")
+        if dock_window:
+            retry_js = "true" if is_retry else "false"
+            dock_window.evaluate_js(
+                f"if(typeof window.setListening === 'function') window.setListening({seg_num}, {retry_js});"
+            )
 
 # ==============================================================================
 # CONTROL DE CICLO DE VIDA, SYSTEM TRAY Y ARRANQUE NATIVO
@@ -3500,6 +3658,25 @@ def main():
             logging.warning(f"[AudioVolume] Error sincronizando voice_volume inicial en config.json: {cfg_vol_err}")
     logging.info(f"[AudioVolume] Volumen inicial de voz configurado en {int(round(current_voice_volume * 100))}% ({current_voice_volume:.2f}).")
 
+    has_raw_max_seg = "max_dictation_segments" in cfg
+    raw_max_seg = cfg.get("max_dictation_segments", DEFAULT_MAX_DICTATION_SEGMENTS)
+    current_max_dictation_segments = sanitize_max_dictation_segments(raw_max_seg)
+    raw_max_seg_is_clean = (
+        has_raw_max_seg
+        and isinstance(raw_max_seg, int)
+        and not isinstance(raw_max_seg, bool)
+        and raw_max_seg == current_max_dictation_segments
+    )
+    if not raw_max_seg_is_clean:
+        try:
+            update_config_atomic({"max_dictation_segments": current_max_dictation_segments}, repo_root=repo_root)
+        except Exception as cfg_seg_err:
+            logging.warning(f"[Dictation] Error sincronizando max_dictation_segments inicial en config.json: {cfg_seg_err}")
+    logging.info(
+        f"[Dictation] max_dictation_segments configurado en {current_max_dictation_segments} "
+        f"({'ilimitado' if current_max_dictation_segments == 0 else 'lotes'})."
+    )
+
     icon_path = os.path.join(repo_root, 'assets', 'akai.ico')
     frontend_dir = os.path.join(current_dir, '..', 'frontend')
     dock_html_path = os.path.join(frontend_dir, 'index.html')
@@ -3664,7 +3841,10 @@ def main():
         on_command_callback=lambda txt: on_command_detected(txt, daemon, audio),
         on_timeout_callback=on_timeout,
         on_processing_callback=on_audio_processing,
-        on_fallback_status=on_audio_fallback
+        on_fallback_status=on_audio_fallback,
+        max_dictation_segments=current_max_dictation_segments,
+        on_dictation_cue_callback=on_dictation_cue,
+        on_dictation_state_callback=on_dictation_state,
     )
     audio_engine_instance = audio
     audio.start()

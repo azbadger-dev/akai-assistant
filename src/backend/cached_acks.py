@@ -1,10 +1,10 @@
 """
-Banco Pre-Cacheado de Instant ACKs en RAM (< 20 ms) — Spec 018.
+Banco Pre-Cacheado de Instant ACKs y Avisos de Dictado en RAM (< 20 ms) — Spec 018 / Spec 026.
 
-Mantiene un catálogo cerrado de 15 acuses pre-sintetizados con la voz neuronal oficial de
+Mantiene un catálogo cerrado de 24 audios pre-sintetizados con la voz neuronal oficial de
 Catalina (es-CL-CatalinaNeural, xml:lang='es-ES') precargados en memoria RAM
-como cadenas Base64 (~600 KB total). Despacha acuses instantáneos a la UI en < 20 ms
-ante consultas dirigidas a Deep Brain.
+como cadenas Base64 (< 1.0 MB total). Despacha acuses instantáneos y avisos de transición
+de dictado continuo a la UI en < 20 ms.
 """
 
 import asyncio
@@ -35,7 +35,10 @@ if not logger.handlers:
 
 ACKS_DIR = os.path.join(project_root, "assets", "cached_acks")
 
-# Catálogo oficial cerrado de 15 frases (5 por categoría)
+# Catálogo oficial cerrado de 24 frases (15 ACKs de intención + 9 avisos de dictado continuo)
+ACK_INTENT_CATEGORIES: Tuple[str, ...] = ("general", "search", "reasoning")
+DICTATION_CUE_CATEGORIES: Tuple[str, ...] = ("dictation_pause", "dictation_resume", "dictation_retry")
+
 ACK_CATALOG: Dict[str, List[str]] = {
     "general": [
         "Comprendido, analizando tu petición.",
@@ -57,6 +60,21 @@ ACK_CATALOG: Dict[str, List[str]] = {
         "Razonando el problema a fondo, dame unos momentos.",
         "Activando modo de análisis exhaustivo.",
         "Estructurando cadena de razonamiento avanzado.",
+    ],
+    "dictation_pause": [
+        "Un segundo, proceso esta parte para que sigas.",
+        "Dame un momento, guardo esto y continuamos.",
+        "Pausa un instante, proceso este bloque y seguimos.",
+    ],
+    "dictation_resume": [
+        "Listo, continúa.",
+        "Listo, sigue.",
+        "Te escucho, continúa.",
+    ],
+    "dictation_retry": [
+        "No alcancé a captar esa parte, continúa.",
+        "Disculpa, no entendí ese bloque, puedes repetirlo.",
+        "Se cortó esa última parte, continúa por favor.",
     ],
 }
 
@@ -121,24 +139,21 @@ async def _synthesize_ack_file(text: str, output_path: str) -> bool:
 
 
 class CachedAcksManager:
-    """Gestor de banco de acuses precargados en memoria RAM (~600 KB)."""
+    """Gestor de banco de acuses y avisos de dictado precargados en memoria RAM."""
 
     def __init__(self, acks_dir: str = ACKS_DIR):
         self.acks_dir = acks_dir
         os.makedirs(self.acks_dir, exist_ok=True)
         # Diccionario en RAM: {categoria: [(texto, b64_audio), ...]}
-        self._ram_bank: Dict[str, List[Tuple[str, str]]] = {
-            "general": [],
-            "search": [],
-            "reasoning": [],
-        }
+        self._ram_bank: Dict[str, List[Tuple[str, str]]] = {cat: [] for cat in ACK_CATALOG}
+        self._expected_total: int = sum(len(phrases) for phrases in ACK_CATALOG.values())
         self._is_loaded = False
 
     def get_file_path(self, category: str, index: int) -> str:
         return os.path.join(self.acks_dir, f"{category}_{index}.mp3")
 
     async def ensure_catalog_synthesized(self) -> None:
-        """Verifica la existencia de los 15 archivos en disco y sintetiza los faltantes."""
+        """Verifica la existencia de los archivos del catálogo en disco y sintetiza los faltantes."""
         for cat, phrases in ACK_CATALOG.items():
             for idx, phrase in enumerate(phrases):
                 file_path = self.get_file_path(cat, idx)
@@ -149,9 +164,11 @@ class CachedAcksManager:
                         logger.error(f"[CachedAcks] Fallo al sintetizar {file_path}")
 
     def load_to_ram(self) -> None:
-        """Carga los 15 archivos MP3 en memoria RAM como cadenas Base64 (< 5 ms, ~600 KB)."""
+        """Carga los archivos MP3 del catálogo en memoria RAM como cadenas Base64 (< 5 ms)."""
         total_bytes = 0
         loaded_count = 0
+        expected_total = sum(len(phrases) for phrases in ACK_CATALOG.values())
+        self._expected_total = expected_total
 
         for cat, phrases in ACK_CATALOG.items():
             self._ram_bank[cat] = []
@@ -168,15 +185,16 @@ class CachedAcksManager:
                     except Exception as e:
                         logger.warning(f"[CachedAcks] Error cargando {file_path} a RAM: {e}")
 
-        self._is_loaded = (loaded_count == 15)
+        self._is_loaded = (loaded_count == expected_total)
         logger.info(
-            f"[CachedAcks] Precargados {loaded_count}/15 acuses en RAM "
+            f"[CachedAcks] Precargados {loaded_count}/{expected_total} acuses en RAM "
             f"({total_bytes / 1024:.1f} KB reales, huella < 1.0 MB)."
         )
 
     def select_ack(self, text: str, is_reasoning_high: bool = False) -> Tuple[str, str]:
         """
         Selecciona reactivamente en < 0.1 ms un acuse en RAM según la intención.
+        Solo elige entre las categorías de intención ('general', 'search', 'reasoning').
         Retorna (texto_acuse, b64_audio).
         """
         # Clasificador léxico de intención (< 0.05 ms)
@@ -189,14 +207,31 @@ class CachedAcksManager:
         else:
             category = "general"
 
+        if category not in ACK_INTENT_CATEGORIES:
+            category = "general"
+
         available = self._ram_bank.get(category, [])
         if not available:
-            # Fallback a categoría general si la solicitada no tiene items
+            # Fallback estricto a categoría general
             available = self._ram_bank.get("general", [])
 
         if available:
             return random.choice(available)
 
         # Si aún no se hubiese cargado o estuviese vacío
+        fallback_phrase = ACK_CATALOG[category][0]
+        return fallback_phrase, ""
+
+    def select_dictation_cue(self, cue_type: str) -> Tuple[str, str]:
+        """
+        Selecciona en < 0.1 ms un aviso vocal de dictado continuo en RAM.
+        Categorías soportadas: 'dictation_pause', 'dictation_resume', 'dictation_retry'.
+        Retorna (texto_aviso, b64_audio) o (fallback_phrase, '') si aún no está en disco.
+        """
+        category = cue_type if cue_type in DICTATION_CUE_CATEGORIES else "dictation_pause"
+        available = self._ram_bank.get(category, [])
+        if available:
+            return random.choice(available)
+
         fallback_phrase = ACK_CATALOG[category][0]
         return fallback_phrase, ""

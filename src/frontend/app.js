@@ -709,19 +709,32 @@
     syncSettingsStatusIndicator('WAITING', 'En espera');
   };
 
-  // Estado: Escuchando (Transición fluida a rojo activo)
-  window.setListening = function() {
+  // Estado: Escuchando (Transición fluida a rojo activo; soporta lotes continuos Spec 026)
+  window.setListening = function(segmentIndex = 1, isRetry = false) {
     applyVizState('LISTENING');
+
+    const segNum = Number.isFinite(Number(segmentIndex)) ? Math.max(1, Math.floor(Number(segmentIndex))) : 1;
+    const retryMode = Boolean(isRetry);
 
     const title = getStatusTitle();
     if (title) {
-      title.textContent = 'ESCUCHANDO...';
+      if (segNum >= 2) {
+        title.textContent = truncateTitleText(
+          retryMode ? `ESCUCHANDO (REINTENTO ${segNum})...` : `ESCUCHANDO (PARTE ${segNum})...`
+        );
+      } else {
+        title.textContent = 'ESCUCHANDO...';
+      }
       title.className = 'status-listening';
     }
 
     const orbText = getStatusOrbText();
     if (orbText) orbText.textContent = '';
-    syncSettingsStatusIndicator('LISTENING', 'Escuchando...');
+
+    const panelLabel = (segNum >= 2)
+      ? (retryMode ? `Reintentando parte ${segNum}...` : `Escuchando parte ${segNum}...`)
+      : 'Escuchando...';
+    syncSettingsStatusIndicator('LISTENING', panelLabel);
   };
 
   // Estado: Streaming reactivo en vivo (Tools, PowerShell, Everything)

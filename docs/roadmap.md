@@ -278,7 +278,7 @@ Este documento contiene la visión arquitectónica a mediano y largo plazo para 
 
 ---
 
-## 9. `[ ]` Dictado Continuo Encadenado por Lotes (Sin Límite de 45s) para Peticiones Extensas y Razonamiento Avanzado (`/sdd-lite`)
+## 9. `[x]` Dictado Continuo Encadenado por Lotes (Sin Límite de 45s) para Peticiones Extensas y Razonamiento Avanzado (`/sdd-lite`) — ✅ *Spec 026 Implementada y Certificada (`12/12 PASA`)*
 
 > **Visión y Objetivo:** Permitir al usuario dictar peticiones muy largas, complejas y matizadas por voz —especialmente pensadas para alimentar cadenas de pensamiento profundas en **Razonamiento Avanzado (`Neon High`)**— superando la ventana rígida actual de `45 segundos` por grabación (`phrase_time_limit=45` en `AudioEngine._record_and_transcribe()`). En lugar de estirar una sola grabación monolítica (donde Google Web Speech API falla o pierde precisión cerca de los 60s), Akai detectará cuando el corte se produjo por tope de tiempo y no por silencio, transcribirá y resguardará en caché temporal el bloque capturado, y reabrirá automáticamente el micrófono en bucle continuo indefinido (5, 10 o más segmentos seguidos) hasta que el usuario finalice naturalmente con una pausa de silencio de **4 segundos (`pause_threshold = 4.0s`)**.
 
