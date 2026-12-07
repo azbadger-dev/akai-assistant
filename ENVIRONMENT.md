@@ -10,7 +10,9 @@ Este documento registra de forma **permanente e inmutable frente a pérdidas de 
 
 ## 1. Perfil y Preferencias del Entorno de Desarrollo
 
-* **Terminal / Shell Primario:** **Git Bash** (entorno MSYS2 / MinGW64 sobre Windows 11) y **Warp Terminal** (consola preferida para programación y ejecución interactiva vía `Warp`).
+* **Dualidad de Shells (Agent Execution vs User Handoff):**
+  * **Shell interno del Agente (`run_command`):** Windows PowerShell 5.1 (para ejecución interna automatizada, inspección con `Get-Process`, etc.; no usar `&&` ni `tasklist`).
+  * **Terminal / Shell del Desarrollador (Handoff):** **Git Bash** (entorno MSYS2 / MinGW64 sobre Windows 11) y **Warp Terminal** (consola preferida para programación y ejecución interactiva vía `Warp`).
   * ❌ **Prohibido:** Proporcionar comandos en formato PowerShell (`Stop-Process`, `$env:...`, `;`) o CMD (`dir`, `set`) para las pruebas del usuario, salvo petición expresa.
   * ✅ **Obligatorio:** Todo comando entregado al usuario debe estar formateado para **Git Bash** con sintaxis POSIX. Comandos vocales como *"abre la terminal"* o *"abre la consola"* mapean prioritariamente a **Warp**.
 * **Intérprete de Python en Git Bash:**
@@ -88,10 +90,11 @@ MSYS2 interpreta automáticamente las barras simples (`/`) como rutas de unidad 
 
 ---
 
-## 5. Política Innegociable de Commits en Git
+## 5. Política Innegociable de Commits en Git y Guardrails Deterministas
 
-_ ❌ **Prohibición Absoluta de Commits Autónomos:** El agente y todos los subagentes tienen TERMINANTEMENTE PROHIBIDO crear commits (`git commit`) por iniciativa propia o asumir que una tarea está cerrada antes de que el usuario la certifique.
-* ✅ **Autorización Explícita Obligatoria:** Los commits están reservados EXCLUSIVAMENTE para cuando el desarrollador haya probado la funcionalidad en su entorno real y emita una orden clara de guardado (ej. "haz el commit", "guarda esto en un commit"). Ningún hotfix, spec o parche se commitea de forma anticipada.
+* ❌ **Prohibición Absoluta de Commits Autónomos:** El agente y todos los subagentes tienen TERMINANTEMENTE PROHIBIDO crear commits (`git commit`) por iniciativa propia o asumir que una tarea está cerrada antes de que el usuario la certifique.
+* ✅ **Autorización Explícita Obligatoria:** Los commits están reservados EXCLUSIVAMENTE para cuando el desarrollador haya probado la funcionalidad en su entorno real y emita una orden clara de guardado (ej. "haz el commit", "guarda esto en un commit"). Ningún hotfix, spec o parche se commitea de forma anticipada.
+* 🛡️ **Hard Enforcement (`.agents/hooks.json`):** El hook `PreToolUse` (`.agents/hooks/guardrail.py`) intercepta mecánicamente llamadas `run_command` para exigir confirmación explícita (`force_ask`) en `git commit`/`git push` y bloquear (`deny`) llamadas prohibidas a `tasklist`.
 
 ---
 

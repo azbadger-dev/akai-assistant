@@ -8,6 +8,7 @@ usando exclusivamente la librería estándar de Python:
   - Compilación limpia (`--check-compile`) sin dejar residuos `__pycache__` en el repo.
   - Auditoría estática de desacoplamiento e integridad (`--check-static`).
   - Higiene Git y preservación opcional de archivos protegidos (`--check-git`, `--strict-tray`, `--strict-reqs`).
+  - Presupuesto de gobernanza y hooks (`--check-governance`: `MEMORY.md <= 10 KB`, `AGENTS.md <= 20 KB`, `.agents/hooks.json` válido).
   - Inspección de recursos CPU/RAM/VRAM y procesos zombi (`--check-resources`, `--strict-zombies`) usando `Get-Process` (nunca `tasklist`).
 """
 
@@ -83,10 +84,19 @@ def _run_cmd(args: List[str], timeout: float = 10.0) -> Tuple[int, str, str]:
     return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
 
 
+MEMORY_MAX_BYTES = 10240  # 10 KB (AGENTS.md §5)
+AGENTS_MAX_BYTES = 20480  # 20 KB (margen seguro bajo limite de 24 KB de Antigravity)
+
+
 def check_compile() -> Dict[str, Any]:
     t0 = time.perf_counter()
     py_files: List[Path] = []
-    for base in (REPO_ROOT / "src" / "backend", REPO_ROOT / "src" / "akai_brain", REPO_ROOT / "tools"):
+    for base in (
+        REPO_ROOT / "src" / "backend",
+        REPO_ROOT / "src" / "akai_brain",
+        REPO_ROOT / "tools",
+        REPO_ROOT / ".agents" / "hooks",
+    ):
         if not base.exists():
             continue
         for root, dirs, files in os.walk(base):
@@ -281,12 +291,51 @@ def check_resources(strict_zombies: bool = False) -> Dict[str, Any]:
     }
 
 
+def check_governance() -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    issues: List[str] = []
+    metrics: Dict[str, Any] = {}
+
+    budget_specs = (
+        ("MEMORY.md", MEMORY_MAX_BYTES),
+        ("AGENTS.md", AGENTS_MAX_BYTES),
+    )
+    for rel_name, limit in budget_specs:
+        fpath = REPO_ROOT / rel_name
+        if not fpath.exists():
+            issues.append(f"{rel_name} no existe en la raiz del repositorio")
+            continue
+        size = fpath.stat().st_size
+        pct = round((size / limit) * 100.0, 1)
+        metrics[rel_name] = {"bytes": size, "limit_bytes": limit, "pct_used": pct}
+        if size > limit:
+            issues.append(f"{rel_name} excede el presupuesto: {size} B > {limit} B ({pct}%)")
+
+    hooks_path = REPO_ROOT / ".agents" / "hooks.json"
+    if hooks_path.exists():
+        try:
+            json.loads(hooks_path.read_text(encoding="utf-8"))
+            metrics["hooks_json_valid"] = True
+        except Exception as exc:
+            metrics["hooks_json_valid"] = False
+            issues.append(f".agents/hooks.json invalido: {exc}")
+
+    return {
+        "name": "governance",
+        "passed": len(issues) == 0,
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+        "metrics": metrics,
+        "issues": issues,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Akai OS Assistant — QA Baseline Harness")
     parser.add_argument("--all", action="store_true", help="Ejecuta todas las auditorías base")
     parser.add_argument("--check-compile", action="store_true", help="Compila archivos .py sin dejar residuos")
     parser.add_argument("--check-static", action="store_true", help="Escaneo estático de privacidad/desacoplamiento")
     parser.add_argument("--check-git", action="store_true", help="Verifica higiene Git y temporales")
+    parser.add_argument("--check-governance", action="store_true", help="Verifica presupuesto de MEMORY.md/AGENTS.md y hooks.json")
     parser.add_argument("--check-resources", action="store_true", help="Audita procesos Python y VRAM RTX 2060")
     parser.add_argument("--strict-tray", action="store_true", help="Exige git diff vacío en tray_manager.py")
     parser.add_argument("--strict-reqs", action="store_true", help="Exige git diff vacío en requirements.txt")
@@ -295,7 +344,11 @@ def main() -> int:
     args = parser.parse_args()
 
     run_all = args.all or not (
-        args.check_compile or args.check_static or args.check_git or args.check_resources
+        args.check_compile
+        or args.check_static
+        or args.check_git
+        or args.check_governance
+        or args.check_resources
     )
 
     results: List[Dict[str, Any]] = []
@@ -305,6 +358,8 @@ def main() -> int:
         results.append(check_static())
     if run_all or args.check_git:
         results.append(check_git(strict_tray=args.strict_tray, strict_reqs=args.strict_reqs))
+    if run_all or args.check_governance:
+        results.append(check_governance())
     if run_all or args.check_resources:
         results.append(check_resources(strict_zombies=args.strict_zombies))
 
@@ -321,6 +376,11 @@ def main() -> int:
             for key in ("errors", "leaks", "issues"):
                 for item in r.get(key, []):
                     print(f"       - {item}")
+            if r["name"] == "governance" and r.get("metrics"):
+                for fname in ("MEMORY.md", "AGENTS.md"):
+                    info = r["metrics"].get(fname)
+                    if isinstance(info, dict):
+                        print(f"       - {fname}: {info['bytes']}/{info['limit_bytes']} B ({info['pct_used']}%)")
             if r["name"] == "resources" and r.get("other_python_processes"):
                 print(f"       - Otros python/pythonw activos: {r['other_python_processes']}")
         print(f"VEREDICTO: {'PASS' if overall_pass else 'FAIL'}")

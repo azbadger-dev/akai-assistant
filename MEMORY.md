@@ -1,4 +1,5 @@
 # Akai OS Assistant - Agent Memory
+<!-- harness_version: 2.0 -->
 
 ## Entorno de Ejecución Objetivo (AzDesktop)
 *   **CPU:** AMD Ryzen 5 5500.
@@ -18,7 +19,7 @@
 
 ## Reglas de Comportamiento, UI y Gobernanza
 *   **Resource Monitor Lock & Memoria Espacial:** Suspender escucha/UI ante juegos exigentes; el visualizador sin inputs de texto recuerda su monitor y geometría en `config.json`.
-*   **Testing Zero-Bloatware:** Ejecutar `tools/qa_baseline.py --all` + pruebas reales en PyWebView sin mocks ciegos en frontend y sin `pytest`/`unittest`.
+*   **Testing Zero-Bloatware y Guardrails:** Ejecutar `tools/qa_baseline.py --all` (incluye presupuesto de gobernanza `MEMORY.md <= 10 KB` y `AGENTS.md <= 20 KB`) + pruebas reales en PyWebView sin mocks ciegos y sin `pytest`/`unittest`. Hooks deterministas activos en `.agents/hooks.json`.
 *   **Prohibición de Supresión Autónoma y Commits Anticipados:** Prohibido retirar/degradar características ante fallos sin consultar al desarrollador, y prohibido crear `git commit` sin autorización explícita tras validación manual.
 *   **Gobernanza de Lectura Selectiva:** Leer siempre `AGENTS.md`, `MEMORY.md`, `ENVIRONMENT.md` y `docs/constitution.md`. Prohibido auto-leer `docs/roadmap.md`, `docs/history.md`, `specs/` cerradas, `hotfixes/`, `USER.md` o `.git-archive-log.md` salvo petición explícita del usuario o lectura acotada por rango autorizada.
 
@@ -37,24 +38,7 @@
 *   **Spec 027 (`9/9 PASA`):** `Mic-In-Use Lock` Core Audio `eCapture` (`ctypes`, `~5.1 ms`, `0` deps), pausa/reapertura serializada `OpenWakeWord` (`0.0%` CPU), Tray intacto y `#settings-module` paginado (`210×212 px`, `#right-column` `531 px`, máx. 3 filas/pág.).
 *   **Spec 026 (`12/12 PASA`):** Dictado continuo encadenado sin límite de 45s (`>= 44.5s` vs silencio 4s), `24/24` avisos Catalina RAM (`< 0.01 ms`), `_dictation_prompt_done_event`, `1` reintento STT/Timeout y `max_dictation_segments=15`.
 *   **Spec 025 (`15/15 PASA`):** `#btn-voice-replay` (`26 px`) con ranura única RAM (`lastSpokenAudioB64`, `< 20 ms`), solo locuciones sustantivas, toggle Detener, auto-unmute desde `0%`, orbe 3D sin alterar texto/panel y bloqueo Wake Word.
-*   **Spec 024 (`15/15 PASA`):** Volumen de voz en `#settings-module` (`26 px`), `masterVoiceGainNode` pre-fader (`v²` + `15 ms`), Mute/Unmute, muestra RAM al soltar (`0` tokens) y persistencia en `config.json` (suelo `20%` tras `0%`).
-*   **Spec 023 (`17/17 PASA`):** Pestaña `Tokens` (`agy -p "/usage"`, `0` tokens, anillos SVG Blanco/`#FF7A8A`/`#D60B0B`, timer 1s pausable, `Copiar`/`↻ Actualizar`) + Fail-Safe `429` (`< 150 ms`, hora/día local, Fast-Path operativo).
-*   **Spec 022 (`21/21 PASA`):** Consola en Vivo *Smoked-Glass* en `expanded_window` (`0` ventanas extra), búfer RAM `<= 400` líneas, batch 50 ms, `Todos`/`Avisos`, copia `CF_UNICODETEXT`, reinicio 2 clics y `Escape` local.
-*   **Spec 021 (`21/21 PASA`):** Panel modular `⚙` (`#settings-module`) expandiendo hacia arriba (`0 px` delta inferior, multi-DPI), estado/perfil vivo, `Logs`/`Config`, ranuras modulares y prioridad `Escape`.
-*   **Spec 020 (`25/25 PASA`):** Higiene Git (`.gitignore`, `.env.example`, `git rm --cached`), `blueprints/` + `bootstrap.py` (`< 11 ms`), desacoplamiento de identidad (`user_profile.py` + Open-Meteo) y bienvenida de primera ejecución (`--wake`/`--startup`/`--standby`).
-*   **Spec 019 (`26/26 PASA`):** `HF-015` (modelos `gemini-4-hydrogen-high` / `gemini-4-neon-high`, watchdog `8.0s`) + `HF-016` (recuperación local `< 150 ms` de comandos truncados).
-*   **Spec 018:** Fast-Path Router local (`< 150 ms`), 15 acuses RAM (`< 20 ms`) + *audio ducking*, candado Wake Word y saludo local de inicio.
-*   **Spec 017:** Skill `akai-screen-view` (Win32/GDI multi-monitor) y directivas de tarjetas Glassmorphism en `AGENTS.md`.
-*   **Spec 016:** Purga total de Everything Daemon y búsqueda nativa asíncrona con PowerShell + Golden Commands Playbook.
-*   **Spec 015:** Servidor MCP local Magic Home/FluxLED (TCP 5577, `.venv_mcp`, escenas protegidas y pipeline dual).
-*   **Spec 014 (`32/32 PASA`):** Razonamiento extendido con conmutación en caliente (`--continue`), sesgo a base y estética `.dock-deep-focus`.
-*   **Spec 013 (`29/29 PASA`):** Consolidación v1.0.0 (Mutex Win32, Named Pipe, System Tray, supresión barra de tareas, botón `✕` standby y apertura de enlaces).
-*   **Spec 012:** Transparencia real WebGL/Three.js, voz Vivienne oficial y Mini-Visualizador Low-Poly (`88×88 px`).
-*   **Spec 011 (`37/37 PASA`):** Aislamiento cognitivo en `src/akai_brain/` (marcador `.git`), sesión FIFO, LTM unificada y 4 skills nativas.
-*   **Spec 010 (`22/22 PASA`):** Wake Word custom `"Oye Akai"` (`models/oye_akai.onnx`) + `tools/personalizar_voz.py`.
-*   **Spec 009 (`24/24 PASA`):** Pipeline Dual-Track (Groq + Deep Brain), secuenciador anti-colisión y persistencia en Standby.
-*   **Spec 008:** Doble ventana PyWebView (Dock + Expanded), orbe 3D Three.js, transparencia Windows 11 y parser Markdown.
-*   **Specs 001–006:** Búsqueda difusa MVP, núcleo conversacional, UI Glassmorphism, TTS/Barge-in, LTM categorizada y tarjetas numeradas.
-*   **Hotfixes `HF-001`–`HF-014`:** Tray Dark Mode (`HF-001`), arranque sin delays (`HF-002`), Instant Ack (`HF-003`), Wake Word `"Oye Akai"` (`HF-004`), cascada vocal sin Seraphina (`HF-005`, `HF-014`), filtro Standby (`HF-006`), snap multi-monitor (`HF-007`), VAD 1 palabra (`HF-008`), iconografía `akai-3-01.png` (`HF-009`), purga de pipes en cancelación (`HF-010`), pausa VAD 4s (`HF-011`), patrones Deep Focus (`HF-012`) y detección `xml:lang='es-ES'` (`HF-013`).
-*   **Hotfix `HF-017`:** Resiliencia TTS (`edge-tts 7.4.2` + `3` reintentos `0.2s/0.4s` en `instant_ack.py` y `core.py`), biblioteca ampliada a 28 voces oficiales GA y promoción definitiva de `Catalina -> Dalia` (`15/15` acuses RAM regenerados `276.2 KB`; `5/5` + `2/2` en vivo sin caídas).
-*   **Hotfix `HF-018`:** Eliminación de oferta espuria de razonamiento avanzado en modo base (`LOW`) mediante encabezado explícito por turno, prohibición en `src/akai_brain/AGENTS.md` y saneamiento `_strip_spurious_reasoning_offer()` en `antigravity_daemon.py` (`tools/qa_baseline.py --all --strict-tray` = `PASS`).
+*   **Specs 020–024:** Higiene Git + `blueprints/`/`bootstrap.py` + primera ejecución (`020`), Panel Modular `⚙` hacia arriba (`021`), Consola en Vivo *Smoked-Glass* (`022`), pestaña `Tokens` (`agy -p "/usage"`) + Fail-Safe `429` (`023`) y Volumen de Voz pre-fader con muestra RAM (`024`).
+*   **Specs 014–019:** Razonamiento extendido `--continue` + `.dock-deep-focus` (`014`), MCP local Magic Home TCP 5577 (`015`), purga Everything + PowerShell nativo (`016`), skill `akai-screen-view` (`017`), Fast-Path Router `< 150 ms` + acuses RAM (`018`), modelos `Hydrogen High`/`Neon High` + recuperación comandos truncados (`019`).
+*   **Specs 001–013:** MVP búsqueda/núcleo/UI Glassmorphism/LTM (`001–006`), doble ventana PyWebView + orbe 3D (`008`), Dual-Track Groq + Deep Brain (`009`), Wake Word `"Oye Akai"` (`010`), aislamiento `src/akai_brain/` (`011`), transparencia real + Mini-Widget `88×88` (`012`) y consolidación v1.0.0 Mutex/Pipe/Tray (`013`).
+*   **Hotfixes `HF-001`–`HF-018`:** Tray Dark Mode, arranque sin delays, Instant Ack, Wake Word `"Oye Akai"`, cascada vocal `Catalina -> Dalia` (`HF-005`/`014`/`017`), filtro Standby, snap multi-monitor, VAD (`HF-008`/`011`), logo `akai-3-01.png`, purga pipes en cancelación (`HF-010`), patrones Deep Focus, `xml:lang='es-ES'` (`HF-013`) y supresión de oferta espuria de razonamiento avanzado en `LOW` (`HF-018`).

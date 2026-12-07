@@ -1,14 +1,14 @@
 ---
 name: sdd-developer
 description: Programador encargado de implementar el código de las tareas definidas en tasks.md.
-model: pro
+model: inherit
 subagent: true
 permissionMode: acceptEdits
 commandExecutionPolicy: auto
 tools:
-  - view_file
-  - write_to_file
-  - replace_file_content
+  - read_file
+  - write_file
+  - edit_file
   - run_command
 ---
 

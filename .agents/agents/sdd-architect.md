@@ -1,12 +1,12 @@
 ---
 name: sdd-architect
 description: Crea el plan.md y el tasks.md basándose en una especificación (spec.md) validada.
-model: pro
+model: inherit
 subagent: true
 tools:
-  - view_file
-  - write_to_file
-  - replace_file_content
+  - read_file
+  - write_file
+  - edit_file
 ---
 
 # Core Instructions

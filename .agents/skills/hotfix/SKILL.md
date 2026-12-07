@@ -22,7 +22,7 @@ Para proceder mediante `/hotfix`, la tarea **DEBE** cumplir estrictamente con lo
 * ⏱️ **Ejecución:** Resolución directa sin sesiones de deliberación prolongadas.
 
 > [!WARNING]
-> Si la tarea requiere crear nuevos módulos, rediseñar la UI, tocar más de 2 archivos o involucra múltiples subsistemas complejos, **detén el flujo y redirige al usuario a `/sdd-team`**.
+> Si la tarea requiere crear nuevos módulos, rediseñar la UI o tocar más de 2 archivos: redirige a **`/sdd-lite`** (`3–6` archivos / 1 subsistema) o a **`/sdd-team`** (`> 6` archivos / múltiples subsistemas).
 
 ---
 
@@ -65,20 +65,23 @@ flowchart LR
 
 ### Fase 3: Harness de Auditoría y No-Regresión
 Ejecuta la verificación técnica rigurosa:
-1. **Comprobación del Fix:** Valida que el problema específico esté solucionado o que la micro-mejora funcione.
-2. **Inspección de Logs:** Revisa `logs/akai.log` para confirmar que no se hayan introducido excepciones, trazas de error o advertencias silenciosas.
-3. **No-Regresión Zero-Bloatware:**
+1. **Harness Base Obligatorio:** Ejecuta `./.venv/Scripts/python.exe tools/qa_baseline.py --all` (añade `--strict-tray` / `--strict-reqs` si el hotfix no debía tocar esos archivos) para validar compilación, privacidad, higiene Git, presupuesto de gobernanza y recursos.
+2. **Comprobación del Fix:** Valida que el problema específico esté solucionado o que la micro-mejora funcione.
+3. **Inspección de Logs:** Revisa `logs/akai.log` para confirmar que no se hayan introducido excepciones, trazas de error o advertencias silenciosas.
+4. **No-Regresión Zero-Bloatware:**
    * 0.00% CPU en reposo.
    * 0 MB VRAM dedicada en la GPU.
    * 0 fugas de procesos zombi (`pythonw.exe`).
-4. Marca los ítems del harness en `hotfix.md`.
+5. Marca los ítems del harness en `hotfix.md`.
 
 ### Fase 4: Cierre, Memoria y Pase al Usuario
 1. Actualiza el estado de `hotfix.md` a `VERIFICADO`.
-2. Actualiza proactivamente `MEMORY.md` bajo la sección de hitos con un resumen conciso en viñetas.
+2. Actualiza proactivamente la memoria en 2 niveles:
+   * **`MEMORY.md` (`<= 10 KB`):** añade máximo **1 línea ultra-resumida** en el índice de hitos.
+   * **`docs/history.md` (*On-Demand Only*):** anexa el detalle técnico completo del hotfix (causa raíz, archivos y métricas).
 3. Si el hotfix descubrió peculiaridades del entorno o flags de Windows, actualiza `ENVIRONMENT.md`.
 4. Elimina cualquier archivo temporal creado durante la prueba (higiene absoluta).
-5. Proporciona al usuario el comando de prueba en **Git Bash** con la sintaxis obligatoria (`./.venv/Scripts/python.exe`, `taskkill //F //IM pythonw.exe 2>/dev/null || true`) y pasa el turno para su validación manual.
+5. Proporciona al usuario el comando de prueba en **Git Bash** con la sintaxis obligatoria (`./.venv/Scripts/python.exe`, `taskkill //F //IM pythonw.exe 2>/dev/null || true`) y pasa el turno para su validación manual (NUNCA hagas `git commit` autónomo).
 
 ---
 
@@ -104,6 +107,7 @@ Ejecuta la verificación técnica rigurosa:
 - [ ] T2: Auditoría técnica y verificación de no-regresión.
 
 ## 4. Harness de Auditoría (QA Checklist)
+- [ ] `tools/qa_baseline.py --all` = `PASS`.
 - [ ] Comprobación del síntoma o micro-funcionalidad resuelta.
 - [ ] Cero excepciones o trazas de error en `logs/akai.log`.
 - [ ] Cero procesos zombi en segundo plano (`pythonw.exe`).

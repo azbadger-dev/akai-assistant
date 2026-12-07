@@ -1,7 +1,7 @@
 # Akai OS Assistant — Archivo Histórico Técnico (On-Demand Only)
 
 > [!NOTE]
-> **Archivo de Consulta Bajo Demanda (On-Demand Only):** Este documento preserva el registro técnico detallado de todas las especificaciones (`Spec 001`–`026`) y hotfixes (`HF-001`–`HF-017`) completados en el proyecto. Para optimizar el consumo de tokens, los agentes **NO deben leer este archivo por defecto** salvo cuando el usuario lo solicite explícitamente o se requiera auditar un detalle histórico puntual. Para el contexto operativo vigente y resumen ejecutivo, consultar [MEMORY.md](../MEMORY.md).
+> **Archivo de Consulta Bajo Demanda (On-Demand Only):** Este documento preserva el registro técnico detallado de todas las especificaciones (`Spec 001`–`028`) y hotfixes (`HF-001`–`HF-018`) completados en el proyecto. Para optimizar el consumo de tokens, los agentes **NO deben leer este archivo por defecto** salvo cuando el usuario lo solicite explícitamente o se requiera auditar un detalle histórico puntual. Para el contexto operativo vigente y resumen ejecutivo, consultar [MEMORY.md](../MEMORY.md).
 
 ---
 

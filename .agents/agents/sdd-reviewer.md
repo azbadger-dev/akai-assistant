@@ -4,7 +4,7 @@ description: Revisor que audita el git diff contra spec.md y prepara el Grill-Me
 model: flash
 subagent: true
 tools:
-  - view_file
+  - read_file
   - run_command
 ---
 
