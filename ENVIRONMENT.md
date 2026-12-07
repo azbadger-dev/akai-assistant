@@ -70,8 +70,9 @@ MSYS2 interpreta automáticamente las barras simples (`/`) como rutas de unidad 
 * **Prohibición de `tasklist` en Comandos Automatizados de Agentes (Cuelgue Indefinido en Windows):**
   * El binario nativo `tasklist` (ej. `tasklist | findstr ...`) se cuelga indefinidamente esperando WMI/RPC al ejecutarse desde entornos aislados en Windows.
   * **Regla:** Los agentes y subagentes tienen **prohibido** usar `tasklist` en sus diagnósticos internos; deben utilizar `Get-Process` (PowerShell) para inspeccionar procesos (`python`, `pythonw`, `agy`), manteniendo siempre la sintaxis Git Bash POSIX para los comandos entregados al usuario.
-* **Bloqueos de `logs/akai.log` y Pruebas E2E en Vivo (`sdd-qa` / `sdd-developer`):**
-  * Si un script automatizado obtiene `PermissionError` al abrir `logs/akai.log` dentro del entorno restringido, o requiere red real (Edge-TTS, Open-Meteo), `nvidia-smi` o ventanas reales de PyWebView en escritorio, debe reintentar únicamente ese paso específico fuera del sandbox (`BypassSandbox: true`) con timeouts explícitos cortos para cerrar `core.py` limpiamente y garantizar `0` procesos zombi.
+* **Bloqueos de `logs/akai.log`, WinRT/COM y Pruebas E2E en Vivo (`sdd-qa` / `sdd-developer`):**
+  * Si un script automatizado obtiene `PermissionError` al abrir `logs/akai.log` dentro del entorno restringido, o requiere red real (Edge-TTS, Open-Meteo), `nvidia-smi` o ventanas reales de PyWebView en escritorio, debe ejecutarse fuera del sandbox (`BypassSandbox: true`) con timeouts explícitos cortos para cerrar `core.py` limpiamente y garantizar `0` procesos zombi.
+  * Las consultas directas de **WinRT GSMTC (`GlobalSystemMediaTransportControlsSessionManager.RequestAsync`)**, **Core Audio COM `eRender`** y **`agy -p "/usage"`** fallan dentro del sandbox con `UnauthorizedAccessException` / `Access is denied`; para verificaciones E2E o chequeos CLI reales deben lanzarse **directamente con `BypassSandbox: true`** sin quemar un intento previo dentro del sandbox.
 * **Cortacircuitos Anti-Cuelgue y Presupuesto de Reintentos (Agentes y Subagentes):**
   * Queda **prohibido** iterar indefinidamente cuando un comando falla por el mismo error técnico, de permisos o de entorno: el máximo permitido son **2 intentos** antes de detenerse y reportar causa raíz al Orquestador.
   * Todo comando que lance ventanas PyWebView (`core.py`) o subprocesos de prueba debe ejecutarse con `NotificationTimeoutSeconds` (`30`–`60s`) y cierre `try/finally` para evitar bloqueos que quemen cuota en bucle.
@@ -98,12 +99,12 @@ _ ❌ **Prohibición Absoluta de Commits Autónomos:** El agente y todos los su
 
 Para evitar interrupciones a mitad de una especificación (errores `RESOURCE_EXHAUSTED 429`) y proteger la operatividad diaria de **Akai en `Hydrogen High`**:
 
-1. **Chequeo Oficial con 0 Consumo de Tokens:**
-   Antes de iniciar una spec y antes de entrar en cada fase pesada de `/sdd-lite` o `/sdd-team` (especialmente antes de invocar `sdd-architect`, `sdd-developer` o `sdd-qa`), el Orquestador DEBE ejecutar:
+1. **Chequeo Oficial con 0 Consumo de Tokens (`BypassSandbox: true` directo):**
+   Antes de iniciar una spec y antes de entrar en cada fase pesada de `/sdd-lite` o `/sdd-team` (especialmente antes de invocar `sdd-architect`, `sdd-developer` o `sdd-qa`), el Orquestador DEBE ejecutar **directamente con `BypassSandbox: true`** (nunca en modo sandbox, porque `agy.exe` necesita leer `C:\Users\Admin\.gemini\antigravity-cli\installation_id`, configuración local y red):
    ```bash
    agy -p "/usage" --output-format json --print-timeout 15s
    ```
-   *(Validado con `"total_tokens": 0`: no consume cuota del plan. Desde subprocesos Python en Windows es obligatorio pasar `stdin=subprocess.DEVNULL`; de lo contrario `agy.exe` queda esperando EOF en `stdin` hasta agotar el `--print-timeout 15s` o colgar pipes heredados, mientras que con `DEVNULL` responde en `~2.4s`).*
+   *(Validado con `"total_tokens": 0`: no consume cuota del plan. En `run_command` usa directamente `BypassSandbox: true` y `toolSummary: "Pre-flight quota check"` a la primera. Desde subprocesos Python en Windows es obligatorio pasar `stdin=subprocess.DEVNULL`; de lo contrario `agy.exe` queda esperando EOF en `stdin` hasta agotar el `--print-timeout 15s` o colgar pipes heredados, mientras que con `DEVNULL` responde en `~2.4s`).*
 
 2. **Evaluación de `Gemini Models` (`gemini-5h` y `gemini-weekly`) y Umbrales Oficiales:**
    Se lee `command.data.groups` → `"Gemini Models"`, se convierte `reset_time` (UTC) a hora/día local y se aplica la matriz de colores/estado del setup de Akai:

@@ -18,8 +18,8 @@ Esta variante conserva el **100% del rigor determinista SDD** (`spec.md`, `plan.
 - **Prohibido** auto-leer `docs/history.md`, `hotfixes/`, `USER.md`, `.git-archive-log.md` o specs cerradas (máximo 1 spec reciente solo si necesitas plantilla).
 
 ## Pre-Flight Quota Gate (Obligatorio)
-- Antes de iniciar una spec y antes de entrar en **Fase 3 (`sdd-developer`)** y **Fase 5 (`sdd-qa`)**, ejecuta:
-  `agy -p "/usage" --output-format json --print-timeout 15s` (`0` tokens consumidos).
+- Antes de iniciar una spec y antes de entrar en **Fase 3 (`sdd-developer`)** y **Fase 5 (`sdd-qa`)**, ejecuta **directamente con `BypassSandbox: true`** (sin intento previo en sandbox, ya que el sandbox bloquea `installation_id` y red de `agy.exe`):
+  `agy -p "/usage" --output-format json --print-timeout 15s` (`0` tokens consumidos, `WaitMsBeforeAsync: 10000`).
 - Evalúa `Gemini Models` (`gemini-5h` y `gemini-weekly`) según los umbrales de `ENVIRONMENT.md`:
   - **Óptimo (Blanco `#FFFFFF`):** `>= 30%` en 5h y `>= 20%` semanal → continuar.
   - **Precaución (Rosado carmesí `#FF7A8A`):** `15%–29%` en 5h o `10%–19%` semanal → informar porcentajes + hora/día local de renovación y consultar al usuario antes de lanzar subagentes.
