@@ -24,17 +24,17 @@
 
 ## Estado Actual del Proyecto
 *   **Fase:** Desarrollo activo en rama pública `develop` (`azbadger-dev/akai-assistant`); rama `main` pública en modo "Próximamente" (solo `README.md`) hasta primera release estable.
-*   **Punto Actual:** **Spec 027 (`Mic-In-Use Lock`)** completada y certificada **`9/9 PASA`** (`0` procesos zombi, `0.0 MB` VRAM, `0.0%` CPU en reposo, `tray_manager.py` y `requirements.txt` intactos). Historial previo de 55 commits archivado localmente en `../A.K.A.I.-archive-private` e índice en `.git-archive-log.md`; repositorio público inicializado con rama `develop` limpia desde cero.
-*   **Qué estamos haciendo:** Avanzamos **secuencialmente spec por spec** en orden ascendente de menor a mayor complejidad/impacto según `docs/roadmap.md`, manteniendo `tray_manager.py` 100% intacto.
+*   **Punto Actual:** **Spec 028 (`Media Auto-Pause & Ducking`)** completada y certificada **`8/8 PASA`** (`0` procesos zombi, `0` deps nuevas, `~0%` CPU reposo, `tray_manager.py` y `requirements.txt` intactos). Historial previo archivado localmente en `.git-archive-log.md`; rama `develop` limpia.
+*   **Qué estamos haciendo:** Avanzamos **secuencialmente spec por spec** en `docs/roadmap.md` con `tray_manager.py` intacto.
 *   **Cola de Próximas Specs (orden de ejecución):**
-    1. **Sección 16.3 (`Spec 028` — Siguiente paso inmediato, usar `/sdd-lite`):** `Media Auto-Pause & Ducking` (auto-pausa o atenuación multimedia durante locución/procesamiento en Windows).
-    2. **Sección 10 (Spec Mayor, usar `/sdd-team` + `frontend-design` en sesión dedicada):** Revisión Estética Integral de toda la UI + Motor de Renderizado Enriquecido de Markdown Dinámico (Tablas GFM, Callouts, Código, Tarjetas) & LaTeX Offline (`KaTeX` local) + Micro-Animaciones GPU + Visual QA autónomo.
-    3. **Secciones 11 y 12:** Gemini Live Full-Duplex (Barge-in + AEC) y `AKAI Swarm & Station`.
-    4. **Largo plazo (`13.5`, `16.4`, `17`–`20`):** Portabilidad de cerebro, Conexión Móvil, Plugins/Function Calling, OS API, Apps de Terceros y Context-Aware Visual.
+    1. **Sección 10 (Siguiente paso inmediato — Spec Mayor `/sdd-team` + `frontend-design` en sesión nueva):** Revisión Estética Integral de UI + Motor Enriquecido de Markdown (Tablas GFM, Callouts, Código, Tarjetas) & LaTeX Offline (`KaTeX`) + Micro-Animaciones GPU + Visual QA autónomo.
+    2. **Secciones 11 y 12:** Gemini Live Full-Duplex (Barge-in + AEC) y `AKAI Swarm & Station`.
+    3. **Largo plazo (`13.5`, `16.4`, `17`–`20`):** Portabilidad, Conexión Móvil, Plugins/Function Calling, OS API, Apps de Terceros y Context-Aware Visual.
 *   **Estrategia de Cuota:** Abrir un **chat nuevo por cada spec**, usar `/sdd-lite` en specs de 3–6 archivos, `Model: "flash"` en `sdd-spec-writer`/`sdd-reviewer`/`sdd-qa`, y `/compact` en sesiones largas.
 
 ## Índice Resumido de Hitos (Detalle técnico en `docs/history.md` — On-Demand Only)
-*   **Spec 027 (`9/9 PASA`):** `Mic-In-Use Lock` nativo vía Core Audio COM (`IAudioSessionManager2` `ctypes`, `~5.1 ms`, `0` deps, auto-exclusión PID), pausa/reapertura serializada `OpenWakeWord` (`438.0 ms` / `0.0%` CPU) respetando turnos y `--wake`, tooltip Tray intacto y `#settings-module` paginado (`210×212 px`, `#right-column` `531 px`, máx. 3 filas/pág., puntitos + flechas + rueda) con `#btn-mic-lock-toggle`.
+*   **Spec 028 (`8/8 PASA`):** `Media Auto-Pause & Ducking` híbrido GSMTC (`pythonnet`, `~52 ms`) + Core Audio `eRender` Ducking `15%` (`ctypes`, `~22 ms`, fade-in `300 ms`), árbol PID protegido, ciclo doble (`LISTENING/ack`->libera `THINKING`->`SPEAKING/Replay/Startup`), y barra unificada `#auto-pause-control` (`[⏸] Auto-pausa [🎤][🔊]`) en Pág. 2.
+*   **Spec 027 (`9/9 PASA`):** `Mic-In-Use Lock` Core Audio `eCapture` (`ctypes`, `~5.1 ms`, `0` deps), pausa/reapertura serializada `OpenWakeWord` (`0.0%` CPU), Tray intacto y `#settings-module` paginado (`210×212 px`, `#right-column` `531 px`, máx. 3 filas/pág.).
 *   **Spec 026 (`12/12 PASA`):** Dictado continuo encadenado sin límite de 45s (`>= 44.5s` vs silencio 4s), `24/24` avisos Catalina RAM (`< 0.01 ms`), `_dictation_prompt_done_event`, `1` reintento STT/Timeout y `max_dictation_segments=15`.
 *   **Spec 025 (`15/15 PASA`):** `#btn-voice-replay` (`26 px`) con ranura única RAM (`lastSpokenAudioB64`, `< 20 ms`), solo locuciones sustantivas, toggle Detener, auto-unmute desde `0%`, orbe 3D sin alterar texto/panel y bloqueo Wake Word.
 *   **Spec 024 (`15/15 PASA`):** Volumen de voz en `#settings-module` (`26 px`), `masterVoiceGainNode` pre-fader (`v²` + `15 ms`), Mute/Unmute, muestra RAM al soltar (`0` tokens) y persistencia en `config.json` (suelo `20%` tras `0%`).

@@ -775,76 +775,137 @@ html, body {
   color: #FFFFFF;
 }
 
-/* Ranura activa Auto-pausa micro (Spec 027) — 1 sola fila de exactamente 26 px de alto */
-.settings-mic-lock-btn {
+/* Ranura unificada Auto-pausa (Spec 027 + Spec 028) — [⏸] Auto-pausa a la izq y switches [🎤][🔊] a la der */
+.settings-auto-pause-row {
+  width: 100%;
   height: 26px;
   min-height: 26px;
   max-height: 26px;
+  margin: 0;
+  padding: 0 4px 0 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 60, 60, 0.28);
+  background: rgba(22, 10, 14, 0.72);
+  color: var(--text-platinum);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
-.settings-mic-lock-btn.is-paused {
+.settings-auto-pause-row:hover {
+  background: rgba(34, 12, 18, 0.84);
+  border-color: rgba(255, 80, 80, 0.54);
+  color: #FFFFFF;
+}
+
+.settings-auto-pause-row:hover .settings-slot-left svg {
+  color: #FFFFFF;
+}
+
+.settings-auto-pause-row.is-holding {
   background: rgba(214, 11, 11, 0.24);
-  border-color: rgba(255, 122, 138, 0.65);
+  border-color: rgba(255, 122, 138, 0.68);
   color: #FFFFFF;
-  box-shadow: 0 0 9px rgba(214, 11, 11, 0.30);
+  box-shadow: 0 0 9px rgba(214, 11, 11, 0.32);
 }
 
-.settings-mic-lock-btn.is-paused:hover {
-  background: rgba(214, 11, 11, 0.42);
-  border-color: rgba(255, 122, 138, 0.85);
-  box-shadow: 0 0 11px rgba(214, 11, 11, 0.45);
-}
-
-.settings-mic-lock-btn.is-paused .settings-slot-left svg {
+.settings-auto-pause-row.is-holding .settings-slot-left svg {
   color: #FF7A8A;
 }
 
-.settings-mic-lock-btn.is-paused:hover .settings-slot-left svg {
-  color: #FFFFFF;
-}
-
-.settings-mic-lock-btn.is-paused .settings-slot-action {
-  background: rgba(214, 11, 11, 0.42);
-  border-color: rgba(255, 122, 138, 0.72);
-  color: #FF7A8A;
-}
-
-.settings-mic-lock-btn.is-paused:hover .settings-slot-action {
-  color: #FFFFFF;
-}
-
-.settings-mic-lock-btn.is-disabled {
+.settings-auto-pause-row.is-all-disabled {
   background: rgba(255, 255, 255, 0.025);
   border-color: rgba(255, 255, 255, 0.14);
-  color: rgba(229, 228, 226, 0.58);
-  box-shadow: none;
-}
-
-.settings-mic-lock-btn.is-disabled:hover {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(229, 228, 226, 0.28);
-  color: var(--text-platinum);
-  box-shadow: none;
-}
-
-.settings-mic-lock-btn.is-disabled .settings-slot-left svg {
   color: rgba(229, 228, 226, 0.45);
+  box-shadow: none;
 }
 
-.settings-mic-lock-btn.is-disabled:hover .settings-slot-left svg {
-  color: var(--text-platinum);
+.settings-auto-pause-row.is-all-disabled .settings-slot-left svg {
+  color: rgba(229, 228, 226, 0.36);
 }
 
-.settings-mic-lock-btn.is-disabled .settings-slot-action {
+.settings-auto-pause-row.is-all-disabled:hover {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(229, 228, 226, 0.26);
+  color: rgba(229, 228, 226, 0.72);
+}
+
+.settings-auto-pause-row.is-all-disabled:hover .settings-slot-left svg {
+  color: rgba(229, 228, 226, 0.72);
+}
+
+.auto-pause-switches {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.auto-pause-switch {
+  width: 19px;
+  height: 19px;
+  min-width: 19px;
+  min-height: 19px;
+  padding: 0;
+  margin: 0;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 90, 90, 0.52);
+  background: rgba(214, 11, 11, 0.28);
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
+}
+
+.auto-pause-switch:hover {
+  background: rgba(214, 11, 11, 0.46);
+  border-color: rgba(255, 122, 138, 0.85);
+  box-shadow: 0 0 7px rgba(214, 11, 11, 0.36);
+}
+
+.auto-pause-switch:active {
+  transform: scale(0.92);
+}
+
+.auto-pause-switch:focus-visible {
+  outline: 2px solid rgba(255, 80, 80, 0.85);
+  outline-offset: 1px;
+}
+
+.auto-pause-switch.is-paused,
+.auto-pause-switch.is-holding {
+  background: rgba(214, 11, 11, 0.52);
+  border-color: rgba(255, 122, 138, 0.92);
+  color: #FF7A8A;
+  box-shadow: 0 0 8px rgba(214, 11, 11, 0.50);
+}
+
+.auto-pause-switch.is-paused:hover,
+.auto-pause-switch.is-holding:hover {
+  color: #FFFFFF;
+}
+
+.auto-pause-switch.is-disabled {
   background: rgba(255, 255, 255, 0.04);
-  border-color: rgba(255, 255, 255, 0.10);
-  color: rgba(229, 228, 226, 0.56);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: rgba(229, 228, 226, 0.36);
+  box-shadow: none;
 }
 
-.settings-mic-lock-btn.is-disabled:hover .settings-slot-action {
+.auto-pause-switch.is-disabled:hover {
   background: rgba(255, 255, 255, 0.10);
-  border-color: rgba(229, 228, 226, 0.28);
-  color: var(--text-platinum);
+  border-color: rgba(229, 228, 226, 0.32);
+  color: rgba(229, 228, 226, 0.82);
+  box-shadow: none;
+}
+
+.settings-auto-pause-row .settings-slot-title {
+  user-select: none;
 }
 
 /* Ranura activa Volumen de voz (Spec 024) — 1 sola fila de exactamente 26 px de alto */

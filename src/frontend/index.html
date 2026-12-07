@@ -109,18 +109,32 @@
               </button>
             </div>
             <div class="settings-slots-page" data-page="1" aria-hidden="true">
-              <button id="btn-mic-lock-toggle" class="settings-slot-btn settings-mic-lock-btn" type="button" aria-pressed="true" title="Pausar escucha pasiva cuando otra app usa el micrófono">
+              <div id="auto-pause-control" class="settings-auto-pause-row" role="group" aria-label="Controles de Auto-pausa">
                 <span class="settings-slot-left">
-                  <svg class="icon-mic-lock" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
-                    <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-                    <line x1="12" y1="19" x2="12" y2="23"></line>
-                    <line x1="8" y1="23" x2="16" y2="23"></line>
+                  <svg class="icon-auto-pause" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+                    <rect x="14" y="4" width="4" height="16" rx="1"></rect>
                   </svg>
-                  <span class="settings-slot-title">Auto-pausa micro</span>
+                  <span id="auto-pause-title" class="settings-slot-title">Auto-pausa</span>
                 </span>
-                <span id="mic-lock-badge" class="settings-slot-action">Activo</span>
-              </button>
+                <div class="auto-pause-switches">
+                  <button id="btn-mic-lock-toggle" class="auto-pause-switch is-active" type="button" aria-pressed="true" aria-label="Auto-pausa por uso de micrófono" title="Auto-pausa de micrófono activa: pausa escucha pasiva cuando otra app usa el micro">
+                    <svg class="icon-mic-lock" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                      <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                      <line x1="12" y1="19" x2="12" y2="23"></line>
+                      <line x1="8" y1="23" x2="16" y2="23"></line>
+                    </svg>
+                  </button>
+                  <button id="btn-media-lock-toggle" class="auto-pause-switch is-active" type="button" aria-pressed="true" aria-label="Auto-pausa de audio multimedia" title="Auto-pausa multimedia activa: pausa o atenúa audio externo cuando Akai escucha o habla">
+                    <svg class="icon-media-lock" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                      <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                      <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                    </svg>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
           <div id="settings-pagination-bar" role="navigation" aria-label="Páginas de utilidades">

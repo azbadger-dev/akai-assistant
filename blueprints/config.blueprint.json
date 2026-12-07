@@ -5,6 +5,9 @@
   "max_dictation_segments": 15,
   "mic_in_use_lock_enabled": true,
   "mic_in_use_lock_exclusions": [],
+  "media_auto_pause_enabled": true,
+  "media_duck_volume": 0.15,
+  "media_exclusions": [],
   "ui": {
     "spatial_memory": {
       "expanded_window": {

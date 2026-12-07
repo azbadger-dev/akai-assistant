@@ -80,6 +80,13 @@ from cached_acks import CachedAcksManager
 from single_instance import SingleInstanceManager
 from tray_manager import TrayManager
 from quota_monitor import QuotaMonitor
+from media_controller import (
+    MediaController,
+    DEFAULT_MEDIA_DUCK_VOLUME,
+    sanitize_media_auto_pause_enabled,
+    sanitize_media_duck_volume,
+    sanitize_media_exclusions,
+)
 
 # Configuración obligatoria para habilitar reproducción programática de audio en WebView2 sin interacción previa
 os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--autoplay-policy=no-user-gesture-required"
@@ -903,8 +910,17 @@ current_mic_lock_enabled: bool = True
 current_mic_lock_exclusions: List[str] = []
 is_mic_in_use_locked: bool = False
 mic_lock_app_name: str = ""
+media_controller_instance: Optional[MediaController] = None
+current_media_lock_enabled: bool = True
+current_media_duck_volume: float = DEFAULT_MEDIA_DUCK_VOLUME
+current_media_exclusions: List[str] = []
+is_media_locked: bool = False
+media_lock_mode: str = "none"
+media_lock_app_name: str = ""
+_akai_shutting_down: bool = False
 _voice_volume_lock = threading.Lock()
 _mic_lock_config_lock = threading.Lock()
+_media_lock_config_lock = threading.Lock()
 _dock_geometry_lock = threading.Lock()
 current_left_module_html = None
 last_espera_respuesta = False
@@ -1013,6 +1029,53 @@ def on_mic_in_use_lock_changed(locked: bool, app_name: str) -> None:
     _push_mic_lock_state_to_ui()
 
 
+def _push_media_lock_state_to_ui() -> None:
+    """Sincroniza el estado visual de Auto-pausa media con el Dock PyWebView."""
+    if _akai_shutting_down or not dock_window:
+        return
+    try:
+        js = (
+            "if(typeof window.setMediaLockState === 'function') "
+            f"window.setMediaLockState({json.dumps(bool(current_media_lock_enabled))}, "
+            f"{json.dumps(bool(is_media_locked))}, "
+            f"{json.dumps(str(media_lock_mode or 'none'))}, "
+            f"{json.dumps(str(media_lock_app_name or ''))});"
+        )
+        dock_window.evaluate_js(js)
+    except Exception as exc:
+        logging.debug(f"[MediaLock] Error sincronizando UI del Dock: {exc}")
+
+
+def _on_media_hold_changed(enabled: bool, active: bool, mode: str, app_name: str) -> None:
+    """Callback invocado por MediaController cuando cambia el estado de retención multimedia."""
+    global current_media_lock_enabled, is_media_locked, media_lock_mode, media_lock_app_name
+    current_media_lock_enabled = bool(enabled)
+    is_media_locked = bool(enabled and active)
+    media_lock_mode = str(mode or "none") if is_media_locked else "none"
+    media_lock_app_name = (app_name or "").strip() if is_media_locked else ""
+    _push_media_lock_state_to_ui()
+
+
+def acquire_media_hold(reason: str = "") -> None:
+    """Pausa o atenúa sesiones multimedia externas durante escucha o locución de Akai."""
+    if not media_controller_instance:
+        return
+    try:
+        media_controller_instance.acquire_hold(reason)
+    except Exception as exc:
+        logging.debug(f"[MediaLock] Error en acquire_media_hold({reason}): {exc}")
+
+
+def release_media_hold(reason: str = "", immediate: bool = False) -> None:
+    """Restaura sesiones multimedia pausadas/atenuadas por Akai de forma idempotente."""
+    if not media_controller_instance:
+        return
+    try:
+        media_controller_instance.release_hold(reason, immediate=immediate)
+    except Exception as exc:
+        logging.debug(f"[MediaLock] Error en release_media_hold({reason}): {exc}")
+
+
 def sanitize_voice_volume(raw_value: Any, apply_startup_floor: bool = False) -> float:
     """Valida y acota el volumen de voz al rango [0.0, 1.0] (2 decimales), con suelo audible opcional de 0.20."""
     val = 1.0
@@ -1111,6 +1174,7 @@ _last_drag_mini_time = 0.0
 # Control de Audio Dual y Secuenciador Anti-Colisión (Spec 009)
 ack_audio_playing = False
 ack_finished_event: asyncio.Event = None
+_pending_ack_release_id: int = 0
 _dictation_prompt_done_event = threading.Event()
 _dictation_prompt_done_event.set()
 
@@ -1766,10 +1830,12 @@ class AkaiApi:
     def close_all(self):
         """Cierre de emergencia inmediato de todos los procesos y ventanas (RF-31)."""
         print("[Backend] Cierre de emergencia invocado (Escape). Finalizando Akai...")
-        global _drag_cancelled, pending_fast_path_intent, awaiting_shutdown_confirmation
+        global _drag_cancelled, pending_fast_path_intent, awaiting_shutdown_confirmation, _akai_shutting_down
+        _akai_shutting_down = True
         _drag_cancelled = True
         pending_fast_path_intent = None
         awaiting_shutdown_confirmation = False
+        release_media_hold("close_all", immediate=True)
         try:
             if audio_engine_instance:
                 audio_engine_instance.stop()
@@ -1842,6 +1908,16 @@ class AkaiApi:
 
     def get_settings_panel_state(self) -> Dict[str, Any]:
         """Retorna la instantánea de estado operativo y perfil cognitivo para el panel modular."""
+        media_snapshot = (
+            media_controller_instance.get_state_snapshot()
+            if media_controller_instance
+            else {
+                "enabled": bool(current_media_lock_enabled),
+                "active": bool(is_media_locked),
+                "mode": str(media_lock_mode or "none"),
+                "app": str(media_lock_app_name or ""),
+            }
+        )
         return {
             "open": bool(is_settings_open and not is_minimized and not is_standby),
             "reasoning_mode": current_reasoning_mode,
@@ -1860,6 +1936,10 @@ class AkaiApi:
             "mic_lock_enabled": bool(current_mic_lock_enabled),
             "mic_lock_active": bool(is_mic_in_use_locked),
             "mic_lock_app": str(mic_lock_app_name or ""),
+            "media_lock_enabled": bool(media_snapshot["enabled"]),
+            "media_lock_active": bool(media_snapshot["active"]),
+            "media_lock_mode": str(media_snapshot["mode"]),
+            "media_lock_app": str(media_snapshot["app"]),
         }
 
     def set_mic_in_use_lock_enabled(self, enabled: Any) -> Dict[str, Any]:
@@ -1894,6 +1974,43 @@ class AkaiApi:
         _sync_idle_tray_and_mic_lock_status()
         _push_mic_lock_state_to_ui()
         logging.info(f"[MicLock] Auto-pausa de micrófono {'activada' if sanitized else 'desactivada'} (persisted={persisted}).")
+        snapshot = self.get_settings_panel_state()
+        snapshot["ok"] = True
+        snapshot["persisted"] = persisted
+        return snapshot
+
+    def set_media_auto_pause_enabled(self, enabled: Any) -> Dict[str, Any]:
+        """Activa o desactiva en caliente la auto-pausa/atenuación multimedia y persiste en config.json."""
+        global current_media_lock_enabled, is_media_locked, media_lock_mode, media_lock_app_name
+        if isinstance(enabled, bool):
+            sanitized = enabled
+        elif isinstance(enabled, (int, float)) and not isinstance(enabled, bool):
+            sanitized = bool(enabled)
+        elif isinstance(enabled, str):
+            low = enabled.strip().lower()
+            sanitized = low not in ("false", "0", "no", "off", "")
+        else:
+            sanitized = bool(enabled)
+
+        repo_root = os.path.normpath(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
+        persisted = False
+        with _media_lock_config_lock:
+            current_media_lock_enabled = sanitized
+            try:
+                update_config_atomic({"media_auto_pause_enabled": sanitized}, repo_root=repo_root)
+                persisted = True
+            except Exception as exc:
+                logging.warning(f"[MediaLock] Error persistiendo media_auto_pause_enabled={sanitized} en config.json: {exc}")
+
+        if media_controller_instance:
+            media_controller_instance.set_enabled(sanitized)
+        elif not sanitized:
+            is_media_locked = False
+            media_lock_mode = "none"
+            media_lock_app_name = ""
+
+        _push_media_lock_state_to_ui()
+        logging.info(f"[MediaLock] Auto-pausa multimedia {'activada' if sanitized else 'desactivada'} (persisted={persisted}).")
         snapshot = self.get_settings_panel_state()
         snapshot["ok"] = True
         snapshot["persisted"] = persisted
@@ -1960,6 +2077,7 @@ class AkaiApi:
                 audio_engine_instance.is_processing_locked = True
             if tray_manager_instance:
                 tray_manager_instance.update_status("SPEAKING")
+            acquire_media_hold("replay")
             return {"ok": True, "replay_active": True}
 
         was_replay = is_replay_playing
@@ -1975,6 +2093,7 @@ class AkaiApi:
                 )
             _sync_idle_tray_and_mic_lock_status()
             _push_mic_lock_state_to_ui()
+            release_media_hold("replay_complete")
         return {"ok": True, "replay_active": False}
 
     def open_logs_folder(self) -> bool:
@@ -2169,17 +2288,27 @@ class AkaiApi:
 
     def on_tts_finished(self, audio_type: str = "final"):
         """Notificación de fin de locución emitida por el frontend (RF-8, RF-9, RF-10, RNF-4)."""
-        global last_espera_respuesta, ack_audio_playing, ack_finished_event
+        global last_espera_respuesta, ack_audio_playing, ack_finished_event, _pending_ack_release_id
         global current_reasoning_mode, awaiting_reasoning_confirmation, current_engine_status, is_replay_playing
         is_replay_playing = False
         print(f"[Backend] Locución TTS culminada. Tipo: '{audio_type}'. Espera respuesta: {last_espera_respuesta} | Modo: {current_reasoning_mode}")
         if audio_type == "ack":
             ack_audio_playing = False
+            should_release_for_thinking = (
+                _pending_ack_release_id != 0
+                and _pending_ack_release_id == global_interaction_id
+                and not is_standby
+                and not bool(getattr(audio_engine_instance, "_is_recording", False))
+            )
+            if _pending_ack_release_id == global_interaction_id:
+                _pending_ack_release_id = 0
             _dictation_prompt_done_event.set()
             if current_engine_status == "SPEAKING":
                 current_engine_status = "REASONING_HIGH" if current_reasoning_mode == "HIGH" else "THINKING"
             if ack_finished_event and backend_async_loop.loop.is_running():
                 backend_async_loop.loop.call_soon_threadsafe(ack_finished_event.set)
+            if should_release_for_thinking:
+                release_media_hold("thinking")
         elif audio_type == "final":
             if audio_engine_instance:
                 audio_engine_instance.is_processing_locked = False
@@ -2202,6 +2331,7 @@ class AkaiApi:
                         backend_async_loop.submit(daemon_instance.switch_reasoning_mode("LOW"))
                     _sync_idle_tray_and_mic_lock_status()
                     _push_mic_lock_state_to_ui()
+                    release_media_hold("turn_complete")
             else:
                 if last_espera_respuesta and audio_engine_instance:
                     current_engine_status = "LISTENING"
@@ -2212,7 +2342,9 @@ class AkaiApi:
                     current_engine_status = "STANDBY" if is_standby else ("FALLBACK" if is_audio_fallback else "WAITING")
                     _sync_idle_tray_and_mic_lock_status()
                     _push_mic_lock_state_to_ui()
+                    release_media_hold("turn_complete")
         elif audio_type == "startup":
+            release_media_hold("startup_complete")
             def _auto_standby_after_greeting():
                 time.sleep(1.0)
                 print("[Backend] Saludo de inicio culminado. Ocultando Dock y pasando a Standby...")
@@ -2224,6 +2356,7 @@ class AkaiApi:
                 audio_engine_instance.is_processing_locked = False
             if is_standby:
                 current_engine_status = "STANDBY"
+                release_media_hold("onboarding_standby")
                 return
             if last_espera_respuesta and audio_engine_instance:
                 current_engine_status = "LISTENING"
@@ -2234,6 +2367,7 @@ class AkaiApi:
                 current_engine_status = "FALLBACK" if is_audio_fallback else "WAITING"
                 _sync_idle_tray_and_mic_lock_status()
                 _push_mic_lock_state_to_ui()
+                release_media_hold("onboarding_complete")
 
     def minimize_to_mini(self):
         """Contrae el Dock a Modo Mini-Visualizador Low-Poly (88 × 88 px) (RF-15)."""
@@ -2282,7 +2416,7 @@ class AkaiApi:
     def request_standby(self):
         """Solicita el paso inmediato a Standby desde la UI (ej. botón de cierre 'X')."""
         global _drag_cancelled, is_minimized, is_standby, is_settings_open, expanded_window_mode, current_engine_status
-        global global_interaction_id, ack_audio_playing, is_replay_playing
+        global global_interaction_id, ack_audio_playing, is_replay_playing, _pending_ack_release_id
         print("[Backend] Solicitud de Standby manual recibida desde UI.")
         logging.info("Solicitud de Standby manual recibida desde UI.")
 
@@ -2291,6 +2425,7 @@ class AkaiApi:
 
         # Invalidar inmediatamente cualquier procesamiento en curso (Groq, Gemini, TTS)
         global_interaction_id += 1
+        _pending_ack_release_id = 0
         is_standby = True
         is_settings_open = False
         expanded_window_mode = "content"
@@ -2299,6 +2434,7 @@ class AkaiApi:
         current_engine_status = "STANDBY"
         ack_audio_playing = False
         is_replay_playing = False
+        release_media_hold("standby")
 
         global current_reasoning_mode, awaiting_reasoning_confirmation, awaiting_shutdown_confirmation, pending_fast_path_intent
         current_reasoning_mode = "LOW"
@@ -2345,13 +2481,14 @@ class AkaiApi:
     def standby_completed(self):
         """Notificación de que la animación de colapso a la barra de tareas concluyó."""
         global is_standby, is_expanded_open, is_settings_open, expanded_window_mode, current_engine_status
-        global global_interaction_id, ack_audio_playing, is_replay_playing
+        global global_interaction_id, ack_audio_playing, is_replay_playing, _pending_ack_release_id
         global pending_fast_path_intent, awaiting_shutdown_confirmation
         print("[Backend] Dock contraído a la barra de tareas. Pasando a Standby.")
         logging.info("Dock contraído a la barra de tareas. Pasando a Standby.")
 
         was_settings_open = is_settings_open
         global_interaction_id += 1
+        _pending_ack_release_id = 0
         is_standby = True
         is_expanded_open = False
         is_settings_open = False
@@ -2363,6 +2500,7 @@ class AkaiApi:
         is_replay_playing = False
         pending_fast_path_intent = None
         awaiting_shutdown_confirmation = False
+        release_media_hold("standby_completed")
 
         if current_command_task and not current_command_task.done():
             try:
@@ -2393,7 +2531,7 @@ class AkaiApi:
 # MANEJADORES DE CICLO DE VIDA Y EVENTOS DE VOZ
 # ==============================================================================
 def on_wake_word_detected() -> bool:
-    global global_interaction_id, is_standby, is_settings_open, current_engine_status, ack_audio_playing, ack_finished_event, is_replay_playing
+    global global_interaction_id, is_standby, is_settings_open, current_engine_status, ack_audio_playing, ack_finished_event, is_replay_playing, _pending_ack_release_id
     if onboarding_pending or _onboarding_in_progress:
         print("[Backend] Wake Word interceptado con onboarding pendiente -> Iniciando presentación de bienvenida...")
         if not _onboarding_in_progress:
@@ -2401,12 +2539,14 @@ def on_wake_word_detected() -> bool:
         return True
 
     global_interaction_id += 1
+    _pending_ack_release_id = 0
     ack_audio_playing = False
     is_replay_playing = False
     _dictation_prompt_done_event.set()
     if audio_engine_instance:
         audio_engine_instance.is_processing_locked = True
     current_engine_status = "LISTENING"
+    acquire_media_hold("listening")
     if ack_finished_event and backend_async_loop.loop.is_running():
         backend_async_loop.loop.call_soon_threadsafe(ack_finished_event.set)
 
@@ -2561,17 +2701,23 @@ def _dispatch_fast_path_result(
             b64_safe = json.dumps(b64_audio)
 
             if dock_window:
+                acquire_media_hold("speaking_final")
                 current_engine_status = "SPEAKING"
                 dock_window.evaluate_js(
                     f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({b64_safe}, {orbe_safe}, null, {espera_str}, 'final');"
                 )
-            elif fp_result.action in TRUNCATED_CLARIFY_ACTIONS:
-                pending_fast_path_intent = None
+            else:
+                if fp_result.action in TRUNCATED_CLARIFY_ACTIONS:
+                    pending_fast_path_intent = None
+                if global_interaction_id == current_id:
+                    release_media_hold("fast_path_no_dock")
         except Exception as ex:
             print(f"[Backend] Error en despacho Fast-Path: {ex}")
             logging.error(f"[FastPath] Error en despacho local: {ex}")
             if fp_result.action in TRUNCATED_CLARIFY_ACTIONS:
                 pending_fast_path_intent = None
+            if global_interaction_id == current_id:
+                release_media_hold("fast_path_error")
         finally:
             if audio:
                 audio.is_processing_locked = False
@@ -2586,6 +2732,7 @@ def _dispatch_final_ui_response(
     espera: bool,
 ) -> None:
     """Coordina la respuesta visual y sonora final en Mini, Ventana Grande o Dock Normal."""
+    acquire_media_hold("speaking_final")
     espera_str = str(bool(espera)).lower()
     b64_safe = json.dumps(b64_audio or "")
     orbe_safe = json.dumps(texto_orbe or "")
@@ -2687,22 +2834,28 @@ def _dispatch_quota_cooldown_response(
                 html_rendered=html_rendered,
                 espera=False,
             )
+            if not dock_window and global_interaction_id == current_id:
+                release_media_hold("quota_no_dock")
         except Exception as ex:
             print(f"[Backend] Error en despacho local de cooldown 429: {ex}")
             logging.error(f"[QuotaCooldown] Error en despacho local: {ex}")
+            if global_interaction_id == current_id:
+                release_media_hold("quota_cooldown_error")
         finally:
             if audio:
                 audio.is_processing_locked = False
 
     if backend_async_loop and backend_async_loop.loop.is_running():
         current_command_task = backend_async_loop.submit(execute_cooldown_reply())
-    elif audio:
-        audio.is_processing_locked = False
+    else:
+        if audio:
+            audio.is_processing_locked = False
+        release_media_hold("quota_loop_stopped")
 
 
 def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngine):
     global global_interaction_id, current_left_module_html, last_espera_respuesta, _drag_cancelled
-    global ack_audio_playing, ack_finished_event, instant_ack_speaker, is_replay_playing
+    global ack_audio_playing, ack_finished_event, instant_ack_speaker, is_replay_playing, _pending_ack_release_id
     global current_reasoning_mode, awaiting_reasoning_confirmation, awaiting_shutdown_confirmation, current_command_task
     global fast_path_router, cached_acks_manager, pending_fast_path_intent, is_settings_open, expanded_window_mode, current_engine_status
 
@@ -2712,6 +2865,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
 
     global_interaction_id += 1
     current_id = global_interaction_id
+    _pending_ack_release_id = 0
     ack_audio_playing = False
     is_replay_playing = False
 
@@ -2755,6 +2909,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
         _dictation_prompt_done_event.set()
         if audio_engine_instance:
             audio_engine_instance.abort_recording()
+        release_media_hold("standby_verbal")
         _sync_idle_tray_and_mic_lock_status()
         _push_mic_lock_state_to_ui()
         _drag_cancelled = True
@@ -2805,6 +2960,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
                     audio_bytes = await synthesize_speech_bytes(voz_despedida, rate="+0%")
                     b64_audio = base64.b64encode(audio_bytes).decode('utf-8') if audio_bytes else ""
                     if dock_window:
+                        acquire_media_hold("speaking_final")
                         dock_window.evaluate_js(
                             f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({json.dumps(b64_audio)}, {json.dumps(texto_orbe_despedida)}, null, false, 'final');"
                         )
@@ -2812,6 +2968,9 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
                     await asyncio.sleep(4.5)
                     # 4. Cierre autónomo y limpio de Akai antes del apagado de Windows
                     print("[Backend] Cerrando Akai ordenadamente antes de que Windows finalice sesión...")
+                    global _akai_shutting_down
+                    _akai_shutting_down = True
+                    release_media_hold("shutdown", immediate=True)
                     if daemon and daemon.process:
                         daemon.stop()
                     if dock_window:
@@ -2820,6 +2979,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
                 except Exception as ex:
                     print(f"[Backend] Error en secuencia de apagado: {ex}")
                     logging.error(f"[Backend] Error en secuencia de apagado: {ex}")
+                    release_media_hold("shutdown_error", immediate=True)
                     os._exit(0)
 
             current_command_task = backend_async_loop.submit(execute_shutdown_sequence())
@@ -2838,11 +2998,16 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
                     audio_bytes = await synthesize_speech_bytes(voz_cancela, rate="+0%")
                     b64_audio = base64.b64encode(audio_bytes).decode('utf-8') if audio_bytes else ""
                     if dock_window:
+                        acquire_media_hold("speaking_final")
                         dock_window.evaluate_js(
                             f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({json.dumps(b64_audio)}, {json.dumps(texto_orbe_cancela)}, null, false, 'final');"
                         )
+                    elif global_interaction_id == current_id:
+                        release_media_hold("cancel_shutdown_no_dock")
                 except Exception as ex:
                     print(f"[Backend] Error en cancelación de apagado: {ex}")
+                    if global_interaction_id == current_id:
+                        release_media_hold("cancel_shutdown_error")
                 finally:
                     if audio:
                         audio.is_processing_locked = False
@@ -2881,6 +3046,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
                     audio.is_processing_locked = False
                 if audio_engine_instance:
                     audio_engine_instance.abort_recording()
+                release_media_hold("standby_declined")
                 if tray_manager_instance:
                     tray_manager_instance.update_status("STANDBY")
                 if dock_window:
@@ -2948,11 +3114,13 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
 
     async def execute_action():
         nonlocal current_id
-        global current_left_module_html, last_espera_respuesta, ack_audio_playing, ack_finished_event
+        global current_left_module_html, last_espera_respuesta, ack_audio_playing, ack_finished_event, _pending_ack_release_id
         global current_reasoning_mode, awaiting_reasoning_confirmation, current_engine_status
 
         is_reasoning_run = (current_reasoning_mode == "HIGH")
         reasoning_fallback_occurred = False
+        ack_dispatched = False
+        final_dispatched = False
 
         # ----------------------------------------------------------------------
         # TRACK A: Banco de Instant ACKs en RAM (< 20 ms) (RF-16, RF-17, RF-19)
@@ -2962,15 +3130,27 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
             if ack_b64 and dock_window and global_interaction_id == current_id:
                 print(f"[Backend] Despachando Instant ACK de RAM en < 20 ms (#{current_id}): '{ack_text}'")
                 ack_audio_playing = True
+                _pending_ack_release_id = current_id
                 current_engine_status = "REASONING_HIGH" if is_reasoning_run else "SPEAKING"
                 b64_safe = json.dumps(ack_b64)
                 ack_orb_label = "[Razonamiento Avanzado]" if is_reasoning_run else ack_text
                 ack_text_safe = json.dumps(ack_orb_label)
-                dock_window.evaluate_js(
-                    f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({b64_safe}, {ack_text_safe}, null, false, 'ack');"
-                )
-                if tray_manager_instance:
-                    tray_manager_instance.update_status("REASONING_HIGH" if is_reasoning_run else "SPEAKING")
+                try:
+                    dock_window.evaluate_js(
+                        f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({b64_safe}, {ack_text_safe}, null, false, 'ack');"
+                    )
+                    ack_dispatched = True
+                    if tray_manager_instance:
+                        tray_manager_instance.update_status("REASONING_HIGH" if is_reasoning_run else "SPEAKING")
+                except Exception:
+                    ack_audio_playing = False
+                    if _pending_ack_release_id == current_id:
+                        _pending_ack_release_id = 0
+
+        if not ack_dispatched and global_interaction_id == current_id:
+            if _pending_ack_release_id == current_id:
+                _pending_ack_release_id = 0
+            release_media_hold("thinking_no_ack")
 
         async def generate_tts(text_to_speak: str):
             return await synthesize_speech_bytes(text_to_speak, rate="+0%")
@@ -3063,6 +3243,8 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
             # Liberar candado de Wake Word al iniciar locución final de Gemini (RF-25)
             if audio:
                 audio.is_processing_locked = False
+            if _pending_ack_release_id == current_id:
+                _pending_ack_release_id = 0
 
             print(f"[Backend] Despachando locución final de Gemini (#{current_id}): '{texto_orbe}'")
             current_engine_status = "REASONING_HIGH" if is_reasoning_run else "SPEAKING"
@@ -3074,12 +3256,16 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
 
             # Coordinación visual según estado (Mini-Visualizador, Ventana Grande o Dock Normal)
             # visualizer.js ejecuta el ducking de 120 ms automáticamente sobre el acuse de RAM si aún suena
+            acquire_media_hold("speaking_final")
+            final_dispatched = True
             _dispatch_final_ui_response(
                 b64_audio=b64_audio,
                 texto_orbe=texto_orbe,
                 html_rendered=html_rendered,
                 espera=espera,
             )
+            if not dock_window and global_interaction_id == current_id:
+                release_media_hold("final_no_dock")
 
             # Refresco post-turno condicional (0 tokens extra en reposo) solo si Tokens es visible (Spec 023 RF-2)
             if (
@@ -3101,6 +3287,10 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
         except Exception as ex:
             print(f"[Backend] Excepción en Deep Brain: {ex}")
             logging.error(f"[DeepBrain] Excepción en ejecución: {ex}")
+            if _pending_ack_release_id == current_id:
+                _pending_ack_release_id = 0
+            if global_interaction_id == current_id and not final_dispatched:
+                release_media_hold("turn_aborted")
         finally:
             if audio:
                 audio.is_processing_locked = False
@@ -3127,6 +3317,7 @@ def announce_fallback_voice():
                 b64 = base64.b64encode(buffer).decode('utf-8')
                 is_standby = False
                 current_engine_status = "SPEAKING"
+                acquire_media_hold("speaking_final")
                 set_window_visible(dock_window, True)
                 dock_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
                 dock_window.evaluate_js(
@@ -3155,11 +3346,13 @@ def on_audio_fallback(is_fallback: bool, reason: str):
             announce_fallback_voice()
 
 def on_timeout():
-    global current_reasoning_mode, awaiting_reasoning_confirmation, awaiting_shutdown_confirmation, pending_fast_path_intent, current_engine_status
+    global current_reasoning_mode, awaiting_reasoning_confirmation, awaiting_shutdown_confirmation, pending_fast_path_intent, current_engine_status, _pending_ack_release_id
     print("[Backend] Timeout de micrófono detectado.")
+    _pending_ack_release_id = 0
     pending_fast_path_intent = None
     awaiting_shutdown_confirmation = False
     _dictation_prompt_done_event.set()
+    release_media_hold("timeout")
     if audio_engine_instance:
         audio_engine_instance.is_processing_locked = False
     if current_reasoning_mode == "HIGH" or awaiting_reasoning_confirmation:
@@ -3461,6 +3654,7 @@ def _run_onboarding_presentation() -> None:
 
         dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
         dock_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
+        acquire_media_hold("onboarding")
         dock_window.evaluate_js(
             f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice("
             f"{json.dumps(b64_audio)}, {json.dumps(texto_orbe)}, "
@@ -3472,6 +3666,7 @@ def _run_onboarding_presentation() -> None:
     except Exception as exc:
         logging.error(f"[Onboarding] Error durante la presentación de bienvenida: {exc}")
         if not dispatched_successfully:
+            release_media_hold("onboarding_error")
             onboarding_pending = True
             is_standby = True
             last_espera_respuesta = False
@@ -3621,11 +3816,13 @@ def _run_startup_greeting(delay_seconds: float = 0.0):
             tray_manager_instance.update_status("SPEAKING")
 
         dock_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
+        acquire_media_hold("startup")
         dock_window.evaluate_js(
             f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice({json.dumps(b64_audio)}, {json.dumps(texto_orbe)}, null, false, 'startup');"
         )
     except Exception as e:
         print(f"[Backend] Error en saludo de inicio (retornando a Standby): {e}")
+        release_media_hold("startup_error")
         if dock_window:
             dock_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
 
@@ -3640,6 +3837,7 @@ def wake_up_to_listening():
 
     print("[Backend] Despertar a LISTENING solicitado (vía Tray/IPC/CLI)...")
     current_engine_status = "LISTENING"
+    acquire_media_hold("listening")
     if tray_manager_instance:
         tray_manager_instance.update_status("LISTENING")
 
@@ -3650,7 +3848,10 @@ def wake_up_to_listening():
 
 def restart_akai():
     """Ejecuta un reinicio completo en caliente de Akai."""
+    global _akai_shutting_down
+    _akai_shutting_down = True
     print("[Backend] Reiniciando Akai en caliente...")
+    release_media_hold("restart", immediate=True)
     if tray_manager_instance:
         tray_manager_instance.update_status("STANDBY")
 
@@ -3700,7 +3901,10 @@ def restart_akai():
 
 def exit_akai():
     """Ejecuta el apagado ordenado y completo de Akai."""
+    global _akai_shutting_down
+    _akai_shutting_down = True
     print("[Backend] Apagando Akai limpiamente...")
+    release_media_hold("exit", immediate=True)
     try:
         if audio_engine_instance:
             audio_engine_instance.stop()
@@ -3748,6 +3952,7 @@ def main():
     global dock_window, expanded_window, tray_manager_instance, single_instance_manager
     global is_standby, fast_path_router, cached_acks_manager, onboarding_pending, current_voice_volume
     global current_mic_lock_enabled, current_mic_lock_exclusions
+    global media_controller_instance, current_media_lock_enabled, current_media_duck_volume, current_media_exclusions
 
     parser = argparse.ArgumentParser(description="Akai OS Assistant")
     parser.add_argument("--startup", action="store_true", help="Inicia Akai silenciosamente en reposo (STANDBY)")
@@ -3840,6 +4045,57 @@ def main():
     logging.info(
         f"[MicLock] Auto-pausa de micrófono={'activada' if current_mic_lock_enabled else 'desactivada'} | "
         f"exclusiones={len(current_mic_lock_exclusions)}."
+    )
+
+    has_raw_media_lock = "media_auto_pause_enabled" in cfg
+    raw_media_lock = cfg.get("media_auto_pause_enabled", True)
+    current_media_lock_enabled = sanitize_media_auto_pause_enabled(raw_media_lock)
+    raw_media_lock_is_clean = has_raw_media_lock and isinstance(raw_media_lock, bool)
+
+    has_raw_duck_vol = "media_duck_volume" in cfg
+    raw_duck_vol = cfg.get("media_duck_volume", DEFAULT_MEDIA_DUCK_VOLUME)
+    current_media_duck_volume = sanitize_media_duck_volume(raw_duck_vol)
+    raw_duck_vol_is_clean = (
+        has_raw_duck_vol
+        and isinstance(raw_duck_vol, (int, float))
+        and not isinstance(raw_duck_vol, bool)
+        and math.isfinite(float(raw_duck_vol))
+        and round(float(raw_duck_vol), 2) == current_media_duck_volume
+        and 0.05 <= float(raw_duck_vol) <= 0.90
+    )
+
+    has_raw_media_excl = "media_exclusions" in cfg
+    raw_media_excl = cfg.get("media_exclusions", [])
+    current_media_exclusions = sanitize_media_exclusions(raw_media_excl)
+    raw_media_excl_is_clean = (
+        has_raw_media_excl
+        and isinstance(raw_media_excl, list)
+        and raw_media_excl == current_media_exclusions
+    )
+
+    if not raw_media_lock_is_clean or not raw_duck_vol_is_clean or not raw_media_excl_is_clean:
+        try:
+            update_config_atomic(
+                {
+                    "media_auto_pause_enabled": current_media_lock_enabled,
+                    "media_duck_volume": current_media_duck_volume,
+                    "media_exclusions": current_media_exclusions,
+                },
+                repo_root=repo_root,
+            )
+        except Exception as cfg_media_err:
+            logging.warning(f"[MediaLock] Error sincronizando configuración inicial en config.json: {cfg_media_err}")
+
+    media_controller_instance = MediaController(
+        enabled=current_media_lock_enabled,
+        duck_volume=current_media_duck_volume,
+        exclusions=current_media_exclusions,
+        on_state_changed=_on_media_hold_changed,
+    )
+    threading.Thread(target=media_controller_instance.warmup, daemon=True).start()
+    logging.info(
+        f"[MediaLock] Auto-pausa multimedia={'activada' if current_media_lock_enabled else 'desactivada'} | "
+        f"duck_volume={current_media_duck_volume:.2f} | exclusiones={len(current_media_exclusions)}."
     )
 
     icon_path = os.path.join(repo_root, 'assets', 'akai.ico')
@@ -3949,6 +4205,7 @@ def main():
                 vol_js = f"if(typeof window.setVoiceVolumeState === 'function') window.setVoiceVolumeState({json.dumps(current_voice_volume)});"
                 dock_window.evaluate_js(vol_js)
                 _push_mic_lock_state_to_ui()
+                _push_media_lock_state_to_ui()
             if is_standby:
                 set_window_visible(dock_window, False)
             if is_audio_fallback and dock_window:
@@ -4045,7 +4302,10 @@ def main():
     webview.start(debug=False)
 
     # Limpieza final al salir
+    global _akai_shutting_down
+    _akai_shutting_down = True
     print("[Backend] Finalizando servicios de Akai...")
+    release_media_hold("shutdown", immediate=True)
     try:
         audio.stop()
     except Exception:
@@ -4070,6 +4330,9 @@ def main():
     print("[Backend] Akai cerrado completamente.")
 
 def _atexit_cleanup():
+    global _akai_shutting_down
+    _akai_shutting_down = True
+    release_media_hold("atexit", immediate=True)
     try:
         if tray_manager_instance:
             tray_manager_instance.stop()

@@ -32,6 +32,12 @@
   let micLockApp = '';
   let micLockToggleInFlight = false;
   let lastMicLockClickAt = 0;
+  let mediaLockEnabled = true;
+  let mediaLockActive = false;
+  let mediaLockMode = 'none';
+  let mediaLockApp = '';
+  let mediaLockToggleInFlight = false;
+  let lastMediaLockClickAt = 0;
   let currentSettingsPage = 0;
   let lastSettingsWheelAt = 0;
 
@@ -44,30 +50,77 @@
     return 'Pausado · ' + clipped;
   }
 
-  function renderMicLockUI() {
-    const btn = document.getElementById('btn-mic-lock-toggle');
-    const badge = document.getElementById('mic-lock-badge');
-    if (!btn || !badge) {
+  function renderAutoPauseRowUI() {
+    const row = document.getElementById('auto-pause-control');
+    if (!row) {
       return;
     }
-    const isPaused = Boolean(micLockEnabled && micLockActive);
-    const isDisabled = !micLockEnabled;
-    btn.classList.toggle('is-paused', isPaused);
-    btn.classList.toggle('is-disabled', isDisabled);
-    btn.setAttribute('aria-pressed', micLockEnabled ? 'true' : 'false');
-
-    if (isDisabled) {
-      badge.textContent = 'Apagado';
-      btn.title = 'Auto-pausa de micrófono desactivada (clic para activar)';
-    } else if (isPaused) {
-      badge.textContent = 'Pausado';
-      btn.title = micLockApp
-        ? ('Escucha pasiva pausada: micrófono en uso por ' + micLockApp)
-        : 'Escucha pasiva pausada (micrófono en uso por otra app)';
+    const anyEnabled = Boolean(micLockEnabled || mediaLockEnabled);
+    const anyHolding = Boolean((micLockEnabled && micLockActive) || (mediaLockEnabled && mediaLockActive));
+    row.classList.toggle('is-all-disabled', !anyEnabled);
+    row.classList.toggle('is-holding', anyEnabled && anyHolding);
+    if (!anyEnabled) {
+      row.title = 'Auto-pausa desactivada (activa micrófono o altavoz a la izquierda)';
+    } else if (micLockEnabled && mediaLockEnabled) {
+      row.title = 'Auto-pausa activa para micrófono y audio externo';
+    } else if (micLockEnabled) {
+      row.title = 'Auto-pausa activa solo para micrófono';
     } else {
-      badge.textContent = 'Activo';
-      btn.title = 'Pausar escucha pasiva cuando otra app usa el micrófono';
+      row.title = 'Auto-pausa activa solo para audio multimedia externo';
     }
+  }
+
+  function renderMicLockUI() {
+    const btn = document.getElementById('btn-mic-lock-toggle');
+    if (btn) {
+      const isPaused = Boolean(micLockEnabled && micLockActive);
+      const isDisabled = !micLockEnabled;
+      btn.classList.toggle('is-active', Boolean(micLockEnabled));
+      btn.classList.toggle('is-paused', isPaused);
+      btn.classList.toggle('is-disabled', isDisabled);
+      btn.setAttribute('aria-pressed', micLockEnabled ? 'true' : 'false');
+
+      if (isDisabled) {
+        btn.title = 'Auto-pausa de micrófono desactivada (clic para activar)';
+      } else if (isPaused) {
+        btn.title = micLockApp
+          ? ('Escucha pasiva pausada: micrófono en uso por ' + micLockApp)
+          : 'Escucha pasiva pausada (micrófono en uso por otra app)';
+      } else {
+        btn.title = 'Auto-pausa de micrófono activa: pausa escucha pasiva si otra app usa el micro';
+      }
+    }
+    renderAutoPauseRowUI();
+  }
+
+  function renderMediaLockUI() {
+    const btn = document.getElementById('btn-media-lock-toggle');
+    if (btn) {
+      const isHolding = Boolean(mediaLockEnabled && mediaLockActive);
+      const isDucked = isHolding && mediaLockMode === 'ducked';
+      const isDisabled = !mediaLockEnabled;
+      btn.classList.toggle('is-active', Boolean(mediaLockEnabled));
+      btn.classList.toggle('is-holding', isHolding);
+      btn.classList.toggle('is-disabled', isDisabled);
+      btn.setAttribute('aria-pressed', mediaLockEnabled ? 'true' : 'false');
+
+      if (isDisabled) {
+        btn.title = 'Auto-pausa de audio externo desactivada (clic para activar)';
+      } else if (isHolding) {
+        if (isDucked) {
+          btn.title = mediaLockApp
+            ? ('Audio atenuado temporalmente: ' + mediaLockApp)
+            : 'Audio externo atenuado temporalmente mientras Akai opera';
+        } else {
+          btn.title = mediaLockApp
+            ? ('Multimedia pausado temporalmente: ' + mediaLockApp)
+            : 'Multimedia externo pausado temporalmente mientras Akai opera';
+        }
+      } else {
+        btn.title = 'Auto-pausa multimedia activa: pausa o atenúa audio externo cuando Akai escucha o habla';
+      }
+    }
+    renderAutoPauseRowUI();
   }
 
   function getSettingsButton() {
@@ -575,6 +628,19 @@
       micLockApp = state.mic_lock_app;
     }
     renderMicLockUI();
+    if (typeof state.media_lock_enabled === 'boolean') {
+      mediaLockEnabled = state.media_lock_enabled;
+    }
+    if (typeof state.media_lock_active === 'boolean') {
+      mediaLockActive = state.media_lock_active;
+    }
+    if (typeof state.media_lock_mode === 'string') {
+      mediaLockMode = state.media_lock_mode;
+    }
+    if (typeof state.media_lock_app === 'string') {
+      mediaLockApp = state.media_lock_app;
+    }
+    renderMediaLockUI();
     syncSettingsStatusIndicator(
       state.engine_status || currentSettingsStatusKey,
       state.status_label || '',
@@ -598,6 +664,14 @@
         micLockActive ? formatMicLockStatusLabel(micLockApp) : ''
       );
     }
+  };
+
+  window.setMediaLockState = function(enabled, active, mode = 'none', appName = '') {
+    mediaLockEnabled = !!enabled;
+    mediaLockActive = !!(mediaLockEnabled && active);
+    mediaLockMode = mediaLockActive ? String(mode || 'paused') : 'none';
+    mediaLockApp = mediaLockActive ? String(appName || '').trim() : '';
+    renderMediaLockUI();
   };
 
   window.setVoiceVolumeState = function(vol) {
@@ -1212,6 +1286,7 @@
     syncVoiceVolumeFromBackend();
     refreshReplayButtonUI();
     renderMicLockUI();
+    renderMediaLockUI();
     setSettingsPage(0);
 
     const btnSettingsDock = getSettingsButton();
@@ -1377,6 +1452,43 @@
           }
         } finally {
           micLockToggleInFlight = false;
+        }
+      });
+    }
+
+    const btnMediaLockToggle = document.getElementById('btn-media-lock-toggle');
+    if (btnMediaLockToggle) {
+      btnMediaLockToggle.addEventListener('click', async function(e) {
+        e.stopPropagation();
+        const now = Date.now();
+        if (now - lastMediaLockClickAt < 180 || mediaLockToggleInFlight) {
+          return;
+        }
+        lastMediaLockClickAt = now;
+        const nextEnabled = !mediaLockEnabled;
+        mediaLockEnabled = nextEnabled;
+        if (!nextEnabled) {
+          mediaLockActive = false;
+          mediaLockMode = 'none';
+          mediaLockApp = '';
+        }
+        renderMediaLockUI();
+        if (!(window.pywebview && window.pywebview.api && window.pywebview.api.set_media_auto_pause_enabled)) {
+          return;
+        }
+        mediaLockToggleInFlight = true;
+        try {
+          const state = await window.pywebview.api.set_media_auto_pause_enabled(nextEnabled);
+          applySettingsStateSnapshot(state);
+        } catch (_) {
+          if (window.pywebview && window.pywebview.api && window.pywebview.api.get_settings_panel_state) {
+            try {
+              const recovered = await window.pywebview.api.get_settings_panel_state();
+              applySettingsStateSnapshot(recovered);
+            } catch (__) {}
+          }
+        } finally {
+          mediaLockToggleInFlight = false;
         }
       });
     }
