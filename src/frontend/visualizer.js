@@ -74,6 +74,9 @@ class AkaiVisualizer {
     this.isPreviewPlaying = false;
     this.previewReturnState = 'WAITING';
     this._previewCleanup = null;
+    this.isReplayPlaying = false;
+    this.replayReturnState = 'WAITING';
+    this._replayCleanup = null;
 
     this.smoothedBass = 0;
     this.smoothedMid = 0;
@@ -540,10 +543,27 @@ class AkaiVisualizer {
     this.composer.render();
   }
 
+  _b64ToObjectUrl(b64Audio) {
+    if (!b64Audio || typeof b64Audio !== 'string') {
+      throw new Error('Base64 audio vacío o inválido');
+    }
+    const byteCharacters = atob(b64Audio);
+    const byteNumbers = new Array(byteCharacters.length);
+    for (let i = 0; i < byteCharacters.length; i++) {
+      byteNumbers[i] = byteCharacters.charCodeAt(i);
+    }
+    const byteArray = new Uint8Array(byteNumbers);
+    const blob = new Blob([byteArray], { type: 'audio/mp3' });
+    return URL.createObjectURL(blob);
+  }
+
   playBase64Audio(b64Audio, onFinished, esperaRespuesta = false, audioType = 'final') {
     this.initAudio();
     if (this.isPreviewPlaying || this._previewCleanup) {
       this.stopPreviewAudio(false);
+    }
+    if (this.isReplayPlaying || this._replayCleanup) {
+      this.stopReplayAudio(false);
     }
     if (!this.finalAudio && !this.audioElement) {
       if (onFinished) onFinished();
@@ -599,14 +619,7 @@ class AkaiVisualizer {
 
   _playAckAudio(b64Audio, onFinished) {
     try {
-      const byteCharacters = atob(b64Audio);
-      const byteNumbers = new Array(byteCharacters.length);
-      for (let i = 0; i < byteCharacters.length; i++) {
-        byteNumbers[i] = byteCharacters.charCodeAt(i);
-      }
-      const byteArray = new Uint8Array(byteNumbers);
-      const blob = new Blob([byteArray], { type: 'audio/mp3' });
-      const objectUrl = URL.createObjectURL(blob);
+      const objectUrl = this._b64ToObjectUrl(b64Audio);
 
       if (this.ackGainNode && this.audioCtx) {
         this.ackGainNode.gain.setValueAtTime(1.0, this.audioCtx.currentTime);
@@ -651,14 +664,7 @@ class AkaiVisualizer {
 
   _playFinalAudio(b64Audio, onFinished, esperaRespuesta = false) {
     try {
-      const byteCharacters = atob(b64Audio);
-      const byteNumbers = new Array(byteCharacters.length);
-      for (let i = 0; i < byteCharacters.length; i++) {
-        byteNumbers[i] = byteCharacters.charCodeAt(i);
-      }
-      const byteArray = new Uint8Array(byteNumbers);
-      const blob = new Blob([byteArray], { type: 'audio/mp3' });
-      const objectUrl = URL.createObjectURL(blob);
+      const objectUrl = this._b64ToObjectUrl(b64Audio);
 
       const targetAudio = this.finalAudio || this.audioElement;
       if (this.finalGainNode && this.audioCtx) {
@@ -768,6 +774,7 @@ class AkaiVisualizer {
       !b64Audio ||
       this.isAckPlaying ||
       this.isFinalPlaying ||
+      this.isReplayPlaying ||
       this.duckingTimeout ||
       this.voiceVolume <= 0 ||
       this.state === 'LISTENING' ||
@@ -792,14 +799,7 @@ class AkaiVisualizer {
         this.previewReturnState = (this.state && this.state !== 'SPEAKING') ? this.state : 'WAITING';
       }
 
-      const byteCharacters = atob(b64Audio);
-      const byteNumbers = new Array(byteCharacters.length);
-      for (let i = 0; i < byteCharacters.length; i++) {
-        byteNumbers[i] = byteCharacters.charCodeAt(i);
-      }
-      const byteArray = new Uint8Array(byteNumbers);
-      const blob = new Blob([byteArray], { type: 'audio/mp3' });
-      const objectUrl = URL.createObjectURL(blob);
+      const objectUrl = this._b64ToObjectUrl(b64Audio);
 
       if (this.ackGainNode && this.audioCtx) {
         this.ackGainNode.gain.setValueAtTime(1.0, this.audioCtx.currentTime);
@@ -862,11 +862,145 @@ class AkaiVisualizer {
     }
   }
 
+  stopReplayAudio(restoreState = true) {
+    if (this._replayCleanup) {
+      const cleanup = this._replayCleanup;
+      this._replayCleanup = null;
+      cleanup(restoreState, false, true);
+      return;
+    }
+    const wasReplay = this.isReplayPlaying;
+    const targetAudio = this.finalAudio || this.audioElement;
+    if (wasReplay && targetAudio && !targetAudio.paused) {
+      try {
+        targetAudio.pause();
+        targetAudio.currentTime = 0;
+      } catch (_) {}
+    }
+    this.isReplayPlaying = false;
+    if (wasReplay && restoreState && !this.isAckPlaying && !this.isFinalPlaying && !this.duckingTimeout) {
+      const targetState = (this.replayReturnState && this.replayReturnState !== 'SPEAKING')
+        ? this.replayReturnState
+        : 'WAITING';
+      this.setState(targetState);
+    }
+  }
+
+  playReplayAudio(b64Audio, onFinished) {
+    if (
+      !b64Audio ||
+      this.isAckPlaying ||
+      this.isFinalPlaying ||
+      this.duckingTimeout
+    ) {
+      if (typeof onFinished === 'function') onFinished(false);
+      return false;
+    }
+
+    this.initAudio();
+    const targetAudio = this.finalAudio || this.audioElement;
+    if (!targetAudio) {
+      if (typeof onFinished === 'function') onFinished(false);
+      return false;
+    }
+
+    try {
+      if (this.audioCtx && this.audioCtx.state === 'suspended') {
+        this.audioCtx.resume().catch(() => {});
+      }
+
+      const baseState = this.isPreviewPlaying ? this.previewReturnState : this.state;
+      if (this.isPreviewPlaying || this._previewCleanup) {
+        this.stopPreviewAudio(false);
+      }
+      if (this.isReplayPlaying || this._replayCleanup) {
+        this.stopReplayAudio(false);
+      } else {
+        this.replayReturnState = (baseState && baseState !== 'SPEAKING') ? baseState : 'WAITING';
+      }
+
+      const objectUrl = this._b64ToObjectUrl(b64Audio);
+
+      if (this.finalGainNode && this.audioCtx) {
+        this.finalGainNode.gain.setValueAtTime(1.0, this.audioCtx.currentTime);
+      }
+
+      targetAudio.src = objectUrl;
+      this.isReplayPlaying = true;
+
+      let cleaned = false;
+      const cleanup = (restoreState = true, notify = false, ok = true) => {
+        if (cleaned) return;
+        cleaned = true;
+        if (this._replayCleanup === cleanup) {
+          this._replayCleanup = null;
+        }
+        this.isReplayPlaying = false;
+        targetAudio.removeEventListener('ended', onEnded);
+        targetAudio.removeEventListener('error', onError);
+        if (!targetAudio.paused) {
+          try {
+            targetAudio.pause();
+            targetAudio.currentTime = 0;
+          } catch (_) {}
+        }
+        try {
+          URL.revokeObjectURL(objectUrl);
+        } catch (_) {}
+        if (restoreState && !this.isAckPlaying && !this.isFinalPlaying && !this.duckingTimeout) {
+          const targetState = (this.replayReturnState && this.replayReturnState !== 'SPEAKING')
+            ? this.replayReturnState
+            : 'WAITING';
+          this.setState(targetState);
+        }
+        if (notify && typeof onFinished === 'function') {
+          onFinished(ok);
+        }
+      };
+
+      const onEnded = () => cleanup(true, true, true);
+      const onError = (err) => {
+        console.warn('[AkaiVisualizer] Error reproduciendo replay:', err);
+        cleanup(true, true, false);
+      };
+
+      this._replayCleanup = cleanup;
+      targetAudio.addEventListener('ended', onEnded);
+      targetAudio.addEventListener('error', onError);
+
+      this.setState('SPEAKING', { espera_respuesta: false });
+      const playPromise = targetAudio.play();
+      if (playPromise !== undefined) {
+        playPromise.catch(err => {
+          console.warn('[AkaiVisualizer] Replay play() fue rechazado:', err);
+          cleanup(true, true, false);
+        });
+      }
+      return true;
+    } catch (e) {
+      console.warn('[AkaiVisualizer] Error decodificando audio de replay:', e);
+      this.isReplayPlaying = false;
+      if (!this.isAckPlaying && !this.isFinalPlaying && !this.duckingTimeout) {
+        const targetState = (this.replayReturnState && this.replayReturnState !== 'SPEAKING')
+          ? this.replayReturnState
+          : 'WAITING';
+        this.setState(targetState);
+      }
+      if (typeof onFinished === 'function') onFinished(false);
+      return false;
+    }
+  }
+
   stopVoice() {
     if (this.isPreviewPlaying || this._previewCleanup) {
       this.stopPreviewAudio(false);
     }
     this.isPreviewPlaying = false;
+
+    if (this.isReplayPlaying || this._replayCleanup) {
+      this.stopReplayAudio(false);
+    }
+    this.isReplayPlaying = false;
 
     if (this.duckingTimeout) {
       clearTimeout(this.duckingTimeout);

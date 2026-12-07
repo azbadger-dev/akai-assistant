@@ -255,7 +255,7 @@ Este documento contiene la visión arquitectónica a mediano y largo plazo para 
 
 ---
 
-## 8. `[ ]` Repetición Instantánea del Último Audio de Akai (Botón *Replay* con Caché Volátil de Última Locución)
+## 8. `[x]` Repetición Instantánea del Último Audio de Akai (Botón *Replay* con Caché Volátil de Última Locución) — ✅ *Spec 025 Implementada y Certificada (`15/15 PASA`)*
 
 > **Visión y Objetivo:** Incorporar dentro del panel modular del engranaje (**Sección 4**) un botón estilizado para **re-escuchar al instante la última locución hablada por Akai**, ideal cuando el usuario se ausentó unos segundos o no alcanzó a escuchar lo que dijo, evitando tener que invocar de nuevo la Wake Word o pedirle a Gemini que repita el mensaje.
 

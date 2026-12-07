@@ -22,6 +22,11 @@
   let isDraggingVoiceSlider = false;
   let cachedPreviewAudioB64 = null;
   let wheelCommitTimer = null;
+  let lastSpokenAudioB64 = null;
+  let isReplayPlaying = false;
+  let replaySessionToken = 0;
+  let replayTransitionInFlight = false;
+  let lastReplayClickAt = 0;
 
   function getSettingsButton() {
     return document.getElementById('btn-settings-dock');
@@ -219,6 +224,187 @@
     if (profileEl) {
       profileEl.textContent = profileLabelOverride || (isDeepFocusActive ? 'Avanzado · Neon' : 'Base · Hydrogen');
     }
+    refreshReplayButtonUI();
+  }
+
+  function isAkaiBusyForReplay() {
+    if (isCollapsing) {
+      return true;
+    }
+    const viz = getVisualizer();
+    if (viz && (
+      viz.isAckPlaying ||
+      viz.isFinalPlaying ||
+      viz.duckingTimeout ||
+      viz.state === 'LISTENING' ||
+      viz.state === 'THINKING' ||
+      (viz.state === 'SPEAKING' && !viz.isPreviewPlaying && !viz.isReplayPlaying)
+    )) {
+      return true;
+    }
+    if (
+      currentSettingsStatusKey === 'LISTENING' ||
+      currentSettingsStatusKey === 'THINKING' ||
+      currentSettingsStatusKey === 'REASONING_HIGH' ||
+      (currentSettingsStatusKey === 'SPEAKING' && !isReplayPlaying && !(viz && (viz.isPreviewPlaying || viz.isReplayPlaying)))
+    ) {
+      return true;
+    }
+    if (
+      desiredVizState === 'LISTENING' ||
+      desiredVizState === 'THINKING' ||
+      (desiredVizState === 'SPEAKING' && !isReplayPlaying && !(viz && (viz.isPreviewPlaying || viz.isReplayPlaying)))
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  function refreshReplayButtonUI() {
+    const btn = document.getElementById('btn-voice-replay');
+    const badge = document.getElementById('voice-replay-badge');
+    if (!btn) {
+      return;
+    }
+
+    btn.classList.remove('is-empty', 'is-ready', 'is-playing', 'is-busy');
+
+    if (isReplayPlaying) {
+      btn.classList.add('is-playing');
+      btn.disabled = false;
+      btn.setAttribute('aria-pressed', 'true');
+      btn.title = 'Detener repetición del audio actual';
+      if (badge) badge.textContent = 'Detener';
+      return;
+    }
+
+    if (!lastSpokenAudioB64) {
+      btn.classList.add('is-empty');
+      btn.disabled = true;
+      btn.setAttribute('aria-pressed', 'false');
+      btn.title = 'Sin locución reciente para repetir';
+      if (badge) badge.textContent = 'Sin audio';
+      return;
+    }
+
+    if (isAkaiBusyForReplay()) {
+      btn.classList.add('is-busy');
+      btn.disabled = true;
+      btn.setAttribute('aria-pressed', 'false');
+      btn.title = 'Disponible cuando Akai termine su tarea actual';
+      if (badge) badge.textContent = 'Ocupado';
+      return;
+    }
+
+    btn.classList.add('is-ready');
+    btn.disabled = false;
+    btn.setAttribute('aria-pressed', 'false');
+    btn.title = 'Repetir la última respuesta hablada de Akai';
+    if (badge) badge.textContent = 'Listo';
+  }
+
+  function stopReplayPlayback(options = {}) {
+    const restoreVisual = options.restoreVisual !== false;
+    const notifyBackend = options.notifyBackend !== false;
+    const wasReplay = isReplayPlaying;
+    isReplayPlaying = false;
+    replaySessionToken += 1;
+
+    const viz = getVisualizer();
+    if (viz && (viz.isReplayPlaying || viz._replayCleanup) && typeof viz.stopReplayAudio === 'function') {
+      viz.stopReplayAudio(restoreVisual);
+    }
+
+    if (restoreVisual) {
+      desiredVizState = 'WAITING';
+      applyVizState('WAITING');
+      syncSettingsStatusIndicator('WAITING', 'En espera');
+    }
+
+    if (notifyBackend && wasReplay && window.pywebview && window.pywebview.api && window.pywebview.api.set_replay_state) {
+      try {
+        window.pywebview.api.set_replay_state(false);
+      } catch (_) {}
+    }
+
+    refreshReplayButtonUI();
+  }
+
+  async function startReplayPlayback() {
+    if (replayTransitionInFlight || isReplayPlaying || !lastSpokenAudioB64 || isAkaiBusyForReplay()) {
+      return;
+    }
+    const audioToPlay = lastSpokenAudioB64;
+    const token = ++replaySessionToken;
+    replayTransitionInFlight = true;
+
+    try {
+      // RF-8: Auto-reactivación desde Mute (0%)
+      if (currentVoiceVolume <= 0) {
+        const restoreVol = (hasAudibleVoiceHistory && lastAudibleVoiceVolume > 0)
+          ? lastAudibleVoiceVolume
+          : 0.20;
+        hasUserAdjustedVolume = true;
+        isDraggingVoiceSlider = false;
+        if (wheelCommitTimer) {
+          clearTimeout(wheelCommitTimer);
+          wheelCommitTimer = null;
+        }
+        await commitVoiceVolume(restoreVol, false);
+      }
+
+      if (token !== replaySessionToken || isReplayPlaying || isAkaiBusyForReplay()) {
+        return;
+      }
+
+      let backendLocked = false;
+      if (window.pywebview && window.pywebview.api && window.pywebview.api.set_replay_state) {
+        try {
+          const res = await window.pywebview.api.set_replay_state(true);
+          if (res && res.ok === false) {
+            return;
+          }
+          backendLocked = true;
+        } catch (_) {}
+      }
+
+      if (token !== replaySessionToken || isReplayPlaying || isAkaiBusyForReplay()) {
+        if (backendLocked && window.pywebview && window.pywebview.api && window.pywebview.api.set_replay_state) {
+          try {
+            window.pywebview.api.set_replay_state(false);
+          } catch (_) {}
+        }
+        return;
+      }
+
+      const viz = getVisualizer();
+      if (!viz || typeof viz.playReplayAudio !== 'function') {
+        if (backendLocked && window.pywebview && window.pywebview.api && window.pywebview.api.set_replay_state) {
+          try {
+            window.pywebview.api.set_replay_state(false);
+          } catch (_) {}
+        }
+        return;
+      }
+
+      isReplayPlaying = true;
+      desiredVizState = 'SPEAKING';
+      syncSettingsStatusIndicator('SPEAKING', 'Hablando...');
+
+      const started = viz.playReplayAudio(audioToPlay, function() {
+        if (token !== replaySessionToken || !isReplayPlaying) {
+          return;
+        }
+        stopReplayPlayback({ restoreVisual: true, notifyBackend: true });
+      });
+
+      if (!started && isReplayPlaying) {
+        stopReplayPlayback({ restoreVisual: true, notifyBackend: true });
+      }
+    } finally {
+      replayTransitionInFlight = false;
+      refreshReplayButtonUI();
+    }
   }
 
   function applySettingsOpenState(openState) {
@@ -265,6 +451,9 @@
     applySettingsOpenState(!!state.open);
     if (typeof state.voice_volume === 'number' && !isDraggingVoiceSlider) {
       applyLocalVoiceVolume(state.voice_volume);
+    }
+    if (typeof state.replay_active === 'boolean' && !state.replay_active && isReplayPlaying && !replayTransitionInFlight) {
+      isReplayPlaying = false;
     }
     syncSettingsStatusIndicator(
       state.engine_status || currentSettingsStatusKey,
@@ -349,6 +538,7 @@
     if (viz) {
       viz.setState(state, options);
     }
+    refreshReplayButtonUI();
   }
 
   // Notificación cuando el módulo visualizador 3D esté listo
@@ -365,6 +555,7 @@
     if (desiredVizState && desiredVizState !== 'STANDBY') {
       viz.setState(desiredVizState, desiredVizOptions);
     }
+    refreshReplayButtonUI();
   };
 
   // Control del Modo de Razonamiento Extendido (Deep Focus) (Spec 014)
@@ -633,6 +824,26 @@
   // Reproducir Voz Sintetizada de Akai y alimentar el visualizador (Dual-Track: ack o final)
   window.playAkaiVoice = function(b64Audio, textoOrbe = '', moduloIzquierdo = null, esperaRespuesta = false, audioType = 'final') {
     const isAck = (audioType === 'ack');
+    const isSubstantiveAudio = (
+      typeof b64Audio === 'string' &&
+      b64Audio.length > 0 &&
+      (audioType === 'final' || audioType === 'startup' || audioType === 'onboarding')
+    );
+
+    if (isReplayPlaying) {
+      isReplayPlaying = false;
+      replaySessionToken += 1;
+      const currentViz = getVisualizer();
+      if (currentViz && typeof currentViz.stopReplayAudio === 'function') {
+        currentViz.stopReplayAudio(false);
+      }
+    } else {
+      replaySessionToken += 1;
+    }
+
+    if (isSubstantiveAudio) {
+      lastSpokenAudioB64 = b64Audio;
+    }
 
     const title = getStatusTitle();
     if (title) {
@@ -738,10 +949,15 @@
         }
       }
     }
+    refreshReplayButtonUI();
   };
 
   // Detener audio (Barge-In) blindado en ambos canales
   window.stopAkaiVoice = function() {
+    const wasReplay = isReplayPlaying;
+    isReplayPlaying = false;
+    replaySessionToken += 1;
+
     const viz = getVisualizer();
     if (viz) {
       viz.stopVoice();
@@ -755,6 +971,15 @@
         } catch (_) {}
       }
     });
+    if (wasReplay) {
+      if (desiredVizState === 'SPEAKING') {
+        desiredVizState = 'WAITING';
+      }
+      if (currentSettingsStatusKey === 'SPEAKING') {
+        syncSettingsStatusIndicator('WAITING', 'En espera');
+      }
+    }
+    refreshReplayButtonUI();
   };
 
   // Animación de Emergencia desde la barra de tareas
@@ -834,6 +1059,7 @@
     syncSettingsStatusIndicator(currentSettingsStatusKey, currentSettingsStatusLabel);
     renderVoiceVolumeUI(currentVoiceVolume);
     syncVoiceVolumeFromBackend();
+    refreshReplayButtonUI();
 
     const btnSettingsDock = getSettingsButton();
     if (btnSettingsDock) {
@@ -940,6 +1166,23 @@
           commitVoiceVolume(nextVol, true);
         }, 180);
       }, { passive: false });
+    }
+
+    const btnVoiceReplay = document.getElementById('btn-voice-replay');
+    if (btnVoiceReplay) {
+      btnVoiceReplay.addEventListener('click', function(e) {
+        e.stopPropagation();
+        const now = Date.now();
+        if (now - lastReplayClickAt < 100 || replayTransitionInFlight) {
+          return;
+        }
+        lastReplayClickAt = now;
+        if (isReplayPlaying) {
+          stopReplayPlayback({ restoreVisual: true, notifyBackend: true });
+        } else {
+          startReplayPlayback();
+        }
+      });
     }
 
     const btnExpand = document.getElementById('btn-expand-dock');

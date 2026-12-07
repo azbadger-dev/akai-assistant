@@ -92,10 +92,19 @@
             <input id="voice-volume-slider" type="range" min="0" max="100" step="1" value="100" aria-label="Volumen de voz de Akai" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
             <span id="voice-volume-percent" aria-live="polite">100%</span>
           </div>
-          <div id="slot-voice-replay" class="settings-future-card" aria-disabled="true">
-            <span class="settings-future-title">Repetir audio</span>
-            <span class="settings-future-badge">Próximamente</span>
-          </div>
+          <button id="btn-voice-replay" class="settings-slot-btn settings-replay-btn is-empty" type="button" disabled aria-pressed="false" title="Sin locución reciente para repetir">
+            <span class="settings-slot-left">
+              <svg class="icon-replay" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="1 4 1 10 7 10"></polyline>
+                <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+              </svg>
+              <svg class="icon-replay-stop" width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="5" y="5" width="14" height="14" rx="2.5"></rect>
+              </svg>
+              <span class="settings-slot-title">Repetir audio</span>
+            </span>
+            <span id="voice-replay-badge" class="settings-slot-action">Sin audio</span>
+          </button>
         </div>
       </div>
 

@@ -798,6 +798,134 @@ html, body {
   color: rgba(255, 122, 138, 0.9);
 }
 
+/* Ranura activa Repetir audio (Spec 025) — 1 sola fila de exactamente 26 px de alto */
+.settings-replay-btn {
+  height: 26px;
+  min-height: 26px;
+  max-height: 26px;
+}
+
+.settings-replay-btn .icon-replay-stop {
+  display: none;
+}
+
+.settings-replay-btn.is-empty {
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  color: rgba(229, 228, 226, 0.56);
+  cursor: default;
+  box-shadow: none;
+}
+
+.settings-replay-btn.is-empty .settings-slot-left svg {
+  color: rgba(229, 228, 226, 0.45);
+}
+
+.settings-replay-btn.is-empty .settings-slot-action {
+  color: rgba(229, 228, 226, 0.48);
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+.settings-replay-btn.is-busy {
+  background: rgba(22, 10, 14, 0.52);
+  border-color: rgba(255, 60, 60, 0.22);
+  color: rgba(229, 228, 226, 0.58);
+  opacity: 0.72;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.settings-replay-btn.is-busy .settings-slot-left svg {
+  color: rgba(255, 110, 110, 0.58);
+}
+
+.settings-replay-btn.is-busy .settings-slot-action {
+  color: rgba(255, 165, 165, 0.65);
+  background: rgba(214, 11, 11, 0.12);
+  border-color: rgba(255, 70, 70, 0.22);
+}
+
+.settings-replay-btn:disabled:hover,
+.settings-replay-btn:disabled:active {
+  transform: none;
+  box-shadow: none;
+}
+
+.settings-replay-btn.is-empty:hover {
+  background: rgba(255, 255, 255, 0.025);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: rgba(229, 228, 226, 0.56);
+}
+
+.settings-replay-btn.is-empty:hover .settings-slot-left svg {
+  color: rgba(229, 228, 226, 0.45);
+}
+
+.settings-replay-btn.is-empty:hover .settings-slot-action {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.09);
+  color: rgba(229, 228, 226, 0.48);
+}
+
+.settings-replay-btn.is-busy:hover {
+  background: rgba(22, 10, 14, 0.52);
+  border-color: rgba(255, 60, 60, 0.22);
+  color: rgba(229, 228, 226, 0.58);
+}
+
+.settings-replay-btn.is-busy:hover .settings-slot-left svg {
+  color: rgba(255, 110, 110, 0.58);
+}
+
+.settings-replay-btn.is-busy:hover .settings-slot-action {
+  background: rgba(214, 11, 11, 0.12);
+  border-color: rgba(255, 70, 70, 0.22);
+  color: rgba(255, 165, 165, 0.65);
+}
+
+.settings-replay-btn.is-playing {
+  background: rgba(214, 11, 11, 0.28);
+  border-color: #D60B0B;
+  color: #FFFFFF;
+  box-shadow: 0 0 10px rgba(214, 11, 11, 0.38);
+  animation: replayPulse 1.6s ease-in-out infinite;
+}
+
+.settings-replay-btn.is-playing:hover {
+  background: rgba(214, 11, 11, 0.48);
+  border-color: rgba(255, 95, 95, 0.85);
+  box-shadow: 0 0 12px rgba(214, 11, 11, 0.52);
+}
+
+.settings-replay-btn.is-playing .icon-replay {
+  display: none;
+}
+
+.settings-replay-btn.is-playing .icon-replay-stop {
+  display: block;
+  color: #FF8A96;
+}
+
+.settings-replay-btn.is-playing:hover .icon-replay-stop {
+  color: #FFFFFF;
+}
+
+.settings-replay-btn.is-playing .settings-slot-action {
+  background: rgba(214, 11, 11, 0.52);
+  border-color: rgba(255, 110, 110, 0.72);
+  color: #FFFFFF;
+}
+
+@keyframes replayPulse {
+  0%, 100% {
+    box-shadow: 0 0 8px rgba(214, 11, 11, 0.30);
+  }
+  50% {
+    box-shadow: 0 0 13px rgba(214, 11, 11, 0.55);
+  }
+}
+
 /* Fila Superior: Visualizador 3D (210 × 210 px) */
 #visualizer-module {
   width: 210px;

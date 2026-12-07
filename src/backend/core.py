@@ -898,6 +898,7 @@ console_active_tab: str = "all"
 is_settings_open: bool = False
 current_engine_status: str = "STANDBY"
 current_voice_volume: float = 1.0
+is_replay_playing: bool = False
 _voice_volume_lock = threading.Lock()
 _dock_geometry_lock = threading.Lock()
 current_left_module_html = None
@@ -1704,6 +1705,7 @@ class AkaiApi:
             "is_fallback": bool(is_audio_fallback),
             "fallback_reason": audio_fallback_reason or "",
             "voice_volume": current_voice_volume,
+            "replay_active": bool(is_replay_playing),
         }
 
     def get_voice_volume(self) -> float:
@@ -1748,6 +1750,41 @@ class AkaiApi:
         except Exception as exc:
             logging.warning(f"[AudioVolume] Error obteniendo muestra de volumen en RAM: {exc}")
         return {"ok": False, "audio": "", "text": ""}
+
+    def set_replay_state(self, active: bool) -> Dict[str, Any]:
+        """Coordina el candado Wake Word, estado operativo y bandeja durante el Replay local (Spec 025)."""
+        global is_replay_playing, current_engine_status
+        target_active = bool(active)
+        if target_active:
+            if (
+                is_standby
+                or ack_audio_playing
+                or current_engine_status in ("LISTENING", "THINKING", "REASONING_HIGH")
+                or (current_engine_status == "SPEAKING" and not is_replay_playing)
+            ):
+                return {"ok": False, "reason": "busy", "replay_active": bool(is_replay_playing)}
+            is_replay_playing = True
+            current_engine_status = "SPEAKING"
+            if audio_engine_instance:
+                audio_engine_instance.is_processing_locked = True
+            if tray_manager_instance:
+                tray_manager_instance.update_status("SPEAKING")
+            return {"ok": True, "replay_active": True}
+
+        was_replay = is_replay_playing
+        is_replay_playing = False
+        if was_replay:
+            if audio_engine_instance:
+                audio_engine_instance.is_processing_locked = False
+            if current_engine_status == "SPEAKING":
+                current_engine_status = (
+                    "STANDBY"
+                    if is_standby
+                    else ("FALLBACK" if is_audio_fallback else "WAITING")
+                )
+            if tray_manager_instance:
+                tray_manager_instance.update_status("STANDBY" if is_standby else "LISTENING")
+        return {"ok": True, "replay_active": False}
 
     def open_logs_folder(self) -> bool:
         """Abre la carpeta de registros (logs/) en el Explorador de Windows de forma silenciosa."""
@@ -1942,7 +1979,8 @@ class AkaiApi:
     def on_tts_finished(self, audio_type: str = "final"):
         """Notificación de fin de locución emitida por el frontend (RF-8, RF-9, RF-10, RNF-4)."""
         global last_espera_respuesta, ack_audio_playing, ack_finished_event
-        global current_reasoning_mode, awaiting_reasoning_confirmation, current_engine_status
+        global current_reasoning_mode, awaiting_reasoning_confirmation, current_engine_status, is_replay_playing
+        is_replay_playing = False
         print(f"[Backend] Locución TTS culminada. Tipo: '{audio_type}'. Espera respuesta: {last_espera_respuesta} | Modo: {current_reasoning_mode}")
         if audio_type == "ack":
             ack_audio_playing = False
@@ -2053,7 +2091,7 @@ class AkaiApi:
     def request_standby(self):
         """Solicita el paso inmediato a Standby desde la UI (ej. botón de cierre 'X')."""
         global _drag_cancelled, is_minimized, is_standby, is_settings_open, expanded_window_mode, current_engine_status
-        global global_interaction_id, ack_audio_playing
+        global global_interaction_id, ack_audio_playing, is_replay_playing
         print("[Backend] Solicitud de Standby manual recibida desde UI.")
         logging.info("Solicitud de Standby manual recibida desde UI.")
 
@@ -2069,6 +2107,7 @@ class AkaiApi:
         live_console_buffer.set_ui_active(False)
         current_engine_status = "STANDBY"
         ack_audio_playing = False
+        is_replay_playing = False
 
         global current_reasoning_mode, awaiting_reasoning_confirmation, awaiting_shutdown_confirmation, pending_fast_path_intent
         current_reasoning_mode = "LOW"
@@ -2114,7 +2153,7 @@ class AkaiApi:
     def standby_completed(self):
         """Notificación de que la animación de colapso a la barra de tareas concluyó."""
         global is_standby, is_expanded_open, is_settings_open, expanded_window_mode, current_engine_status
-        global global_interaction_id, ack_audio_playing
+        global global_interaction_id, ack_audio_playing, is_replay_playing
         global pending_fast_path_intent, awaiting_shutdown_confirmation
         print("[Backend] Dock contraído a la barra de tareas. Pasando a Standby.")
         logging.info("Dock contraído a la barra de tareas. Pasando a Standby.")
@@ -2129,6 +2168,7 @@ class AkaiApi:
         live_console_buffer.set_ui_active(False)
         current_engine_status = "STANDBY"
         ack_audio_playing = False
+        is_replay_playing = False
         pending_fast_path_intent = None
         awaiting_shutdown_confirmation = False
 
@@ -2160,7 +2200,7 @@ class AkaiApi:
 # MANEJADORES DE CICLO DE VIDA Y EVENTOS DE VOZ
 # ==============================================================================
 def on_wake_word_detected() -> bool:
-    global global_interaction_id, is_standby, is_settings_open, current_engine_status, ack_audio_playing, ack_finished_event
+    global global_interaction_id, is_standby, is_settings_open, current_engine_status, ack_audio_playing, ack_finished_event, is_replay_playing
     if onboarding_pending or _onboarding_in_progress:
         print("[Backend] Wake Word interceptado con onboarding pendiente -> Iniciando presentación de bienvenida...")
         if not _onboarding_in_progress:
@@ -2169,6 +2209,7 @@ def on_wake_word_detected() -> bool:
 
     global_interaction_id += 1
     ack_audio_playing = False
+    is_replay_playing = False
     current_engine_status = "LISTENING"
     if ack_finished_event and backend_async_loop.loop.is_running():
         backend_async_loop.loop.call_soon_threadsafe(ack_finished_event.set)
@@ -2465,7 +2506,7 @@ def _dispatch_quota_cooldown_response(
 
 def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngine):
     global global_interaction_id, current_left_module_html, last_espera_respuesta, _drag_cancelled
-    global ack_audio_playing, ack_finished_event, instant_ack_speaker
+    global ack_audio_playing, ack_finished_event, instant_ack_speaker, is_replay_playing
     global current_reasoning_mode, awaiting_reasoning_confirmation, awaiting_shutdown_confirmation, current_command_task
     global fast_path_router, cached_acks_manager, pending_fast_path_intent, is_settings_open, expanded_window_mode, current_engine_status
 
@@ -2476,6 +2517,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
     global_interaction_id += 1
     current_id = global_interaction_id
     ack_audio_playing = False
+    is_replay_playing = False
 
     print(f"[Backend] Comando recibido (#{current_id}): '{texto}'")
 
