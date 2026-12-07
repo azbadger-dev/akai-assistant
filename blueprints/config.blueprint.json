@@ -3,6 +3,8 @@
   "onboarding_completed": false,
   "voice_volume": 1.0,
   "max_dictation_segments": 15,
+  "mic_in_use_lock_enabled": true,
+  "mic_in_use_lock_exclusions": [],
   "ui": {
     "spatial_memory": {
       "expanded_window": {

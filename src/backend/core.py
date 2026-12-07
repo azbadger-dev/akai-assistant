@@ -44,7 +44,7 @@ import threading
 import time
 import sys
 import unicodedata
-from typing import Any, Dict, List, Tuple, Optional
+from typing import Any, Dict, List, Set, Tuple, Optional
 import uuid
 import webview
 
@@ -207,17 +207,17 @@ def get_window_scale(window) -> float:
 DOCK_BASE_WIDTH_RIGHT = 242
 DOCK_BASE_WIDTH_SPLIT = 514
 DOCK_BASE_HEIGHT = 339
-DOCK_SETTINGS_PANEL_HEIGHT = 196
+DOCK_SETTINGS_PANEL_HEIGHT = 212
 DOCK_SETTINGS_GAP = 12
-DOCK_SETTINGS_EXTRA_HEIGHT = DOCK_SETTINGS_PANEL_HEIGHT + DOCK_SETTINGS_GAP  # 208
+DOCK_SETTINGS_EXTRA_HEIGHT = DOCK_SETTINGS_PANEL_HEIGHT + DOCK_SETTINGS_GAP  # 224
 
 
 def get_dock_physical_geometry(has_left_module: bool = False, scale: float = 1.0, settings_open: bool = False):
     """
     Calcula la posición y dimensiones FÍSICAS exactas del contenedor del Dock Compacto
     sobre el reloj de Windows.
-    - Modo solo columna derecha: 242x339 px lógicos (242x547 con panel modular abierto).
-    - Modo previsualizador activo: 514x339 px lógicos (514x547 con panel modular abierto).
+    - Modo solo columna derecha: 242x339 px lógicos (242x563 con panel modular abierto).
+    - Modo previsualizador activo: 514x339 px lógicos (514x563 con panel modular abierto).
     Expande exclusivamente hacia arriba manteniendo fijo el borde inferior y acotando contra rcWork.top.
     """
     left, top, right, bottom = get_work_area()
@@ -546,8 +546,8 @@ def set_dock_geometry_mode(has_left_module: bool):
     si el previsualizador izquierdo está visible o solo la columna derecha, y si el
     panel modular de configuración está desplegado.
     - Modo Mini: 120x120 px lógicos (con 16px de padding para sombra perimetral).
-    - Modo normal solo columna derecha: 242x339 px lógicos (242x547 con panel abierto).
-    - Modo previsualizador activo: 514x339 px lógicos (514x547 con panel abierto).
+    - Modo normal solo columna derecha: 242x339 px lógicos (242x563 con panel abierto).
+    - Modo previsualizador activo: 514x339 px lógicos (514x563 con panel abierto).
     """
     if not dock_window:
         return
@@ -899,15 +899,32 @@ is_settings_open: bool = False
 current_engine_status: str = "STANDBY"
 current_voice_volume: float = 1.0
 is_replay_playing: bool = False
+current_mic_lock_enabled: bool = True
+current_mic_lock_exclusions: List[str] = []
+is_mic_in_use_locked: bool = False
+mic_lock_app_name: str = ""
 _voice_volume_lock = threading.Lock()
+_mic_lock_config_lock = threading.Lock()
 _dock_geometry_lock = threading.Lock()
 current_left_module_html = None
 last_espera_respuesta = False
 
 
-def _format_engine_status_label(status: str, fallback_active: bool = False) -> str:
+def _format_engine_status_label(
+    status: str,
+    fallback_active: bool = False,
+    mic_locked: bool = False,
+    mic_app: str = "",
+) -> str:
     """Traduce el estado operativo del núcleo a una etiqueta compacta legible en el panel modular."""
     norm = (status or "STANDBY").upper()
+    if mic_locked and norm in ("STANDBY", "WAITING", "FALLBACK"):
+        clean_app = (mic_app or "").strip()
+        if clean_app:
+            if len(clean_app) > 18:
+                clean_app = clean_app[:17].rstrip() + "…"
+            return f"Pausado · {clean_app}"
+        return "Pausado (micrófono en uso)"
     if fallback_active and norm in ("STANDBY", "WAITING", "FALLBACK"):
         return "Modo contingencia [Alexa]"
     labels = {
@@ -920,6 +937,80 @@ def _format_engine_status_label(status: str, fallback_active: bool = False) -> s
         "FALLBACK": "Modo contingencia [Alexa]",
     }
     return labels.get(norm, "En espera")
+
+
+def sanitize_mic_in_use_lock_enabled(raw_value: Any) -> bool:
+    """Valida mic_in_use_lock_enabled como booleano estricto (default True)."""
+    if isinstance(raw_value, bool):
+        return raw_value
+    logging.warning(f"[MicLock] Valor inválido para mic_in_use_lock_enabled ({raw_value!r}); usando True por defecto.")
+    return True
+
+
+def sanitize_mic_in_use_lock_exclusions(raw_value: Any) -> List[str]:
+    """Valida mic_in_use_lock_exclusions como lista de cadenas limpias sin duplicados."""
+    if not isinstance(raw_value, list):
+        if raw_value is not None:
+            logging.warning(f"[MicLock] Valor inválido para mic_in_use_lock_exclusions ({raw_value!r}); usando [] por defecto.")
+        return []
+    cleaned: List[str] = []
+    seen: Set[str] = set()
+    for item in raw_value:
+        if isinstance(item, str):
+            trimmed = item.strip()
+            if trimmed and trimmed.lower() not in seen:
+                seen.add(trimmed.lower())
+                cleaned.append(trimmed)
+    return cleaned
+
+
+def _push_mic_lock_state_to_ui() -> None:
+    """Sincroniza el estado visual de Mic-In-Use Lock con el Dock PyWebView."""
+    if not dock_window:
+        return
+    try:
+        js = (
+            "if(typeof window.setMicInUseLockState === 'function') "
+            f"window.setMicInUseLockState({json.dumps(bool(current_mic_lock_enabled))}, "
+            f"{json.dumps(bool(is_mic_in_use_locked))}, "
+            f"{json.dumps(str(mic_lock_app_name or ''))});"
+        )
+        dock_window.evaluate_js(js)
+    except Exception as exc:
+        logging.debug(f"[MicLock] Error sincronizando UI del Dock: {exc}")
+
+
+def _sync_idle_tray_and_mic_lock_status() -> None:
+    """Actualiza el tooltip del System Tray cuando Akai está en reposo/espera, respetando el candado de micrófono."""
+    if not tray_manager_instance:
+        return
+    if current_engine_status not in ("STANDBY", "WAITING", "FALLBACK"):
+        return
+    if is_mic_in_use_locked:
+        tray_manager_instance.update_status("Pausado (micrófono en uso)")
+    elif is_minimized and not is_standby:
+        tray_manager_instance.update_status("MINI_MODE")
+    else:
+        tray_manager_instance.update_status("STANDBY" if is_standby else "LISTENING")
+
+
+def on_mic_in_use_lock_changed(locked: bool, app_name: str) -> None:
+    """Callback invocado por AudioEngine cuando el micrófono entra o sale de pausa automática."""
+    global is_mic_in_use_locked, mic_lock_app_name
+    clean_locked = bool(locked)
+    clean_app = (app_name or "").strip() if clean_locked else ""
+    changed = (is_mic_in_use_locked != clean_locked) or (mic_lock_app_name != clean_app)
+    is_mic_in_use_locked = clean_locked
+    mic_lock_app_name = clean_app
+    if changed:
+        if clean_locked:
+            msg = f"[MicLock] Escucha pasiva pausada (micrófono en uso por '{clean_app or 'otra aplicación'}')."
+        else:
+            msg = "[MicLock] Micrófono libre; escucha pasiva reanudada."
+        print(msg)
+        logging.info(msg)
+    _sync_idle_tray_and_mic_lock_status()
+    _push_mic_lock_state_to_ui()
 
 
 def sanitize_voice_volume(raw_value: Any, apply_startup_floor: bool = False) -> float:
@@ -1756,12 +1847,57 @@ class AkaiApi:
             "reasoning_mode": current_reasoning_mode,
             "profile_label": "Avanzado · Neon" if current_reasoning_mode == "HIGH" else "Base · Hydrogen",
             "engine_status": current_engine_status,
-            "status_label": _format_engine_status_label(current_engine_status, is_audio_fallback),
+            "status_label": _format_engine_status_label(
+                current_engine_status,
+                is_audio_fallback,
+                is_mic_in_use_locked,
+                mic_lock_app_name,
+            ),
             "is_fallback": bool(is_audio_fallback),
             "fallback_reason": audio_fallback_reason or "",
             "voice_volume": current_voice_volume,
             "replay_active": bool(is_replay_playing),
+            "mic_lock_enabled": bool(current_mic_lock_enabled),
+            "mic_lock_active": bool(is_mic_in_use_locked),
+            "mic_lock_app": str(mic_lock_app_name or ""),
         }
+
+    def set_mic_in_use_lock_enabled(self, enabled: Any) -> Dict[str, Any]:
+        """Activa o desactiva en caliente la auto-pausa del micrófono y persiste atómicamente en config.json."""
+        global current_mic_lock_enabled, is_mic_in_use_locked, mic_lock_app_name
+        if isinstance(enabled, bool):
+            sanitized = enabled
+        elif isinstance(enabled, (int, float)) and not isinstance(enabled, bool):
+            sanitized = bool(enabled)
+        elif isinstance(enabled, str):
+            low = enabled.strip().lower()
+            sanitized = low not in ("false", "0", "no", "off", "")
+        else:
+            sanitized = bool(enabled)
+
+        repo_root = os.path.normpath(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
+        persisted = False
+        with _mic_lock_config_lock:
+            current_mic_lock_enabled = sanitized
+            try:
+                update_config_atomic({"mic_in_use_lock_enabled": sanitized}, repo_root=repo_root)
+                persisted = True
+            except Exception as exc:
+                logging.warning(f"[MicLock] Error persistiendo mic_in_use_lock_enabled={sanitized} en config.json: {exc}")
+
+        if audio_engine_instance:
+            audio_engine_instance.set_mic_in_use_lock_enabled(sanitized)
+        if not sanitized and is_mic_in_use_locked:
+            is_mic_in_use_locked = False
+            mic_lock_app_name = ""
+
+        _sync_idle_tray_and_mic_lock_status()
+        _push_mic_lock_state_to_ui()
+        logging.info(f"[MicLock] Auto-pausa de micrófono {'activada' if sanitized else 'desactivada'} (persisted={persisted}).")
+        snapshot = self.get_settings_panel_state()
+        snapshot["ok"] = True
+        snapshot["persisted"] = persisted
+        return snapshot
 
     def get_voice_volume(self) -> float:
         """Retorna el nivel de volumen actual de la voz de Akai en el rango [0.0, 1.0]."""
@@ -1837,8 +1973,8 @@ class AkaiApi:
                     if is_standby
                     else ("FALLBACK" if is_audio_fallback else "WAITING")
                 )
-            if tray_manager_instance:
-                tray_manager_instance.update_status("STANDBY" if is_standby else "LISTENING")
+            _sync_idle_tray_and_mic_lock_status()
+            _push_mic_lock_state_to_ui()
         return {"ok": True, "replay_active": False}
 
     def open_logs_folder(self) -> bool:
@@ -2064,8 +2200,8 @@ class AkaiApi:
                     set_deep_focus_ui(False)
                     if daemon_instance and backend_async_loop.loop.is_running():
                         backend_async_loop.submit(daemon_instance.switch_reasoning_mode("LOW"))
-                    if tray_manager_instance:
-                        tray_manager_instance.update_status("STANDBY" if is_standby else "LISTENING")
+                    _sync_idle_tray_and_mic_lock_status()
+                    _push_mic_lock_state_to_ui()
             else:
                 if last_espera_respuesta and audio_engine_instance:
                     current_engine_status = "LISTENING"
@@ -2074,8 +2210,8 @@ class AkaiApi:
                     audio_engine_instance.trigger_auto_mic()
                 else:
                     current_engine_status = "STANDBY" if is_standby else ("FALLBACK" if is_audio_fallback else "WAITING")
-                    if tray_manager_instance:
-                        tray_manager_instance.update_status("STANDBY" if is_standby else "LISTENING")
+                    _sync_idle_tray_and_mic_lock_status()
+                    _push_mic_lock_state_to_ui()
         elif audio_type == "startup":
             def _auto_standby_after_greeting():
                 time.sleep(1.0)
@@ -2096,18 +2232,17 @@ class AkaiApi:
                 audio_engine_instance.trigger_auto_mic()
             else:
                 current_engine_status = "FALLBACK" if is_audio_fallback else "WAITING"
-                if tray_manager_instance:
-                    tray_manager_instance.update_status("LISTENING")
+                _sync_idle_tray_and_mic_lock_status()
+                _push_mic_lock_state_to_ui()
 
     def minimize_to_mini(self):
         """Contrae el Dock a Modo Mini-Visualizador Low-Poly (88 × 88 px) (RF-15)."""
         global is_minimized, is_expanded_open, is_settings_open, expanded_window_mode
         print("[Backend] Minimizando a Modo Mini-Visualizador (88x88)...")
         _pause_expanded_tokens_timer()
-        if tray_manager_instance:
-            tray_manager_instance.update_status("MINI_MODE")
         is_settings_open = False
         is_minimized = True
+        _sync_idle_tray_and_mic_lock_status()
         expanded_window_mode = "content"
         live_console_buffer.set_ui_active(False)
         if is_expanded_open:
@@ -2141,8 +2276,8 @@ class AkaiApi:
             dock_window.evaluate_js(f"if(typeof window.setSplitView === 'function') window.setSplitView({html_safe});")
 
         set_dock_geometry_mode(has_left_module=has_left)
-        if tray_manager_instance:
-            tray_manager_instance.update_status("LISTENING" if not is_standby else "STANDBY")
+        _sync_idle_tray_and_mic_lock_status()
+        _push_mic_lock_state_to_ui()
 
     def request_standby(self):
         """Solicita el paso inmediato a Standby desde la UI (ej. botón de cierre 'X')."""
@@ -2194,8 +2329,8 @@ class AkaiApi:
         _dictation_prompt_done_event.set()
         if audio_engine_instance:
             audio_engine_instance.abort_recording()
-        if tray_manager_instance:
-            tray_manager_instance.update_status("STANDBY")
+        _sync_idle_tray_and_mic_lock_status()
+        _push_mic_lock_state_to_ui()
 
         is_minimized = False
         _drag_cancelled = True
@@ -2238,8 +2373,8 @@ class AkaiApi:
         _dictation_prompt_done_event.set()
         if audio_engine_instance:
             audio_engine_instance.abort_recording()
-        if tray_manager_instance:
-            tray_manager_instance.update_status("STANDBY")
+        _sync_idle_tray_and_mic_lock_status()
+        _push_mic_lock_state_to_ui()
         # PRESERVACIÓN DE CONTENIDO: current_left_module_html NO se borra en Standby.
         # Permanece en memoria para que reemerja intacto cuando el usuario vuelva a llamar a Akai.
         try:
@@ -2620,8 +2755,8 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
         _dictation_prompt_done_event.set()
         if audio_engine_instance:
             audio_engine_instance.abort_recording()
-        if tray_manager_instance:
-            tray_manager_instance.update_status("STANDBY")
+        _sync_idle_tray_and_mic_lock_status()
+        _push_mic_lock_state_to_ui()
         _drag_cancelled = True
         if dock_window:
             dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
@@ -3035,14 +3170,13 @@ def on_timeout():
         set_deep_focus_ui(False)
         if daemon_instance and backend_async_loop.loop.is_running():
             backend_async_loop.submit(daemon_instance.switch_reasoning_mode("LOW"))
-        if tray_manager_instance:
-            tray_manager_instance.update_status("STANDBY")
+        _sync_idle_tray_and_mic_lock_status()
     else:
         current_engine_status = "STANDBY" if is_standby else ("FALLBACK" if is_audio_fallback else "WAITING")
-        if tray_manager_instance:
-            tray_manager_instance.update_status("STANDBY" if is_standby else "LISTENING")
+        _sync_idle_tray_and_mic_lock_status()
     if dock_window:
         dock_window.evaluate_js("if(typeof window.setTimeoutFeedback === 'function') window.setTimeoutFeedback();")
+        _push_mic_lock_state_to_ui()
 
 def on_audio_processing():
     global current_engine_status
@@ -3613,6 +3747,7 @@ def main():
     global daemon_instance, audio_engine_instance, search_engine_instance, instant_ack_speaker
     global dock_window, expanded_window, tray_manager_instance, single_instance_manager
     global is_standby, fast_path_router, cached_acks_manager, onboarding_pending, current_voice_volume
+    global current_mic_lock_enabled, current_mic_lock_exclusions
 
     parser = argparse.ArgumentParser(description="Akai OS Assistant")
     parser.add_argument("--startup", action="store_true", help="Inicia Akai silenciosamente en reposo (STANDBY)")
@@ -3675,6 +3810,36 @@ def main():
     logging.info(
         f"[Dictation] max_dictation_segments configurado en {current_max_dictation_segments} "
         f"({'ilimitado' if current_max_dictation_segments == 0 else 'lotes'})."
+    )
+
+    has_raw_mic_lock = "mic_in_use_lock_enabled" in cfg
+    raw_mic_lock = cfg.get("mic_in_use_lock_enabled", True)
+    current_mic_lock_enabled = sanitize_mic_in_use_lock_enabled(raw_mic_lock)
+    raw_mic_lock_is_clean = has_raw_mic_lock and isinstance(raw_mic_lock, bool)
+
+    has_raw_mic_excl = "mic_in_use_lock_exclusions" in cfg
+    raw_mic_excl = cfg.get("mic_in_use_lock_exclusions", [])
+    current_mic_lock_exclusions = sanitize_mic_in_use_lock_exclusions(raw_mic_excl)
+    raw_mic_excl_is_clean = (
+        has_raw_mic_excl
+        and isinstance(raw_mic_excl, list)
+        and raw_mic_excl == current_mic_lock_exclusions
+    )
+
+    if not raw_mic_lock_is_clean or not raw_mic_excl_is_clean:
+        try:
+            update_config_atomic(
+                {
+                    "mic_in_use_lock_enabled": current_mic_lock_enabled,
+                    "mic_in_use_lock_exclusions": current_mic_lock_exclusions,
+                },
+                repo_root=repo_root,
+            )
+        except Exception as cfg_mic_err:
+            logging.warning(f"[MicLock] Error sincronizando configuración inicial en config.json: {cfg_mic_err}")
+    logging.info(
+        f"[MicLock] Auto-pausa de micrófono={'activada' if current_mic_lock_enabled else 'desactivada'} | "
+        f"exclusiones={len(current_mic_lock_exclusions)}."
     )
 
     icon_path = os.path.join(repo_root, 'assets', 'akai.ico')
@@ -3783,6 +3948,7 @@ def main():
             if dock_window:
                 vol_js = f"if(typeof window.setVoiceVolumeState === 'function') window.setVoiceVolumeState({json.dumps(current_voice_volume)});"
                 dock_window.evaluate_js(vol_js)
+                _push_mic_lock_state_to_ui()
             if is_standby:
                 set_window_visible(dock_window, False)
             if is_audio_fallback and dock_window:
@@ -3845,6 +4011,9 @@ def main():
         max_dictation_segments=current_max_dictation_segments,
         on_dictation_cue_callback=on_dictation_cue,
         on_dictation_state_callback=on_dictation_state,
+        mic_in_use_lock_enabled=current_mic_lock_enabled,
+        mic_in_use_lock_exclusions=current_mic_lock_exclusions,
+        on_mic_lock_change_callback=on_mic_in_use_lock_changed,
     )
     audio_engine_instance = audio
     audio.start()
@@ -3853,7 +4022,7 @@ def main():
     if start_in_wake_mode:
         if onboarding_pending:
             is_standby = True
-            tray_manager_instance.update_status("STANDBY")
+            _sync_idle_tray_and_mic_lock_status()
             threading.Thread(target=_run_onboarding_presentation, daemon=True).start()
         else:
             def _deferred_wake():
@@ -3862,7 +4031,7 @@ def main():
             threading.Thread(target=_deferred_wake, daemon=True).start()
     else:
         is_standby = True
-        tray_manager_instance.update_status("STANDBY")
+        _sync_idle_tray_and_mic_lock_status()
         if cli_args.startup or cli_args.test_greeting:
             if onboarding_pending:
                 threading.Thread(target=_run_onboarding_presentation, daemon=True).start()

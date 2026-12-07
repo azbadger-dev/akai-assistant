@@ -339,7 +339,7 @@ html, body {
 }
 
 /* ==========================================================================
-   COLUMNA DERECHA FIJA (210 × 307 px; 210 × 515 px con panel modular abierto)
+   COLUMNA DERECHA FIJA (210 × 307 px; 210 × 531 px con panel modular abierto)
    ========================================================================== */
 #right-column {
   display: flex;
@@ -354,25 +354,25 @@ html, body {
 }
 
 #dock-container.settings-open #right-column {
-  height: 515px;
-  min-height: 515px;
-  max-height: 515px;
+  height: 531px;
+  min-height: 531px;
+  max-height: 531px;
 }
 
-/* Panel Modular Superior de Configuración Rápida (210 × 196 px) (Spec 021) */
+/* Panel Modular Superior de Configuración Rápida (210 × 212 px) (Spec 021, Spec 027) */
 #settings-module {
   display: none;
   width: 210px;
   min-width: 210px;
   max-width: 210px;
-  height: 196px;
-  min-height: 196px;
-  max-height: 196px;
+  height: 212px;
+  min-height: 212px;
+  max-height: 212px;
   border-radius: 18px;
-  padding: 9px 12px;
+  padding: 8px 12px;
   overflow: hidden;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   transform-origin: bottom center;
 }
 
@@ -398,7 +398,7 @@ html, body {
   flex-direction: column;
   justify-content: center;
   gap: 2px;
-  padding: 5px 8px;
+  padding: 4px 8px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.035);
   border: 1px solid rgba(255, 60, 60, 0.16);
@@ -450,6 +450,11 @@ html, body {
 .settings-status-dot.dot-fallback {
   background: var(--accent-crimson);
   box-shadow: 0 0 8px rgba(214, 11, 11, 0.75);
+}
+
+.settings-status-dot.dot-mic-paused {
+  background: #FF7A8A;
+  box-shadow: 0 0 8px rgba(214, 11, 11, 0.72);
 }
 
 #settings-status-label {
@@ -528,12 +533,130 @@ html, body {
   flex-shrink: 0;
 }
 
-/* Bloque 3: Ranuras Modulares Futuras (Próximamente) */
+/* Bloque 3: Ranuras Modulares Paginadas (máx. 3 filas visibles de 26 px + barra 16 px) */
 #settings-future-slots {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   flex-shrink: 0;
+}
+
+.settings-slots-viewport {
+  width: 100%;
+  height: 88px;
+  min-height: 88px;
+  max-height: 88px;
+  overflow: hidden;
+  position: relative;
+  flex-shrink: 0;
+}
+
+.settings-slots-page {
+  display: none;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+}
+
+.settings-slots-page.is-active {
+  display: flex;
+  animation: settingsPageReveal 150ms var(--ease-smooth);
+}
+
+@keyframes settingsPageReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+#settings-pagination-bar {
+  height: 16px;
+  min-height: 16px;
+  max-height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+  flex-shrink: 0;
+}
+
+.settings-page-arrow {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: rgba(229, 228, 226, 0.58);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color var(--transition-fast), background var(--transition-fast), transform var(--transition-fast);
+}
+
+.settings-page-arrow:hover {
+  color: #FFFFFF;
+  background: rgba(214, 11, 11, 0.24);
+}
+
+.settings-page-arrow:active {
+  transform: scale(0.92);
+}
+
+.settings-page-arrow:focus-visible {
+  outline: 1.5px solid rgba(255, 80, 80, 0.85);
+  outline-offset: 1px;
+}
+
+.settings-page-arrow.is-hidden {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.settings-pagination-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+}
+
+.settings-page-dot {
+  width: 6px;
+  height: 6px;
+  min-width: 6px;
+  min-height: 6px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 999px;
+  background: rgba(229, 228, 226, 0.28);
+  cursor: pointer;
+  transition: width var(--transition-fast), background var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.settings-page-dot:hover {
+  background: rgba(255, 122, 138, 0.72);
+}
+
+.settings-page-dot.is-active {
+  width: 14px;
+  background: #FFFFFF;
+  box-shadow: 0 0 6px rgba(214, 11, 11, 0.78);
+}
+
+.settings-page-dot:focus-visible {
+  outline: 1.5px solid rgba(255, 80, 80, 0.85);
+  outline-offset: 2px;
 }
 
 .settings-future-card {
@@ -650,6 +773,78 @@ html, body {
   background: rgba(214, 11, 11, 0.45);
   border-color: rgba(255, 120, 120, 0.65);
   color: #FFFFFF;
+}
+
+/* Ranura activa Auto-pausa micro (Spec 027) — 1 sola fila de exactamente 26 px de alto */
+.settings-mic-lock-btn {
+  height: 26px;
+  min-height: 26px;
+  max-height: 26px;
+}
+
+.settings-mic-lock-btn.is-paused {
+  background: rgba(214, 11, 11, 0.24);
+  border-color: rgba(255, 122, 138, 0.65);
+  color: #FFFFFF;
+  box-shadow: 0 0 9px rgba(214, 11, 11, 0.30);
+}
+
+.settings-mic-lock-btn.is-paused:hover {
+  background: rgba(214, 11, 11, 0.42);
+  border-color: rgba(255, 122, 138, 0.85);
+  box-shadow: 0 0 11px rgba(214, 11, 11, 0.45);
+}
+
+.settings-mic-lock-btn.is-paused .settings-slot-left svg {
+  color: #FF7A8A;
+}
+
+.settings-mic-lock-btn.is-paused:hover .settings-slot-left svg {
+  color: #FFFFFF;
+}
+
+.settings-mic-lock-btn.is-paused .settings-slot-action {
+  background: rgba(214, 11, 11, 0.42);
+  border-color: rgba(255, 122, 138, 0.72);
+  color: #FF7A8A;
+}
+
+.settings-mic-lock-btn.is-paused:hover .settings-slot-action {
+  color: #FFFFFF;
+}
+
+.settings-mic-lock-btn.is-disabled {
+  background: rgba(255, 255, 255, 0.025);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: rgba(229, 228, 226, 0.58);
+  box-shadow: none;
+}
+
+.settings-mic-lock-btn.is-disabled:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(229, 228, 226, 0.28);
+  color: var(--text-platinum);
+  box-shadow: none;
+}
+
+.settings-mic-lock-btn.is-disabled .settings-slot-left svg {
+  color: rgba(229, 228, 226, 0.45);
+}
+
+.settings-mic-lock-btn.is-disabled:hover .settings-slot-left svg {
+  color: var(--text-platinum);
+}
+
+.settings-mic-lock-btn.is-disabled .settings-slot-action {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.10);
+  color: rgba(229, 228, 226, 0.56);
+}
+
+.settings-mic-lock-btn.is-disabled:hover .settings-slot-action {
+  background: rgba(255, 255, 255, 0.10);
+  border-color: rgba(229, 228, 226, 0.28);
+  color: var(--text-platinum);
 }
 
 /* Ranura activa Volumen de voz (Spec 024) — 1 sola fila de exactamente 26 px de alto */
@@ -1155,7 +1350,8 @@ body.mini-mode-active {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #dock-container.settings-open #settings-module {
+  #dock-container.settings-open #settings-module,
+  .settings-slots-page.is-active {
     animation-duration: 0.01ms !important;
   }
 }

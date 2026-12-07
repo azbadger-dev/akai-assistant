@@ -27,6 +27,48 @@
   let replaySessionToken = 0;
   let replayTransitionInFlight = false;
   let lastReplayClickAt = 0;
+  let micLockEnabled = true;
+  let micLockActive = false;
+  let micLockApp = '';
+  let micLockToggleInFlight = false;
+  let lastMicLockClickAt = 0;
+  let currentSettingsPage = 0;
+  let lastSettingsWheelAt = 0;
+
+  function formatMicLockStatusLabel(appName) {
+    const clean = String(appName || '').trim();
+    if (!clean) {
+      return 'Pausado (micrófono en uso)';
+    }
+    const clipped = clean.length > 18 ? (clean.slice(0, 17).trimEnd() + '…') : clean;
+    return 'Pausado · ' + clipped;
+  }
+
+  function renderMicLockUI() {
+    const btn = document.getElementById('btn-mic-lock-toggle');
+    const badge = document.getElementById('mic-lock-badge');
+    if (!btn || !badge) {
+      return;
+    }
+    const isPaused = Boolean(micLockEnabled && micLockActive);
+    const isDisabled = !micLockEnabled;
+    btn.classList.toggle('is-paused', isPaused);
+    btn.classList.toggle('is-disabled', isDisabled);
+    btn.setAttribute('aria-pressed', micLockEnabled ? 'true' : 'false');
+
+    if (isDisabled) {
+      badge.textContent = 'Apagado';
+      btn.title = 'Auto-pausa de micrófono desactivada (clic para activar)';
+    } else if (isPaused) {
+      badge.textContent = 'Pausado';
+      btn.title = micLockApp
+        ? ('Escucha pasiva pausada: micrófono en uso por ' + micLockApp)
+        : 'Escucha pasiva pausada (micrófono en uso por otra app)';
+    } else {
+      badge.textContent = 'Activo';
+      btn.title = 'Pausar escucha pasiva cuando otra app usa el micrófono';
+    }
+  }
 
   function getSettingsButton() {
     return document.getElementById('btn-settings-dock');
@@ -180,8 +222,12 @@
 
     let effectiveKey = normalizedKey;
     let effectiveLabel = labelText || currentSettingsStatusLabel || 'En espera';
+    const isIdleState = (effectiveKey === 'WAITING' || effectiveKey === 'STANDBY' || effectiveKey === 'FALLBACK');
+    const isMicPaused = Boolean(micLockEnabled && micLockActive && isIdleState);
 
-    if (isFallbackActive && (effectiveKey === 'WAITING' || effectiveKey === 'STANDBY' || effectiveKey === 'FALLBACK')) {
+    if (isMicPaused) {
+      effectiveLabel = formatMicLockStatusLabel(micLockApp);
+    } else if (isFallbackActive && isIdleState) {
       effectiveKey = 'FALLBACK';
       effectiveLabel = 'Modo contingencia [Alexa]';
     } else if (!labelText) {
@@ -201,7 +247,9 @@
     const dot = getSettingsStatusDot();
     if (dot) {
       let dotClass = 'dot-waiting';
-      if (effectiveKey === 'FALLBACK') {
+      if (isMicPaused) {
+        dotClass = 'dot-mic-paused';
+      } else if (effectiveKey === 'FALLBACK') {
         dotClass = 'dot-fallback';
       } else if (isDeepFocusActive || effectiveKey === 'REASONING_HIGH') {
         dotClass = 'dot-deep-focus';
@@ -407,6 +455,68 @@
     }
   }
 
+  function setSettingsPage(pageIndex) {
+    const slotsContainer = document.getElementById('settings-future-slots');
+    if (!slotsContainer) {
+      return;
+    }
+    const pages = slotsContainer.querySelectorAll('.settings-slots-page');
+    if (!pages.length) {
+      return;
+    }
+    const totalPages = pages.length;
+    const parsed = Number(pageIndex);
+    const targetPage = Math.max(0, Math.min(totalPages - 1, Number.isFinite(parsed) ? Math.trunc(parsed) : 0));
+    currentSettingsPage = targetPage;
+
+    pages.forEach(function(pageEl, index) {
+      const pageNum = pageEl.dataset.page !== undefined ? Number(pageEl.dataset.page) : index;
+      const isActive = (pageNum === targetPage);
+      pageEl.classList.toggle('is-active', isActive);
+      pageEl.setAttribute('aria-hidden', isActive ? 'false' : 'true');
+    });
+
+    const dots = slotsContainer.querySelectorAll('.settings-page-dot');
+    dots.forEach(function(dotEl, index) {
+      const dotPage = dotEl.dataset.page !== undefined ? Number(dotEl.dataset.page) : index;
+      const isActive = (dotPage === targetPage);
+      dotEl.classList.toggle('is-active', isActive);
+      if (isActive) {
+        dotEl.setAttribute('aria-current', 'page');
+      } else {
+        dotEl.removeAttribute('aria-current');
+      }
+    });
+
+    const prevBtn = document.getElementById('btn-settings-prev-page');
+    if (prevBtn) {
+      const hidePrev = (targetPage <= 0);
+      if (hidePrev && document.activeElement === prevBtn) {
+        try {
+          prevBtn.blur();
+        } catch (_) {}
+      }
+      prevBtn.classList.toggle('is-hidden', hidePrev);
+      prevBtn.setAttribute('aria-hidden', hidePrev ? 'true' : 'false');
+      prevBtn.setAttribute('tabindex', hidePrev ? '-1' : '0');
+      prevBtn.disabled = hidePrev;
+    }
+
+    const nextBtn = document.getElementById('btn-settings-next-page');
+    if (nextBtn) {
+      const hideNext = (targetPage >= totalPages - 1);
+      if (hideNext && document.activeElement === nextBtn) {
+        try {
+          nextBtn.blur();
+        } catch (_) {}
+      }
+      nextBtn.classList.toggle('is-hidden', hideNext);
+      nextBtn.setAttribute('aria-hidden', hideNext ? 'true' : 'false');
+      nextBtn.setAttribute('tabindex', hideNext ? '-1' : '0');
+      nextBtn.disabled = hideNext;
+    }
+  }
+
   function applySettingsOpenState(openState) {
     isSettingsOpen = !!openState;
     const container = getDockContainer();
@@ -455,12 +565,40 @@
     if (typeof state.replay_active === 'boolean' && !state.replay_active && isReplayPlaying && !replayTransitionInFlight) {
       isReplayPlaying = false;
     }
+    if (typeof state.mic_lock_enabled === 'boolean') {
+      micLockEnabled = state.mic_lock_enabled;
+    }
+    if (typeof state.mic_lock_active === 'boolean') {
+      micLockActive = state.mic_lock_active;
+    }
+    if (typeof state.mic_lock_app === 'string') {
+      micLockApp = state.mic_lock_app;
+    }
+    renderMicLockUI();
     syncSettingsStatusIndicator(
       state.engine_status || currentSettingsStatusKey,
       state.status_label || '',
       state.profile_label || ''
     );
   }
+
+  window.setMicInUseLockState = function(enabled, active, appName = '') {
+    micLockEnabled = !!enabled;
+    micLockActive = !!(micLockEnabled && active);
+    micLockApp = micLockActive ? String(appName || '').trim() : '';
+    renderMicLockUI();
+    const isIdle = (
+      currentSettingsStatusKey === 'WAITING' ||
+      currentSettingsStatusKey === 'STANDBY' ||
+      currentSettingsStatusKey === 'FALLBACK'
+    );
+    if (isIdle) {
+      syncSettingsStatusIndicator(
+        currentSettingsStatusKey,
+        micLockActive ? formatMicLockStatusLabel(micLockApp) : ''
+      );
+    }
+  };
 
   window.setVoiceVolumeState = function(vol) {
     applyLocalVoiceVolume(vol);
@@ -1073,6 +1211,8 @@
     renderVoiceVolumeUI(currentVoiceVolume);
     syncVoiceVolumeFromBackend();
     refreshReplayButtonUI();
+    renderMicLockUI();
+    setSettingsPage(0);
 
     const btnSettingsDock = getSettingsButton();
     if (btnSettingsDock) {
@@ -1196,6 +1336,107 @@
           startReplayPlayback();
         }
       });
+    }
+
+    const btnMicLockToggle = document.getElementById('btn-mic-lock-toggle');
+    if (btnMicLockToggle) {
+      btnMicLockToggle.addEventListener('click', async function(e) {
+        e.stopPropagation();
+        const now = Date.now();
+        if (now - lastMicLockClickAt < 100 || micLockToggleInFlight) {
+          return;
+        }
+        lastMicLockClickAt = now;
+        const nextEnabled = !micLockEnabled;
+        micLockEnabled = nextEnabled;
+        if (!nextEnabled) {
+          micLockActive = false;
+          micLockApp = '';
+        }
+        renderMicLockUI();
+        if (
+          currentSettingsStatusKey === 'WAITING' ||
+          currentSettingsStatusKey === 'STANDBY' ||
+          currentSettingsStatusKey === 'FALLBACK'
+        ) {
+          syncSettingsStatusIndicator(currentSettingsStatusKey, '');
+        }
+        if (!(window.pywebview && window.pywebview.api && window.pywebview.api.set_mic_in_use_lock_enabled)) {
+          return;
+        }
+        micLockToggleInFlight = true;
+        try {
+          const state = await window.pywebview.api.set_mic_in_use_lock_enabled(nextEnabled);
+          applySettingsStateSnapshot(state);
+        } catch (_) {
+          if (window.pywebview && window.pywebview.api && window.pywebview.api.get_settings_panel_state) {
+            try {
+              const recovered = await window.pywebview.api.get_settings_panel_state();
+              applySettingsStateSnapshot(recovered);
+            } catch (_) {}
+          }
+        } finally {
+          micLockToggleInFlight = false;
+        }
+      });
+    }
+
+    const btnPrevSettingsPage = document.getElementById('btn-settings-prev-page');
+    if (btnPrevSettingsPage) {
+      btnPrevSettingsPage.addEventListener('click', function(e) {
+        e.stopPropagation();
+        if (currentSettingsPage <= 0) {
+          return;
+        }
+        setSettingsPage(currentSettingsPage - 1);
+      });
+    }
+
+    const btnNextSettingsPage = document.getElementById('btn-settings-next-page');
+    if (btnNextSettingsPage) {
+      btnNextSettingsPage.addEventListener('click', function(e) {
+        e.stopPropagation();
+        setSettingsPage(currentSettingsPage + 1);
+      });
+    }
+
+    const settingsPaginationDots = document.getElementById('settings-pagination-dots');
+    if (settingsPaginationDots) {
+      settingsPaginationDots.addEventListener('click', function(e) {
+        const dot = e.target.closest('.settings-page-dot');
+        if (!dot) {
+          return;
+        }
+        e.stopPropagation();
+        const targetPage = Number(dot.dataset.page);
+        if (Number.isFinite(targetPage)) {
+          setSettingsPage(targetPage);
+        }
+      });
+    }
+
+    const settingsFutureSlots = document.getElementById('settings-future-slots');
+    if (settingsFutureSlots) {
+      settingsFutureSlots.addEventListener('wheel', function(e) {
+        if (e.target && e.target.id === 'voice-volume-slider') {
+          return;
+        }
+        if (e.deltaY === 0) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        const now = Date.now();
+        if (now - lastSettingsWheelAt < 140) {
+          return;
+        }
+        lastSettingsWheelAt = now;
+        if (e.deltaY < 0) {
+          setSettingsPage(currentSettingsPage + 1);
+        } else {
+          setSettingsPage(currentSettingsPage - 1);
+        }
+      }, { passive: false });
     }
 
     const btnExpand = document.getElementById('btn-expand-dock');

@@ -30,9 +30,9 @@
       <div id="preview-content"></div>
     </div>
 
-    <!-- Columna Derecha Fija (210 × 307 px; 210 × 515 px con panel modular abierto) -->
+    <!-- Columna Derecha Fija (210 × 307 px; 210 × 531 px con panel modular abierto) -->
     <div id="right-column">
-      <!-- Fila 0 (Modular Desplegable): Panel de Configuración Rápida (210 × 196 px) -->
+      <!-- Fila 0 (Modular Desplegable): Panel de Configuración Rápida (210 × 212 px) -->
       <div id="settings-module" class="smoked-glass" role="region" aria-label="Panel de configuración modular">
         <!-- Bloque 1: Estado Operativo y Perfil Cognitivo -->
         <div id="settings-status-slot">
@@ -64,47 +64,81 @@
 
         <div class="settings-divider" aria-hidden="true"></div>
 
-        <!-- Bloque 3: Ranuras Modulares (Consola en vivo activa + Próximamente) -->
+        <!-- Bloque 3: Ranuras Modulares Paginadas (máx. 3 filas visibles + paginación minimalista) -->
         <div id="settings-future-slots">
-          <button id="btn-open-live-console" class="settings-slot-btn" type="button" title="Abrir consola de diagnóstico en vivo">
-            <span class="settings-slot-left">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="4 17 10 11 4 5"></polyline>
-                <line x1="12" y1="19" x2="20" y2="19"></line>
-              </svg>
-              <span class="settings-slot-title">Consola en vivo</span>
-            </span>
-            <span class="settings-slot-action">Abrir</span>
-          </button>
-          <div id="voice-volume-control" class="settings-volume-row" title="Volumen de voz de Akai">
-            <button id="btn-voice-mute" class="settings-volume-mute-btn" type="button" aria-label="Silenciar o reactivar voz" aria-pressed="false" title="Silenciar / Reactivar voz">
-              <svg class="icon-volume-on" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
-              </svg>
-              <svg class="icon-volume-muted" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                <line x1="23" y1="9" x2="17" y2="15"></line>
-                <line x1="17" y1="9" x2="23" y2="15"></line>
+          <div class="settings-slots-viewport">
+            <div class="settings-slots-page is-active" data-page="0" aria-hidden="false">
+              <button id="btn-open-live-console" class="settings-slot-btn" type="button" title="Abrir consola de diagnóstico en vivo">
+                <span class="settings-slot-left">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="4 17 10 11 4 5"></polyline>
+                    <line x1="12" y1="19" x2="20" y2="19"></line>
+                  </svg>
+                  <span class="settings-slot-title">Consola en vivo</span>
+                </span>
+                <span class="settings-slot-action">Abrir</span>
+              </button>
+              <div id="voice-volume-control" class="settings-volume-row" title="Volumen de voz de Akai">
+                <button id="btn-voice-mute" class="settings-volume-mute-btn" type="button" aria-label="Silenciar o reactivar voz" aria-pressed="false" title="Silenciar / Reactivar voz">
+                  <svg class="icon-volume-on" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                    <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                  </svg>
+                  <svg class="icon-volume-muted" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                    <line x1="23" y1="9" x2="17" y2="15"></line>
+                    <line x1="17" y1="9" x2="23" y2="15"></line>
+                  </svg>
+                </button>
+                <input id="voice-volume-slider" type="range" min="0" max="100" step="1" value="100" aria-label="Volumen de voz de Akai" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+                <span id="voice-volume-percent" aria-live="polite">100%</span>
+              </div>
+              <button id="btn-voice-replay" class="settings-slot-btn settings-replay-btn is-empty" type="button" disabled aria-pressed="false" title="Sin locución reciente para repetir">
+                <span class="settings-slot-left">
+                  <svg class="icon-replay" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="1 4 1 10 7 10"></polyline>
+                    <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+                  </svg>
+                  <svg class="icon-replay-stop" width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <rect x="5" y="5" width="14" height="14" rx="2.5"></rect>
+                  </svg>
+                  <span class="settings-slot-title">Repetir audio</span>
+                </span>
+                <span id="voice-replay-badge" class="settings-slot-action">Sin audio</span>
+              </button>
+            </div>
+            <div class="settings-slots-page" data-page="1" aria-hidden="true">
+              <button id="btn-mic-lock-toggle" class="settings-slot-btn settings-mic-lock-btn" type="button" aria-pressed="true" title="Pausar escucha pasiva cuando otra app usa el micrófono">
+                <span class="settings-slot-left">
+                  <svg class="icon-mic-lock" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                    <line x1="12" y1="19" x2="12" y2="23"></line>
+                    <line x1="8" y1="23" x2="16" y2="23"></line>
+                  </svg>
+                  <span class="settings-slot-title">Auto-pausa micro</span>
+                </span>
+                <span id="mic-lock-badge" class="settings-slot-action">Activo</span>
+              </button>
+            </div>
+          </div>
+          <div id="settings-pagination-bar" role="navigation" aria-label="Páginas de utilidades">
+            <button id="btn-settings-prev-page" class="settings-page-arrow is-hidden" type="button" aria-label="Página anterior" title="Página anterior" aria-hidden="true" tabindex="-1">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="15 18 9 12 15 6"></polyline>
               </svg>
             </button>
-            <input id="voice-volume-slider" type="range" min="0" max="100" step="1" value="100" aria-label="Volumen de voz de Akai" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
-            <span id="voice-volume-percent" aria-live="polite">100%</span>
+            <div id="settings-pagination-dots" class="settings-pagination-dots">
+              <button class="settings-page-dot is-active" type="button" data-page="0" aria-label="Página 1 de 2" aria-current="page" title="Página 1"></button>
+              <button class="settings-page-dot" type="button" data-page="1" aria-label="Página 2 de 2" title="Página 2"></button>
+            </div>
+            <button id="btn-settings-next-page" class="settings-page-arrow" type="button" aria-label="Página siguiente" title="Página siguiente" aria-hidden="false" tabindex="0">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="9 18 15 12 9 6"></polyline>
+              </svg>
+            </button>
           </div>
-          <button id="btn-voice-replay" class="settings-slot-btn settings-replay-btn is-empty" type="button" disabled aria-pressed="false" title="Sin locución reciente para repetir">
-            <span class="settings-slot-left">
-              <svg class="icon-replay" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="1 4 1 10 7 10"></polyline>
-                <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
-              </svg>
-              <svg class="icon-replay-stop" width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <rect x="5" y="5" width="14" height="14" rx="2.5"></rect>
-              </svg>
-              <span class="settings-slot-title">Repetir audio</span>
-            </span>
-            <span id="voice-replay-badge" class="settings-slot-action">Sin audio</span>
-          </button>
         </div>
       </div>
 
