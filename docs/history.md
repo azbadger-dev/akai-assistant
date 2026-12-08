@@ -203,3 +203,15 @@
   - `src/frontend/app.js`: añadidas guardas `isVizActivelySpeaking(viz)` y `pendingThinkingUpdate` en `setProcessing` / `setStreamingStatus` (con helper compartido `applyThinkingUI()`) para preservar `SPEAKING` durante locuciones activas (`ack`/`final`/ducking) y aplicar el estado `THINKING` diferido al finalizar el `ack` en `playAkaiVoice` (limpiando la cola en `setListening`/`setWaiting`/`setIdle`/`setTimeoutFeedback`/`stopAkaiVoice`).
   - `src/backend/core.py`: en `on_dictation_state("processing", ...)`, se preserva `current_engine_status`/`tray` en `"SPEAKING"` mientras `_dictation_prompt_done_event` siga sin señalizar, sincronizando `tray_manager_instance.update_status(...)` en `on_tts_finished("ack")`.
 - **Verificación QA:** `tools/qa_baseline.py --all --strict-tray --strict-reqs` = `PASS`, prueba en vivo PyWebView/WebView2 (`dictation_pause` + `setProcessing('PROCESANDO PARTE 1...')` sostuvo `vizState='SPEAKING'` y frecuencias `bass` hasta `0.713` / `mid` hasta `0.3924` durante los `3.5s` de locución antes de pasar a `'THINKING'`/`PROCESANDO PARTE 1...`, seguido de `dictation_resume` en `'SPEAKING'` y `'LISTENING'` en parte 2), `0` errores en `logs/akai.log` y `0` procesos residuales.
+
+
+---
+
+### Hotfix HF-022 — Despertar Directo con Clic Izquierdo en System Tray (`WM_LBUTTONUP`)
+- **Fecha:** 2026-12-08 | **Estado:** VERIFICADO | **Documento:** `hotfixes/HF-022-tray-left-click-wake/hotfix.md`
+- **Archivos Afectados:** `src/backend/tray_manager.py`.
+- **Diagnóstico (RCA):** `_patch_pystray_win32() -> custom_on_notify` agrupaba `win32.WM_LBUTTONUP` y `win32.WM_RBUTTONUP` dentro de `if self._menu_handle and lparam in (win32.WM_LBUTTONUP, win32.WM_RBUTTONUP):`, abriendo el menú contextual `TrackPopupMenuEx` también con clic izquierdo y dejando inalcanzable `self()` (que invoca el `MenuItem` con `default=True`, `"Despertar Akai"`).
+- **Intervención:**
+  - En `src/backend/tray_manager.py::custom_on_notify`, `WM_LBUTTONUP` invoca `_dismiss_tray_overflow(self._hwnd)` (`SetForegroundWindow` + `PostMessage` + `WM_CLOSE` en `TopLevelWindowForOverflowXamlIsland` / `SW_HIDE` en `NotifyIconOverflowWindow` si está visible, compensando `SWP_NOACTIVATE` del Dock) y ejecuta `self()` bajo `try/except` silencioso sin desplegar menú, restringiendo `TrackPopupMenuEx` en Modo Oscuro a `WM_RBUTTONUP` (también protegido con `try/except` silencioso).
+  - En `TrayManager._handle_wake`, se incorporó un debounce de `0.5s` (`threading.Lock` + `time.monotonic()`) para evitar doble activación si el usuario hace doble clic izquierdo en el tray.
+- **Verificación QA:** `tools/qa_baseline.py --all --strict-reqs` = `PASS`, verificación Win32 sobre `TrayManager` real (`dismiss_calls=3`, `wakes=2`, `rclick_menus=1`), `0` errores en `logs/akai.log` y `0` procesos zombi.

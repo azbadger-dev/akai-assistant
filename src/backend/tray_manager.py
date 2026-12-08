@@ -1,6 +1,7 @@
 import os
 import sys
 import threading
+import time
 from typing import Callable, Optional
 import ctypes
 from ctypes import wintypes
@@ -80,12 +81,44 @@ def _apply_dark_mode_to_hwnd(hwnd):
     except Exception:
         pass
 
+def _dismiss_tray_overflow(tray_hwnd):
+    """
+    Replica el comportamiento nativo de Windows en clic izquierdo sobre el System Tray:
+    transfiere el foco desde el popup de Iconos Ocultos y repliega el flyout
+    (`TopLevelWindowForOverflowXamlIsland` en Win11 / `NotifyIconOverflowWindow` en Win10)
+    si permanece visible.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        from pystray._util import win32
+        user32 = ctypes.windll.user32
+
+        if tray_hwnd:
+            try:
+                win32.SetForegroundWindow(tray_hwnd)
+                win32.PostMessage(tray_hwnd, 0, 0, 0)
+            except Exception:
+                pass
+
+        xaml_overflow = user32.FindWindowW("TopLevelWindowForOverflowXamlIsland", None)
+        if xaml_overflow and user32.IsWindowVisible(xaml_overflow):
+            user32.PostMessageW(xaml_overflow, 0x0010, 0, 0)  # WM_CLOSE
+
+        legacy_overflow = user32.FindWindowW("NotifyIconOverflowWindow", None)
+        if legacy_overflow and user32.IsWindowVisible(legacy_overflow):
+            user32.ShowWindowAsync(legacy_overflow, 0)  # SW_HIDE
+    except Exception:
+        pass
+
+
 def _patch_pystray_win32():
     """
     Parchea pystray._win32.Icon para:
-    1. Desplegar el menú emergente tanto con clic izquierdo (WM_LBUTTONUP) como con clic derecho (WM_RBUTTONUP).
-    2. Aplicar estilos Dark Mode a las ventanas HWND del tray y de menús.
-    3. Refrescar el tema de menú (FlushMenuThemes) antes de TrackPopupMenuEx.
+    1. Activar directamente la acción predeterminada (Despertar Akai) con clic izquierdo (WM_LBUTTONUP).
+    2. Desplegar el menú emergente en Modo Oscuro únicamente con clic derecho (WM_RBUTTONUP).
+    3. Aplicar estilos Dark Mode a las ventanas HWND del tray y de menús.
+    4. Refrescar el tema de menú (FlushMenuThemes) antes de TrackPopupMenuEx.
     """
     if sys.platform != "win32":
         return
@@ -104,8 +137,15 @@ def _patch_pystray_win32():
         pystray._win32.Icon._create_window = custom_create_window
 
         def custom_on_notify(self, wparam, lparam):
-            # Soporte de menú contextual tanto en clic izquierdo como en clic derecho
-            if self._menu_handle and lparam in (win32.WM_LBUTTONUP, win32.WM_RBUTTONUP):
+            # Clic izquierdo: repliega Hidden Icons y despierta a Akai directamente sin abrir menú
+            if lparam == win32.WM_LBUTTONUP:
+                _dismiss_tray_overflow(self._hwnd)
+                try:
+                    self()
+                except Exception as e:
+                    print(f"[TrayManager] Error ejecutando acción de clic izquierdo: {e}")
+            # Clic derecho: despliega menú contextual nativo en Modo Oscuro
+            elif self._menu_handle and lparam == win32.WM_RBUTTONUP:
                 try:
                     uxtheme = ctypes.windll.uxtheme
                     flush = uxtheme[136]
@@ -118,29 +158,30 @@ def _patch_pystray_win32():
                 _apply_dark_mode_to_hwnd(self._hwnd)
                 _apply_dark_mode_to_hwnd(self._menu_hwnd)
 
-                win32.SetForegroundWindow(self._hwnd)
-
-                point = wintypes.POINT()
-                win32.GetCursorPos(ctypes.byref(point))
-
-                hmenu, descriptors = self._menu_handle
-                index = win32.TrackPopupMenuEx(
-                    hmenu,
-                    win32.TPM_RIGHTALIGN | win32.TPM_BOTTOMALIGN | win32.TPM_RETURNCMD,
-                    point.x,
-                    point.y,
-                    self._menu_hwnd,
-                    None
-                )
                 try:
-                    win32.PostMessage(self._hwnd, 0, 0, 0)
-                except Exception:
-                    pass
+                    win32.SetForegroundWindow(self._hwnd)
 
-                if index > 0:
-                    descriptors[index - 1](self)
-            elif lparam == win32.WM_LBUTTONUP:
-                self()
+                    point = wintypes.POINT()
+                    win32.GetCursorPos(ctypes.byref(point))
+
+                    hmenu, descriptors = self._menu_handle
+                    index = win32.TrackPopupMenuEx(
+                        hmenu,
+                        win32.TPM_RIGHTALIGN | win32.TPM_BOTTOMALIGN | win32.TPM_RETURNCMD,
+                        point.x,
+                        point.y,
+                        self._menu_hwnd,
+                        None
+                    )
+                    try:
+                        win32.PostMessage(self._hwnd, 0, 0, 0)
+                    except Exception:
+                        pass
+
+                    if index > 0:
+                        descriptors[index - 1](self)
+                except Exception as e:
+                    print(f"[TrayManager] Error desplegando menú contextual Win32: {e}")
 
         pystray._win32.Icon._on_notify = custom_on_notify
     except Exception as e:
@@ -154,8 +195,8 @@ class TrayManager:
     """
     Gestor de la bandeja del sistema (System Tray / Área de notificación de Windows)
     para Akai OS Assistant utilizando pystray.
-    Proporciona icono discreto en los iconos ocultos, menú contextual rápido en Modo Oscuro,
-    despliegue con clic izquierdo/derecho y tooltip reactivo de estado.
+    Proporciona icono discreto en los iconos ocultos, despertar directo con clic izquierdo,
+    menú contextual rápido en Modo Oscuro con clic derecho y tooltip reactivo de estado.
     """
     STATUS_MAP = {
         "STANDBY": "Akai OS Assistant — En reposo",
@@ -179,6 +220,8 @@ class TrayManager:
         self.on_exit_cb = on_exit_cb
         self.icon: Optional[pystray.Icon] = None
         self._is_running = False
+        self._wake_lock = threading.Lock()
+        self._last_wake_ts: float = 0.0
 
     def _load_icon_image(self) -> Image.Image:
         """Carga el icono desde disco o genera un fallback monocromático en memoria si faltase."""
@@ -193,6 +236,11 @@ class TrayManager:
         return img
 
     def _handle_wake(self, icon=None, item=None):
+        with self._wake_lock:
+            now = time.monotonic()
+            if (now - self._last_wake_ts) < 0.5:
+                return
+            self._last_wake_ts = now
         if self.on_wake_cb:
             threading.Thread(target=self.on_wake_cb, daemon=True).start()
 
