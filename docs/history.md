@@ -153,3 +153,17 @@
   - `VOICE_CASCADE` validada con 2 niveles (`Catalina -> Dalia`), `0` referencias activas a `Vivienne` o `Seraphina`.
   - `15/15` acuses en `assets/cached_acks/` regenerados con `Catalina` (`276.2 KB` en RAM, `CachedAcksManager().load_to_ram()` = `True`).
   - `py_compile` + CRLF intacto + `3/3` pruebas deterministas de cascada + `5/5` y `2/2` en vivo con `Catalina` (`10.78s`, `0` caídas) + `tools/qa_baseline.py --all` → `PASS`.
+
+
+---
+
+### Spec 029 — Rediseño Estético Integral (*Flat Matte Dark Surface Elevation*), Orbe Rojo Puro y Animaciones GPU Cero-Parpadeo
+- **Fecha:** 2026-12-08 | **Estado:** CERTIFICADA (`21/21 PASA` — `13/13` QA + `8/8` Visual QA) | **Documento:** `specs/029-ui-redesign-and-zero-flicker-animations/spec.md`
+- **Archivos Modificados:** `src/backend/core.py`, `src/frontend/index.html`, `src/frontend/styles.css`, `src/frontend/app.js`, `src/frontend/visualizer.js`, `src/frontend/expanded.html`, `src/frontend/expanded.css`, `src/frontend/expanded.js`, `docs/constitution.md`, `.agents/skills/web-ui-bridge/SKILL.md`.
+- **Archivos Protegidos Intactos:** `src/backend/tray_manager.py` y `requirements.txt` (`git diff` vacío, `0` dependencias nuevas).
+- **Arquitectura y Decisiones Clave:**
+  1. **Sistema de Diseño (*Flat Matte Dark Surface Elevation*):** Tokens CSS unificados entre Dock y Ventana Expandida (`--surface-base: rgba(18,18,21,0.88)`, `--surface-elevated: rgba(27,27,32,0.90)`, `--surface-recessed: rgba(12,12,14,0.92)`, bordes *hairline* neutros y reflejo superior sutil). Erradicados los tintes borgoña/salmón, reservando el rojo puro (`#D60B0B` / `#E11D2E` / `#9E0808`) para estados/controles activos y enlaces (`.akai-link` / `a`), con `#FF7A8A` confinado únicamente a severidad media en **Tokens**.
+  2. **Deep Focus (`Neon High`) & `#status-module` (`102 px` / 3 líneas):** Superficie obsidiana mate `94%`, borde *hairline* neutro, riel superior `2px` en rojo puro vía `::before` con `overflow: hidden` y píldora `NEON` (`#status-neon-pill`, `#expanded-neon-pill`). `#status-module` ampliado a `210 × 102 px` (alineado a `324 px` con `#preview-module` y `#right-column`), centrado verticalmente (`justify-content: center`), con `formatActionOrbText()` y `-webkit-line-clamp: 3` para evitar truncamiento de acciones en línea 1.
+  3. **Orbe 3D (`visualizer.js`):** Reposo `WAITING` en blanco/platino puro (`#FFFFFF` / `#E5E4E2`), estados activos en rojo carmesí equilibrado con corona luminosa (`#FF6E72`/`#FF5258` → `#D6141A`/`#C40E14`, `crownLift` superior sutil) con instanciación hex sRGB y `THREE.SRGBColorSpace` para Three.js `0.160.0` (`ColorManagement.enabled = true`), y `coreMaterial` `0x0c0c0e`.
+  4. **Cero-Parpadeo y Animaciones GPU (`60–165 Hz`):** Inicialización DWM única (`_dwm_initialized_hwnds`), estrategia *Zero-Resize Constant-Canvas* (`514 × 580`) + `SetWindowRgn` multi-rectángulo con *click-through* para `#preview-module` y `#settings-module` (`0.0 px` delta en `#visualizer-module`), coreografía 2 tiempos con `_transition_epoch` anti-race y `2 × requestAnimationFrame` para `Mini-Widget (88×88 px) ↔ Dock` y `Expandir/Colapsar` (`~320–380 ms` *spring*), más `@media (prefers-reduced-motion: reduce)`.
+- **Métricas QA:** `tools/qa_baseline.py --all --strict-tray --strict-reqs` en `PASS`, `21/21` (`13/13` QA + `8/8` Visual QA en PyWebView real), `0.0%` CPU en reposo, `dx=0.0 / dy=0.0` al abrir `⚙`/`#preview-module`, enlaces `rgb(225, 29, 46)`, `0` procesos residuales y `0` temporales en disco.

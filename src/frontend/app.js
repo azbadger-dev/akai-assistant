@@ -40,6 +40,53 @@
   let lastMediaLockClickAt = 0;
   let currentSettingsPage = 0;
   let lastSettingsWheelAt = 0;
+  let activeBackendEpoch = 0;
+  let localFlowCounter = 1000;
+  let settingsCloseTimer = null;
+  let previewCloseTimer = null;
+  let collapseStandbyTimer = null;
+  let minimizeAnimTimer = null;
+  let restoreAnimTimer = null;
+  let lastStatusOrbText = 'Esperando llamado...';
+
+  function bumpFlowEpoch(explicitEpoch = 0) {
+    if (explicitEpoch && Number.isFinite(Number(explicitEpoch))) {
+      activeBackendEpoch = Number(explicitEpoch);
+    } else {
+      localFlowCounter += 1;
+      activeBackendEpoch = localFlowCounter;
+    }
+    return activeBackendEpoch;
+  }
+
+  function clearAllLifecycleTimers() {
+    if (collapseStandbyTimer) {
+      clearTimeout(collapseStandbyTimer);
+      collapseStandbyTimer = null;
+    }
+    if (minimizeAnimTimer) {
+      clearTimeout(minimizeAnimTimer);
+      minimizeAnimTimer = null;
+    }
+    if (restoreAnimTimer) {
+      clearTimeout(restoreAnimTimer);
+      restoreAnimTimer = null;
+    }
+  }
+
+  function clearTransitionClasses(container) {
+    if (!container) return;
+    container.classList.remove(
+      'dock-emerging',
+      'dock-collapsing',
+      'dock-minimizing',
+      'mini-pre-spring',
+      'mini-spring-in',
+      'mini-exiting',
+      'dock-pre-spring',
+      'dock-spring-in'
+    );
+  }
 
   function formatMicLockStatusLabel(appName) {
     const clean = String(appName || '').trim();
@@ -570,14 +617,20 @@
     }
   }
 
-  function applySettingsOpenState(openState) {
+  function applySettingsOpenState(openState, immediate = false) {
     isSettingsOpen = !!openState;
     const container = getDockContainer();
     const btn = getSettingsButton();
+    if (settingsCloseTimer) {
+      clearTimeout(settingsCloseTimer);
+      settingsCloseTimer = null;
+    }
     if (container) {
       if (isSettingsOpen && !container.classList.contains('mini-mode')) {
+        container.classList.remove('settings-closing');
         container.classList.add('settings-open');
       } else {
+        const wasOpen = container.classList.contains('settings-open');
         container.classList.remove('settings-open');
         isSettingsOpen = false;
         const settingsModule = document.getElementById('settings-module');
@@ -585,6 +638,20 @@
           try {
             document.activeElement.blur();
           } catch (_) {}
+        }
+        if (!immediate && wasOpen && !container.classList.contains('mini-mode')) {
+          container.classList.add('settings-closing');
+          settingsCloseTimer = setTimeout(function() {
+            settingsCloseTimer = null;
+            container.classList.remove('settings-closing');
+            if (window.pywebview && window.pywebview.api && window.pywebview.api.sync_dock_hit_region) {
+              try {
+                window.pywebview.api.sync_dock_hit_region();
+              } catch (_) {}
+            }
+          }, 300);
+        } else {
+          container.classList.remove('settings-closing');
         }
       }
     }
@@ -604,6 +671,10 @@
       if (container) {
         container.classList.toggle('dock-deep-focus', isDeepFocusActive);
       }
+      const neonPill = document.getElementById('status-neon-pill');
+      if (neonPill) {
+        neonPill.setAttribute('aria-hidden', isDeepFocusActive ? 'false' : 'true');
+      }
     }
     if (typeof state.is_fallback === 'boolean') {
       isFallbackActive = state.is_fallback;
@@ -611,7 +682,7 @@
         fallbackMessage = state.fallback_reason;
       }
     }
-    applySettingsOpenState(!!state.open);
+    applySettingsOpenState(!!state.open, !!state.immediate);
     if (typeof state.voice_volume === 'number' && !isDraggingVoiceSlider) {
       applyLocalVoiceVolume(state.voice_volume);
     }
@@ -678,8 +749,8 @@
     applyLocalVoiceVolume(vol);
   };
 
-  window.setSettingsPanelOpen = function(openState) {
-    applySettingsOpenState(openState);
+  window.setSettingsPanelOpen = function(openState, immediate = false) {
+    applySettingsOpenState(openState, immediate);
   };
 
   async function closeSettingsPanel(syncBackend = true) {
@@ -770,7 +841,7 @@
     refreshReplayButtonUI();
   };
 
-  // Control del Modo de Razonamiento Extendido (Deep Focus) (Spec 014)
+  // Control del Modo de Razonamiento Extendido (Deep Focus) (Spec 014 / Spec 029)
   window.setDeepFocus = function(enabled) {
     isDeepFocusActive = !!enabled;
     const container = getDockContainer();
@@ -780,6 +851,10 @@
       } else {
         container.classList.remove('dock-deep-focus');
       }
+    }
+    const neonPill = document.getElementById('status-neon-pill');
+    if (neonPill) {
+      neonPill.setAttribute('aria-hidden', isDeepFocusActive ? 'false' : 'true');
     }
     const viz = getVisualizer();
     if (viz && typeof viz.setDeepFocusMode === 'function') {
@@ -822,14 +897,30 @@
     return document.getElementById('preview-content');
   }
 
-  // Truncamiento defensivo de 60 caracteres (con elipsis a los 57)
+  // Truncamiento defensivo de 110 caracteres (3 líneas completas con -webkit-line-clamp: 3)
   function truncateOrbText(text) {
     if (!text) return '';
     const clean = String(text).trim();
-    if (clean.length > 60) {
-      return clean.substring(0, 57).trim() + '...';
+    if (clean.length > 110) {
+      return clean.substring(0, 107).trim() + '...';
     }
     return clean;
+  }
+
+  function updateStatusOrbText(text, animate = true) {
+    const orbText = getStatusOrbText();
+    if (!orbText) return;
+    const nextText = text ? String(text) : '';
+    const changed = (nextText !== lastStatusOrbText);
+    orbText.textContent = nextText;
+    lastStatusOrbText = nextText;
+    if (animate && changed && nextText) {
+      orbText.classList.remove('is-text-updating');
+      void orbText.offsetWidth;
+      orbText.classList.add('is-text-updating');
+    } else if (!nextText) {
+      orbText.classList.remove('is-text-updating');
+    }
   }
 
   // Truncamiento defensivo para el título de estado (máximo 28 caracteres)
@@ -840,6 +931,31 @@
       return clean.substring(0, maxChars - 3).trim() + '...';
     }
     return clean;
+  }
+
+  function formatActionOrbText(raw, fallbackText = 'Procesando solicitud...') {
+    let text = String(raw || '').trim();
+    if (!text) return fallbackText;
+    if (text.startsWith('[') && text.endsWith(']') && text.length > 2) {
+      text = text.slice(1, -1).trim();
+    }
+    if (!text) return fallbackText;
+    const hasLower = /[a-záéíóúüñ]/.test(text);
+    const hasUpper = /[A-ZÁÉÍÓÚÜÑ]/.test(text);
+    if (!hasLower && hasUpper) {
+      const lower = text.toLowerCase();
+      text = lower.charAt(0).toUpperCase() + lower.slice(1);
+      text = text
+        .replace(/\bpowershell\b/g, 'PowerShell')
+        .replace(/\bcpu\b/g, 'CPU')
+        .replace(/\bgpu\b/g, 'GPU')
+        .replace(/\bram\b/g, 'RAM')
+        .replace(/\burl\b/g, 'URL')
+        .replace(/\bapi\b/g, 'API')
+        .replace(/\bpdf\b/g, 'PDF')
+        .replace(/\bwifi\b/g, 'Wi-Fi');
+    }
+    return text;
   }
 
   // -- API VISUAL GLOBAL LLAMADA DESDE PYTHON --
@@ -930,18 +1046,15 @@
 
     const title = getStatusTitle();
     if (title) {
-      if (segNum >= 2) {
-        title.textContent = truncateTitleText(
-          retryMode ? `ESCUCHANDO (REINTENTO ${segNum})...` : `ESCUCHANDO (PARTE ${segNum})...`
-        );
-      } else {
-        title.textContent = 'ESCUCHANDO...';
-      }
+      title.textContent = 'ESCUCHANDO';
       title.className = 'status-listening';
+      title.removeAttribute('title');
     }
 
-    const orbText = getStatusOrbText();
-    if (orbText) orbText.textContent = '';
+    const orbMsg = (segNum >= 2)
+      ? (retryMode ? `Reintentando parte ${segNum}...` : `Escuchando parte ${segNum}...`)
+      : 'Te escucho...';
+    updateStatusOrbText(orbMsg, true);
 
     const panelLabel = (segNum >= 2)
       ? (retryMode ? `Reintentando parte ${segNum}...` : `Escuchando parte ${segNum}...`)
@@ -955,9 +1068,12 @@
 
     const title = getStatusTitle();
     if (title) {
-      title.textContent = truncateTitleText(label || 'PENSANDO...');
+      title.textContent = 'PROCESANDO';
       title.className = 'status-thinking';
+      title.removeAttribute('title');
     }
+    const formatted = formatActionOrbText(label, 'Analizando solicitud...');
+    updateStatusOrbText(truncateOrbText(formatted), true);
     syncSettingsStatusIndicator(
       isDeepFocusActive ? 'REASONING_HIGH' : 'THINKING',
       isDeepFocusActive ? 'Razonamiento avanzado' : 'Procesando...'
@@ -965,34 +1081,47 @@
   };
 
   // Estado: Procesando general
-  window.setProcessing = function(text = 'PROCESANDO...') {
+  window.setProcessing = function(text = 'Procesando solicitud...') {
     applyVizState('THINKING');
 
     const title = getStatusTitle();
     if (title) {
-      title.textContent = truncateTitleText(text || 'PROCESANDO...');
+      title.textContent = 'PROCESANDO';
       title.className = 'status-thinking';
+      title.removeAttribute('title');
     }
+    const formatted = formatActionOrbText(text, 'Procesando solicitud...');
+    updateStatusOrbText(truncateOrbText(formatted), true);
     syncSettingsStatusIndicator(
       isDeepFocusActive ? 'REASONING_HIGH' : 'THINKING',
       isDeepFocusActive ? 'Razonamiento avanzado' : 'Procesando...'
     );
   };
 
-  // Estado: Previsualizador Izquierdo (Muestra contenido enriquecido)
-  window.setSplitView = function(htmlContent) {
+  // Estado: Previsualizador Izquierdo (Muestra contenido enriquecido con tarjetas escalonadas)
+  window.setSplitView = function(htmlContent, immediate = false) {
     const container = getDockContainer();
     const previewContent = getPreviewContent();
 
     if (!htmlContent || !htmlContent.trim()) {
-      window.clearSplitView();
+      window.clearSplitView(immediate);
       return;
+    }
+
+    if (previewCloseTimer) {
+      clearTimeout(previewCloseTimer);
+      previewCloseTimer = null;
     }
 
     if (previewContent) {
       previewContent.innerHTML = htmlContent;
+      const cards = previewContent.querySelectorAll('.cards-container .card');
+      cards.forEach(function(card, idx) {
+        card.style.setProperty('--card-i', String(Math.min(idx, 7)));
+      });
     }
     if (container) {
+      container.classList.remove('preview-closing');
       container.classList.add('has-preview');
       if (container.classList.contains('mini-mode')) {
         container.classList.add('has-pending-cards');
@@ -1000,14 +1129,37 @@
     }
   };
 
-  // Limpiar y ocultar Previsualizador Izquierdo
-  window.clearSplitView = function() {
+  // Limpiar y ocultar Previsualizador Izquierdo con salida GPU suave
+  window.clearSplitView = function(immediate = false) {
     const container = getDockContainer();
     const previewContent = getPreviewContent();
 
+    if (previewCloseTimer) {
+      clearTimeout(previewCloseTimer);
+      previewCloseTimer = null;
+    }
+
     if (container) {
-      container.classList.remove('has-preview');
       container.classList.remove('has-pending-cards');
+      const wasOpen = container.classList.contains('has-preview');
+      container.classList.remove('has-preview');
+      if (!immediate && wasOpen && !container.classList.contains('mini-mode')) {
+        container.classList.add('preview-closing');
+        previewCloseTimer = setTimeout(function() {
+          previewCloseTimer = null;
+          container.classList.remove('preview-closing');
+          if (previewContent) {
+            previewContent.innerHTML = '';
+          }
+          if (window.pywebview && window.pywebview.api && window.pywebview.api.sync_dock_hit_region) {
+            try {
+              window.pywebview.api.sync_dock_hit_region();
+            } catch (_) {}
+          }
+        }, 300);
+        return;
+      }
+      container.classList.remove('preview-closing');
     }
     if (previewContent) {
       previewContent.innerHTML = '';
@@ -1031,8 +1183,7 @@
       }
     }
 
-    const orbText = getStatusOrbText();
-    if (orbText) orbText.textContent = 'Esperando llamado...';
+    updateStatusOrbText('Esperando llamado...', true);
     syncSettingsStatusIndicator('WAITING', 'En espera');
   };
 
@@ -1040,9 +1191,12 @@
   window.setRecoveryStatus = function(label = '[Restableciendo núcleo...]') {
     const title = getStatusTitle();
     if (title) {
-      title.textContent = label;
+      title.textContent = 'NÚCLEO';
       title.className = 'status-thinking';
+      title.removeAttribute('title');
     }
+    const formatted = formatActionOrbText(label, 'Restableciendo núcleo...');
+    updateStatusOrbText(truncateOrbText(formatted), true);
     syncSettingsStatusIndicator('THINKING', 'Restableciendo núcleo...');
   };
 
@@ -1083,9 +1237,8 @@
       }
     }
 
-    const orbText = getStatusOrbText();
-    if (orbText && textoOrbe) {
-      orbText.textContent = truncateOrbText(textoOrbe);
+    if (textoOrbe) {
+      updateStatusOrbText(truncateOrbText(textoOrbe), true);
     }
 
     // El previsualizador izquierdo SOLO se renderiza en la respuesta final de Gemini (RF-5, RF-8)
@@ -1107,13 +1260,14 @@
           applyVizState('THINKING');
           const t = getStatusTitle();
           if (t) {
-            t.textContent = 'PENSANDO...';
+            t.textContent = 'PENSANDO';
             t.className = 'status-thinking';
+            t.removeAttribute('title');
           }
-          const o = getStatusOrbText();
-          if (o) {
-            o.textContent = '';
-          }
+          updateStatusOrbText(
+            isDeepFocusActive ? 'Analizando en profundidad...' : 'Procesando tu solicitud...',
+            true
+          );
           syncSettingsStatusIndicator(
             isDeepFocusActive ? 'REASONING_HIGH' : 'THINKING',
             isDeepFocusActive ? 'Razonamiento avanzado' : 'Procesando...'
@@ -1127,8 +1281,9 @@
           const t = getStatusTitle();
           if (t) {
             if (esperaRespuesta) {
-              t.textContent = 'ESCUCHANDO...';
+              t.textContent = 'ESCUCHANDO';
               t.className = 'status-listening';
+              t.removeAttribute('title');
             } else if (isFallbackActive) {
               t.textContent = '[FALLBACK: ALEXA]';
               t.className = 'fallback-warning';
@@ -1138,6 +1293,9 @@
               t.className = '';
               t.removeAttribute('title');
             }
+          }
+          if (esperaRespuesta) {
+            updateStatusOrbText('Te escucho...', true);
           }
           syncSettingsStatusIndicator(
             esperaRespuesta ? 'LISTENING' : 'WAITING',
@@ -1152,10 +1310,16 @@
       // Si no hay audio o falló la carga
       if (isAck) {
         applyVizState('THINKING');
-        const o = getStatusOrbText();
-        if (o) {
-          o.textContent = '';
+        const t = getStatusTitle();
+        if (t) {
+          t.textContent = 'PENSANDO';
+          t.className = 'status-thinking';
+          t.removeAttribute('title');
         }
+        updateStatusOrbText(
+          isDeepFocusActive ? 'Analizando en profundidad...' : 'Procesando tu solicitud...',
+          true
+        );
         syncSettingsStatusIndicator(
           isDeepFocusActive ? 'REASONING_HIGH' : 'THINKING',
           isDeepFocusActive ? 'Razonamiento avanzado' : 'Procesando...'
@@ -1210,10 +1374,12 @@
   // Animación de Emergencia desde la barra de tareas
   window.emergeFromTaskbar = function() {
     isCollapsing = false;
+    bumpFlowEpoch();
+    clearAllLifecycleTimers();
     const container = getDockContainer();
     if (container) {
-      container.classList.remove('dock-collapsing');
-      container.classList.remove('dock-emerging');
+      clearTransitionClasses(container);
+      container.classList.remove('settings-closing', 'preview-closing');
       void container.offsetWidth; // Forzar reflow para reproducir siempre la animación
       container.classList.add('dock-emerging');
     }
@@ -1229,19 +1395,25 @@
   window.collapseToTaskbar = function() {
     if (isCollapsing) return;
     isCollapsing = true;
+    const myEpoch = bumpFlowEpoch();
+    clearAllLifecycleTimers();
 
-    applySettingsOpenState(false);
+    applySettingsOpenState(false, true);
     window.stopAkaiVoice();
 
     const container = getDockContainer();
     if (container) {
-      container.classList.remove('dock-emerging');
-      container.classList.remove('dock-collapsing');
+      clearTransitionClasses(container);
       void container.offsetWidth; // Forzar reflow para reproducir siempre la animación
       container.classList.add('dock-collapsing');
     }
 
-    setTimeout(() => {
+    collapseStandbyTimer = setTimeout(() => {
+      collapseStandbyTimer = null;
+      if (activeBackendEpoch !== myEpoch) {
+        isCollapsing = false;
+        return;
+      }
       applyVizState('STANDBY'); // Detiene el loop de animación (0 FPS)
       if (window.pywebview && window.pywebview.api && window.pywebview.api.standby_completed) {
         window.pywebview.api.standby_completed();
@@ -1250,11 +1422,37 @@
     }, 320);
   };
 
-  // Modo Mini-Visualizador (88 × 88 px) (T8)
-  window.enterMiniMode = function() {
-    applySettingsOpenState(false);
+  // Coreografía en 2 Tiempos: Dock <-> Mini-Widget (Spec 029)
+  window.startMinimizeTransition = function(epoch = 0) {
+    const myEpoch = bumpFlowEpoch(epoch);
+    clearAllLifecycleTimers();
+    isCollapsing = false;
+    applySettingsOpenState(false, true);
     const container = getDockContainer();
     if (container) {
+      clearTransitionClasses(container);
+      container.classList.remove('settings-closing', 'preview-closing');
+      void container.offsetWidth;
+      container.classList.add('dock-minimizing');
+    }
+    minimizeAnimTimer = setTimeout(() => {
+      minimizeAnimTimer = null;
+      if (activeBackendEpoch !== myEpoch) return;
+      if (window.pywebview && window.pywebview.api && window.pywebview.api.commit_minimize_geometry) {
+        window.pywebview.api.commit_minimize_geometry(myEpoch);
+      }
+    }, 220);
+  };
+
+  window.enterMiniMode = function(forSpring = false) {
+    applySettingsOpenState(false, true);
+    const container = getDockContainer();
+    if (container) {
+      clearTransitionClasses(container);
+      container.classList.remove('settings-closing', 'preview-closing');
+      if (forSpring) {
+        container.classList.add('mini-pre-spring');
+      }
       container.classList.add('mini-mode');
     }
     document.body.classList.add('mini-mode-active');
@@ -1264,17 +1462,92 @@
     }
   };
 
-  window.exitMiniMode = function() {
+  window.finishMiniSpringIn = function(epoch = 0) {
+    if (epoch && epoch !== activeBackendEpoch) return;
+    if (minimizeAnimTimer) {
+      clearTimeout(minimizeAnimTimer);
+      minimizeAnimTimer = null;
+    }
+    const myEpoch = activeBackendEpoch;
+    const container = getDockContainer();
+    if (!container) return;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (myEpoch && myEpoch !== activeBackendEpoch) return;
+        container.classList.remove('mini-pre-spring', 'dock-minimizing', 'mini-exiting');
+        void container.offsetWidth;
+        container.classList.add('mini-spring-in');
+      });
+    });
+    // Watchdog anti-bloqueo (CL-2)
+    setTimeout(() => {
+      if (container.classList.contains('mini-pre-spring')) {
+        container.classList.remove('mini-pre-spring');
+        container.classList.add('mini-spring-in');
+      }
+    }, 650);
+  };
+
+  window.startRestoreTransition = function(epoch = 0) {
+    const myEpoch = bumpFlowEpoch(epoch);
+    clearAllLifecycleTimers();
+    isCollapsing = false;
     const container = getDockContainer();
     if (container) {
+      clearTransitionClasses(container);
+      void container.offsetWidth;
+      container.classList.add('mini-exiting');
+    }
+    restoreAnimTimer = setTimeout(() => {
+      restoreAnimTimer = null;
+      if (activeBackendEpoch !== myEpoch) return;
+      if (window.pywebview && window.pywebview.api && window.pywebview.api.commit_restore_geometry) {
+        window.pywebview.api.commit_restore_geometry(myEpoch);
+      }
+    }, 200);
+  };
+
+  window.exitMiniMode = function(forSpring = false) {
+    const container = getDockContainer();
+    if (container) {
+      clearTransitionClasses(container);
       container.classList.remove('mini-mode');
       container.classList.remove('has-pending-cards');
+      if (forSpring) {
+        container.classList.add('dock-pre-spring');
+      }
     }
     document.body.classList.remove('mini-mode-active');
     const viz = getVisualizer();
     if (viz && typeof viz.setMiniMode === 'function') {
       viz.setMiniMode(false);
     }
+  };
+
+  window.finishDockSpringIn = function(epoch = 0) {
+    if (epoch && epoch !== activeBackendEpoch) return;
+    if (restoreAnimTimer) {
+      clearTimeout(restoreAnimTimer);
+      restoreAnimTimer = null;
+    }
+    const myEpoch = activeBackendEpoch;
+    const container = getDockContainer();
+    if (!container) return;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (myEpoch && myEpoch !== activeBackendEpoch) return;
+        container.classList.remove('dock-pre-spring', 'mini-exiting', 'dock-minimizing');
+        void container.offsetWidth;
+        container.classList.add('dock-spring-in');
+      });
+    });
+    // Watchdog anti-bloqueo (CL-2)
+    setTimeout(() => {
+      if (container.classList.contains('dock-pre-spring')) {
+        container.classList.remove('dock-pre-spring');
+        container.classList.add('dock-spring-in');
+      }
+    }, 650);
   };
 
   // Event Listeners
@@ -1321,7 +1594,7 @@
     if (btnOpenLiveConsole) {
       btnOpenLiveConsole.addEventListener('click', function(e) {
         e.stopPropagation();
-        applySettingsOpenState(false);
+        applySettingsOpenState(false, true);
         if (window.pywebview && window.pywebview.api && window.pywebview.api.open_live_console) {
           window.pywebview.api.open_live_console();
         }

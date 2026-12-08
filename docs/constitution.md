@@ -21,9 +21,11 @@ Akai es un asistente virtual a nivel de sistema operativo diseñado para ser ult
 5. **Estrategia de Testing:** Harness ligero `tools/qa_baseline.py --all` + pruebas reales verificando la UI directamente en PyWebView. Sin frameworks de testing automático (como pytest) para mantener la simplicidad y evitar dependencias innecesarias.
 
 ## 4. Sistema de Diseño (UI/UX)
-La interfaz generada por PyWebView opera como un ecosistema visual minimalista y audio-reactivo (Dock Compacto + Panel Modular de Configuración + Ventana Expandida de Contenido/Consola/Tokens), sin campos de entrada de texto conversacionales (la interacción principal con el asistente es por voz).
-*   **Estilo:** Glassmorphism limpio (sin frameworks CSS pesados).
-*   **Fondos:** Negro obsidiana.
-*   **Tonos Base:** Gris platino para elementos estructurales y blancos.
-*   **Acentos:** Rojo (#D60B0B).
-*   **Iconografía:** Librería Boxicons.
+La interfaz generada por PyWebView opera como un ecosistema visual minimalista y audio-reactivo (Dock Compacto + Panel Modular de Configuración + Mini-Widget + Ventana Expandida de Contenido/Consola/Tokens), sin campos de entrada de texto conversacionales (la interacción principal con el asistente es por voz).
+*   **Estilo:** **Flat Matte Dark Surface Elevation** (CSS nativo sin frameworks externos; cero tintes borgoña/vino ni tonos salmón/rosados).
+*   **Superficies y Fondos:** Capas mate neutras en gris/grafito oscuro con translucidez sutil (`~86–90%`, base `rgba(18, 18, 21, 0.88)`), elevación discreta (`rgba(27, 27, 32, 0.90)`) y ranuras hundidas (`rgba(12, 12, 14, 0.92)`).
+*   **Bordes y Elevación:** Bordes *hairline* neutros `1px` (`rgba(255, 255, 255, 0.12)`) con reflejo superior sutil (`inset 0 1px 0 rgba(255, 255, 255, 0.06)`) y sombra mate limpia sin halos cromáticos.
+*   **Regla del Rojo Puro:** En reposo (`WAITING`/`STANDBY`), la UI y el Orbe 3D se mantienen 100% monocromáticos (grafito, blanco `#FFFFFF` y platino `#E5E4E2`). El rojo puro saturado (`#D60B0B` / `#E11D2E` / `#9E0808`) se reserva exclusivamente para estados activos (`LISTENING`, `THINKING`, `SPEAKING`, `DEEP_FOCUS`, `FALLBACK`), el Orbe 3D activo y controles interactivos activos. Excepción única aprobada: `#FF7A8A` exclusivamente para severidad media (`warning`) en la pestaña **Tokens**.
+*   **Modo Deep Focus (`Neon High`):** Superficie obsidiana mate neutra (`94%`, `rgba(11, 11, 13, 0.94)`), borde *hairline* neutro, riel superior fino en rojo puro (`2px` recortado por `overflow: hidden`) y píldora discreta **`NEON`**, sin halos difusos (`0 0 24px`).
+*   **Animaciones GPU Cero-Parpadeo:** Exclusivamente propiedades compuestas en GPU (`transform`, `opacity`) a `60–165 Hz` (`~320–380 ms` con física *spring* sutil y soporte `prefers-reduced-motion: reduce`), respaldadas en PyWebView/Win32 por inicialización única de DWM (`_dwm_initialized_hwnds`), lienzo constante / cambio geométrico atómico invisible y coreografía en 2 tiempos.
+*   **Iconografía:** Librería Boxicons y SVG inline limpio.

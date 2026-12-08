@@ -93,6 +93,17 @@
     'gemini-weekly': null
   };
 
+  let expandedTransitionEpoch = 0;
+  let expandedCollapseTimer = null;
+
+  function applyStaggerToCards(rootEl) {
+    if (!rootEl) return;
+    const cards = rootEl.querySelectorAll('.cards-container .card');
+    cards.forEach(function(card, idx) {
+      card.style.setProperty('--card-i', String(Math.min(idx, 7)));
+    });
+  }
+
   // Desvanecimiento inteligente de scroll (Smart Scroll Masking)
   function updateScrollMask() {
     if (!expandedScrollArea) return;
@@ -698,6 +709,7 @@
     if (expandedContent) {
       if (hasHtml) {
         expandedContent.innerHTML = htmlContent;
+        applyStaggerToCards(expandedContent);
       } else {
         expandedContent.innerHTML = '<div class="empty-placeholder">Esperando contenido estructurado...</div>';
       }
@@ -784,6 +796,7 @@
     if (!expandedContent) return;
     if (htmlContent && htmlContent.trim()) {
       expandedContent.innerHTML = htmlContent;
+      applyStaggerToCards(expandedContent);
     }
     if (expandedScrollArea) {
       expandedScrollArea.scrollTop = 0;
@@ -791,32 +804,80 @@
     requestAnimationFrame(updateScrollMask);
   };
 
-  // Animaciones de ciclo de vida (RF-30)
-  window.collapseToTaskbar = function() {
+  // Animaciones GPU de ciclo de vida (Spec 029: scale 0.96 -> 1.0, opacity 0 -> 1)
+  window.prepareEmerge = function() {
+    expandedTransitionEpoch += 1;
+    if (expandedCollapseTimer) {
+      clearTimeout(expandedCollapseTimer);
+      expandedCollapseTimer = null;
+    }
+    if (expandedWindow) {
+      expandedWindow.classList.remove('window-collapsing', 'window-emerging');
+      expandedWindow.classList.add('window-pre-emerge');
+    }
+  };
+
+  window.collapseToTaskbar = function(backendEpoch = 0) {
+    expandedTransitionEpoch += 1;
+    const myEpoch = expandedTransitionEpoch;
+    if (expandedCollapseTimer) {
+      clearTimeout(expandedCollapseTimer);
+      expandedCollapseTimer = null;
+    }
     pauseTokensTimer();
     resetRestartConfirmation();
     if (expandedWindow) {
-      expandedWindow.classList.remove('window-collapsing');
+      expandedWindow.classList.remove('window-emerging', 'window-pre-emerge', 'window-collapsing');
       void expandedWindow.offsetWidth;
       expandedWindow.classList.add('window-collapsing');
     }
+    expandedCollapseTimer = setTimeout(function() {
+      expandedCollapseTimer = null;
+      if (expandedTransitionEpoch !== myEpoch) return;
+      if (window.pywebview && window.pywebview.api && window.pywebview.api.on_expanded_collapsed) {
+        try {
+          window.pywebview.api.on_expanded_collapsed(backendEpoch || 0);
+        } catch (_) {}
+      }
+    }, 280);
   };
 
   window.emergeFromTaskbar = function() {
-    if (expandedWindow) {
-      expandedWindow.classList.remove('window-collapsing');
-      void expandedWindow.offsetWidth;
+    expandedTransitionEpoch += 1;
+    const myEpoch = expandedTransitionEpoch;
+    if (expandedCollapseTimer) {
+      clearTimeout(expandedCollapseTimer);
+      expandedCollapseTimer = null;
     }
+    if (!expandedWindow) return;
+    expandedWindow.classList.remove('window-collapsing', 'window-emerging');
+    expandedWindow.classList.add('window-pre-emerge');
+    requestAnimationFrame(function() {
+      requestAnimationFrame(function() {
+        if (expandedTransitionEpoch !== myEpoch) return;
+        expandedWindow.classList.remove('window-pre-emerge');
+        void expandedWindow.offsetWidth;
+        expandedWindow.classList.add('window-emerging');
+      });
+    });
+    // Watchdog anti-bloqueo
+    setTimeout(function() {
+      if (expandedWindow.classList.contains('window-pre-emerge')) {
+        expandedWindow.classList.remove('window-pre-emerge');
+        expandedWindow.classList.add('window-emerging');
+      }
+    }, 650);
   };
 
-  // Sincronización del Modo Deep Focus en Ventana Grande (Spec 014)
+  // Sincronización del Modo Deep Focus en Ventana Grande (Spec 014 / Spec 029)
   window.setDeepFocus = function(enabled) {
+    const active = !!enabled;
     if (expandedWindow) {
-      if (enabled) {
-        expandedWindow.classList.add('dock-deep-focus');
-      } else {
-        expandedWindow.classList.remove('dock-deep-focus');
-      }
+      expandedWindow.classList.toggle('dock-deep-focus', active);
+    }
+    const neonPill = document.getElementById('expanded-neon-pill');
+    if (neonPill) {
+      neonPill.setAttribute('aria-hidden', active ? 'false' : 'true');
     }
   };
 

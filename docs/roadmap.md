@@ -325,69 +325,29 @@ Para evitar latencias de síntesis Edge-TTS entre segmentos, los avisos vocales 
 
 ---
 
-## 10. `[ ]` Revisión Estética Integral de la Interfaz Gráfica, Motor Markdown/LaTeX Dinámico y Micro-Animaciones Orgánicas (Spec Mayor — `/sdd-team` + Skill `frontend-design`)
+## 10. Revisión Estética Integral (*Spec 029* `[x]`) & Motor Markdown/LaTeX Dinámico (*Spec 030* `[ ]`)
 
-> **Prioridad:** Alta (Spec Mayor `/sdd-team` planificada para una **sesión dedicada completa — ventana de 5 horas**, dada la importancia crítica de la interfaz gráfica y la profundidad de las auditorías visuales en vivo).  
-> **Visión y Objetivo Unificado:** Modernizar el motor de lectura y renderizado enriquecido de Markdown dinámico + LaTeX offline (en `#preview-module` izquierdo y `expanded_window`) **en conjunto** con la auditoría estética integral de toda la interfaz de Akai apoyándose en la skill **`frontend-design`** y en capturas de pantalla temporales en vivo. De esta forma, cada componente dinámico que genere Akai en Markdown lucirá elegante y 100% coherente con la estética *Smoked-Glass* del resto del sistema, y cada despliegue, repliegue y cambio de estado correrá con fluidez orgánica (*buttery smooth*) y cero saltos de maquetación (*layout shift*).
+> **Estado Actual:** La auditoría estética integral, migración a **Flat Matte Dark Surface Elevation**, rediseño de **Deep Focus (`Neon High`)**, Orbe 3D rojo puro, `#status-module` de 3 líneas (`102 px`) y animaciones GPU cero-parpadeo fueron implementados y certificados al 100% en la **Spec 029** (`specs/029-ui-redesign-and-zero-flicker-animations/`, **`21/21 PASA`**). Queda pendiente la **Sección 10.1** (Motor Enriquecido de Markdown Dinámico y LaTeX Offline `KaTeX`) para la próxima **Spec 030**.
 
-### 10.1. Motor de Renderizado Enriquecido de Markdown Dinámico & LaTeX Offline (Módulo Izquierdo y Ventana Expandida)
+### 10.1. `[ ]` Motor de Renderizado Enriquecido de Markdown Dinámico & LaTeX Offline — Próxima Spec 030 (Módulo Izquierdo y Ventana Expandida)
 * **Diagnóstico del Parser Actual:** Actualmente, el renderizador en `src/backend/core.py` (`parse_markdown_to_html`) opera con un motor regex ligero sin soporte para tablas, bloques dinámicos enriquecidos ni fórmulas algebraicas. Si el LLM emite tablas (`| col | col |`), las filas colapsan en párrafos corridos; si emite bloques enriquecidos o notación LaTeX (`$...$`), se muestran planos o como código crudo.
 * **Pilares de Arquitectura y Diseño Visual (`frontend-design`):**
   1. **Parser Nativo de Tablas GFM en Backend (`src/backend/core.py`):**
      * Extensión de `parse_markdown_to_html` con un reconocedor robusto de bloques tabulares GitHub Flavored Markdown (`|`).
-     * Generación estructurada de elementos semánticos `<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>` y `<td>` con clases *Smoked-Glass* (`.akai-table`) y contenedores con scroll horizontal elástico suave si superan los `514 px` del Dock.
+     * Generación estructurada de elementos semánticos `<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>` y `<td>` con clases *Flat Matte Dark* (`.akai-table`) y contenedores con scroll horizontal elástico suave si superan los `514 px` del Dock.
   2. **Librería KaTeX 100% Local y Offline en Frontend (`src/frontend/libs/katex/`):**
      * Incrustación de los archivos estáticos de KaTeX (`katex.min.js`, `katex.min.css` y fuentes vectoriales WOFF2) manteniendo estricta la política *Zero-Bloatware* (cero peticiones a CDNs ni dependencias en la nube).
      * Invocación automática en `src/frontend/app.js` (`renderMathInElement`) al inyectar contenido en `#preview-content` y en `expanded_window`, renderizando fórmulas en línea (`$...$`) y bloques algebraicos (`$$...$$`).
   3. **Bloques Dinámicos y Componentes Visuales Enriquecidos en Markdown:**
-     * Optimización del motor para soportar y renderizar con acabados *Smoked-Glass* elegantes y legibles más elementos dinámicos en el módulo izquierdo desplegado y en ventana grande: **callouts/alertas** (`> [!NOTE]`, `[!TIP]`, `[!WARNING]`, `[!IMPORTANT]`), **bloques de código con cabecera de lenguaje y botón de copiado rápido**, **tarjetas/badges estructurados**, **citas estilizadas**, **separadores refinados**, **listas anidadas y checklists interactivos/visuales**.
-     * Armonización de fondos obsidiana translúcidos, bordes carmesí sutiles (`rgba(255, 30, 30, 0.25)`), jerarquía tipográfica y márgenes para que cada bloque dinámico se sienta nativo de la UI de Akai.
+     * Optimización del motor para soportar y renderizar con acabados *Flat Matte Dark* elegantes y legibles más elementos dinámicos en el módulo izquierdo desplegado y en ventana grande: **callouts/alertas** (`> [!NOTE]`, `[!TIP]`, `[!WARNING]`, `[!IMPORTANT]`), **bloques de código con cabecera de lenguaje y botón de copiado rápido**, **tarjetas/badges estructurados**, **citas estilizadas**, **separadores refinados**, **listas anidadas y checklists interactivos/visuales**.
+     * Armonización de superficies mate neutras, bordes *hairline*, acentos carmesí puros (`#D60B0B` / `#E11D2E`), jerarquía tipográfica y márgenes para que cada bloque dinámico se sienta nativo de la UI de Akai.
   4. **Actualización de Directivas en `src/akai_brain/AGENTS.md`:**
      * Una vez implementado este soporte, se levantará la restricción temporal de tablas y LaTeX en las instrucciones del cerebro de Akai, guiándolo sobre cuándo aprovechar tablas GFM, fórmulas KaTeX y bloques dinámicos enriquecidos en `modulo_izquierdo`.
 
-### 10.2. Dock Compacto & Ciclos de Estado (Entrada y Retirada al Reloj de Windows)
-* **Despliegue y Repliegue Orgánico:** Transición suave de entrada y salida vertical (`translateY` + `opacity`) con curvas Bézier desaceleradas de tipo *spring physics* (ej. `cubic-bezier(0.16, 1, 0.3, 1)`), logrando que el Dock emerja y se oculte en la barra de tareas como una extensión natural del sistema operativo.
-* **Transiciones de Estado Suaves:** Desvanecimiento e interpolación continua al alternar entre `STANDBY`, `LISTENING`, `THINKING` y `SPEAKING`, eliminando cambios de color o visibilidad en seco.
-
-### 10.3. Módulo Previsualizador Izquierdo (Tarjetas de Resultados y Markdown Dinámico)
-* **Expansión y Retracción Lateral Elástica:** La apertura del módulo lateral izquierdo para mostrar tarjetas o Markdown dinámico debe animar su ancho (`transform: translateX` / `scaleX`) con aceleración por GPU, sin saltos bruscos ni tirones en el contenedor del Dock.
-* **Aparición Escalonada de Tarjetas (*Staggered Entrance*):** Al desplegar listas de archivos o respuestas, las tarjetas emergen con un leve retraso secuencial encadenado (30-50 ms entre cada una) con deslizamiento ascendente sutil, aportando un acabado visual premium de alta gama.
-
-### 10.4. Ventana Grande Desplegada (Expanded Window)
-* **Apertura y Cierre con Escala Sutil:** Entrada de la ventana flotante con desvanecimiento de opacidad suave (0.0 a 1.0) y micro-escalado (0.97 a 1.0) simulando la física de un modal nativo de Windows 11.
-* **Redimensionamiento y Scroll:** Inercia visual fluida en el área de contenido (`scrollbar-gutter: stable`, aceleración por hardware) y transiciones limpias al desacoplarse del Dock.
-
-### 10.5. Mini-Visualizador Low-Poly (88 × 88 px)
-* **Transición Morfológica Fluida:** Animación elástica continua al presionar el botón de minimizar (`—`), contrayendo el Dock Compacto hacia el Mini-Widget de 88×88 px sin cortes de visibilidad ni pérdidas de fotogramas.
-* **Arrastre Suave a Alta Frecuencia:** Optimización del arrastre Win32 para monitores de alta tasa de refresco (120/144 Hz) sin efecto *judder* o retraso de arrastre.
-
-### 10.6. Orbe 3D y Efectos de Resplandor (Three.js & Shaders)
-* **Interpolación Continua (*Lerp*):** Suavizado de todas las variables de dinámica (frecuencias de audio, velocidad de rotación, intensidad de Bloom y mezcla de color rojo carmesí `#D60B0B`) para evitar cualquier temblor en los vértices del icosaedro.
-* **Respiración de Reposo Orgánica:** Transición imperceptible de amplitud y brillo al entrar y salir del estado de reposo.
-
-### 10.7. Micro-Interacciones en Controles y Botones
-* **Feedback Táctil-Visual Inmediato:** Transiciones fluidas en estados `:hover`, `:active` y *focus* en botones (`✕`, `—`, `⚙`, `⛶`), botón de copiado en bloques de código, enlaces interactivos y tiradores (`transform: scale(0.92)`, `backdrop-filter` dinámico) con tiempos de respuesta óptimos (150 a 200 ms).
-* **Directivas de Rendimiento:** Uso exclusivo de CSS3 nativo (`transform: translate3d`, `opacity`, `will-change`) procesado en el hilo compositor de GPU de Chromium/WebView2, manteniendo estrictamente el principio *Zero-Bloatware* (sin librerías pesadas de animación externas) y el consumo de ~0% de CPU en reposo.
-
-### 10.8. Auditoría Estética Integral de Toda la Interfaz (Skill `frontend-design`)
-* **Revisión Completa de Acabado Visual:** Evaluar y pulir de forma holística toda la interfaz actual (`index.html`, `styles.css`, `expanded.html`, `expanded.css`, el módulo de configuración superior y los componentes renderizados de Markdown) aplicando los criterios de dirección artística de la skill **`frontend-design`** en HTML/CSS 100% nativo.
-* **Dimensiones a Auditar y Elevar:**
-  * Jerarquía tipográfica, interlineado, pesos de fuente y legibilidad en fondos oscuros translúcidos.
-  * Equilibrio del cristal ahumado (`.smoked-glass`), profundidad de bordes, reflejos sutiles y balance del acento carmesí `#D60B0B`.
-  * Proporciones, márgenes internos (*padding*), alineación de botones/iconografía y presentación estética integral de tarjetas `[1]`, `[2]`, listas anidadas, checklists, callouts, bloques de código, enlaces, citas, tablas GFM y fórmulas KaTeX.
-  * Cohesión visual absoluta entre el Dock Compacto, el Previsualizador Izquierdo, el Panel del Engranaje, el Mini-Widget y la Ventana Grande Desplegada.
-
-### 10.9. Protocolo de Inspección Visual Iterativa en Vivo (Ejecución Autónoma con Screenshots Temporales)
-* **Sesión Autónoma en Escritorio Real:** El usuario cederá temporalmente el equipo para que el agente lance, controle e inspeccione a Akai libremente en ventanas PyWebView reales (cero mocks ciegos), ejercitando todas las permutaciones posibles de la interfaz:
-  1. **Dock Compacto:** Despliegue base y alternancia entre estados visuales (`LISTENING`, `THINKING`, `SPEAKING`, `REASONING_HIGH`).
-  2. **Previsualizador Izquierdo y Ventana Grande Desplegada (`expanded_window`):** Inyección de payloads de prueba variados (textos extensos, tarjetas `[1]`/`[2]`, listas anidadas, checklists, encabezados, enlaces, callouts, bloques de código con cabecera, tablas GFM y fórmulas KaTeX) para auditar cómo lucen todos los tipos de formato dinámico tanto en compacto como en grande.
-  3. **Panel del Engranaje (`#settings-module`) y Cambio de Modos:** Desplegar/replegar el panel superior, minimizar al **Mini-Visualizador (`88×88 px`)**, volver a restaurar el Dock Compacto, expandir a Ventana Grande y verificar el encaje visual completo en cada transición de estado.
-* **Bucle Visual con Capturas Temporales (*Visual QA Loop*):**
-  * En cada configuración desplegada, el agente tomará capturas de pantalla temporales (en `%TEMP%`, con **eliminación obligatoria** al concluir la sesión para mantener *Zero-Clutter* y el repositorio inmaculado).
-  * Inspeccionará cada captura visualmente en tiempo real para detectar defectos de alineación, contraste, cortes de texto, desbordamientos o asperezas estéticas, iterando sobre el CSS/HTML/parser hasta perfeccionar cada módulo.
-* **Alcance Realista de la Inspección por Capturas:**
-  * Las capturas de pantalla se centrarán en auditar y pulir la **estética visual, composición, tipografía y proporciones** de todos los módulos y modos desplegados.
-  * La fluidez temporal de las **micro-animaciones** (curvas Bézier, *staggering* y suavidad a 60–144 FPS) se implementará con aceleración GPU nativa y quedará sujeta a la validación visual en movimiento por parte del usuario.
+### 10.2. `[x]` Dock Compacto, Previsualizador, Ventana Expandida, Mini-Widget, Orbe Rojo Puro y Animaciones GPU Cero-Parpadeo (Completado — Spec 029, `21/21 PASA`)
+* **Sistema *Flat Matte Dark Surface Elevation* & Regla del Rojo Puro:** Superficies mate neutras (`88%` estándar, `94%` obsidiana en Deep Focus) con bordes *hairline* neutros y reflejo superior sutil; reposo monocromático y rojo puro (`#D60B0B` / `#E11D2E` / `#9E0808`) reservado para estados activos, controles activos, enlaces y Orbe 3D (`WAITING` blanco/platino → activos rojo puro sin salmón; `#FF7A8A` confinado únicamente a severidad media de **Tokens**).
+* **Deep Focus (`Neon High`) & `#status-module` (`210 × 102 px`):** Riel superior `2px` en rojo puro sin halos + píldora `NEON`, `#status-module` centrado con salto automático a 3 líneas y acciones normalizadas sin corte en línea 1 (`+17 px` alineado con `#preview-module` `324 px`).
+* **Zero-Flicker (`SetWindowRgn` + Lienzo Constante `514 × 580` + Coreografía 2 Tiempos):** Inicialización única DWM (`_dwm_initialized_hwnds`), cero parpadeo DXGI al abrir `⚙` o `#preview-module`, coreografía 2 tiempos con `_transition_epoch` anti-race (`~320–380 ms` *spring*) en Wake/Standby, Mini-Widget (`88×88 px`) ↔ Dock y `expanded_window`, más alineación normativa de `docs/constitution.md` (§4) y `.agents/skills/web-ui-bridge/SKILL.md`.
 
 ---
 

@@ -19,8 +19,8 @@
 <body>
   <div id="dock-container" class="dock-emerging">
     
-    <!-- Columna Izquierda: Previsualizador Compacto (260 × 307 px) -->
-    <div id="preview-module" class="smoked-glass">
+    <!-- Columna Izquierda: Previsualizador Compacto (260 × 324 px) -->
+    <div id="preview-module" class="flat-matte">
       <button id="btn-expand-dock" class="btn-expand" title="Expandir a Ventana Grande (↖)">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
           <line x1="17" y1="17" x2="7" y2="7"></line>
@@ -30,10 +30,10 @@
       <div id="preview-content"></div>
     </div>
 
-    <!-- Columna Derecha Fija (210 × 307 px; 210 × 531 px con panel modular abierto) -->
+    <!-- Columna Derecha Fija (210 × 324 px; 210 × 548 px con panel modular abierto) -->
     <div id="right-column">
       <!-- Fila 0 (Modular Desplegable): Panel de Configuración Rápida (210 × 212 px) -->
-      <div id="settings-module" class="smoked-glass" role="region" aria-label="Panel de configuración modular">
+      <div id="settings-module" class="flat-matte" role="region" aria-label="Panel de configuración modular">
         <!-- Bloque 1: Estado Operativo y Perfil Cognitivo -->
         <div id="settings-status-slot">
           <div class="settings-status-row">
@@ -157,7 +157,7 @@
       </div>
 
       <!-- Fila 1: Visualizador 3D (210 × 210 px) -->
-      <div id="visualizer-module" class="smoked-glass">
+      <div id="visualizer-module" class="flat-matte">
         <!-- Botón de Configuración Modular (⚙) -->
         <button id="btn-settings-dock" class="btn-dock-action" type="button" title="Configuración y utilidades" aria-expanded="false" aria-controls="settings-module">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -191,9 +191,12 @@
         <div id="visualizer-container"></div>
       </div>
 
-      <!-- Fila 2: Módulo de Estado / Texto Orbe (210 × 85 px) -->
-      <div id="status-module" class="smoked-glass">
-        <div id="status-title">AKAI</div>
+      <!-- Fila 2: Módulo de Estado / Texto Orbe (210 × 102 px) -->
+      <div id="status-module" class="flat-matte">
+        <div class="status-header-row">
+          <div id="status-title">AKAI</div>
+          <span id="status-neon-pill" class="neon-pill" aria-hidden="true">NEON</span>
+        </div>
         <div id="status-orb-text">Esperando llamado...</div>
       </div>
     </div>

@@ -1,28 +1,44 @@
 /* ==========================================================================
-   AKAI OS ASSISTANT — DOCK COMPACTO (SMOKED GLASSMORPHISM)
-   Spec 008: Grilla 2x2, Vidrio Ahumado, Borde Carmesí y Animaciones de Tareas
+   AKAI OS ASSISTANT — DOCK COMPACTO (FLAT MATTE DARK SURFACE ELEVATION)
+   Spec 029: Superficies mate neutras, Rojo Puro en activos y GPU Cero-Parpadeo
    ========================================================================== */
 
 :root {
-  /* Paleta Base Smoked Glassmorphism Carmesí (Translúcido sobre Escritorio) */
-  --bg-smoked-glass: rgba(10, 4, 7, 0.64);
-  --bg-smoked-glass-elevated: rgba(14, 6, 10, 0.74);
-  --border-crimson: 1px solid rgba(255, 60, 60, 0.26);
-  --border-crimson-hover: 1px solid rgba(255, 80, 80, 0.55);
-  --shadow-deep: 0 4px 10px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(255, 20, 20, 0.08);
-  --inner-vignette: inset 0 0 22px rgba(0, 0, 0, 0.55);
+  /* Superficies Mate Neutras (Flat Matte Dark Surface Elevation) */
+  --surface-base: rgba(18, 18, 21, 0.88);
+  --surface-elevated: rgba(27, 27, 32, 0.90);
+  --surface-recessed: rgba(12, 12, 14, 0.92);
+  --surface-hover: rgba(38, 38, 45, 0.92);
+  --surface-deep-focus: rgba(11, 11, 13, 0.94);
+
+  /* Bordes Hairline y Elevación Tonal */
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-default: rgba(255, 255, 255, 0.12);
+  --border-hover: rgba(255, 255, 255, 0.24);
+  --surface-specular: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-matte: 0 8px 24px rgba(0, 0, 0, 0.48);
 
   /* Tipografía */
   --font-base: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Segoe UI Emoji', sans-serif;
   --font-mono: 'JetBrains Mono', 'Consolas', monospace;
   --text-white: #FFFFFF;
   --text-platinum: #E5E4E2;
-  --text-muted: rgba(229, 228, 226, 0.65);
-  --accent-crimson: #D60B0B;
+  --text-secondary: rgba(229, 228, 226, 0.72);
+  --text-muted: rgba(229, 228, 226, 0.56);
 
-  /* Animación */
-  --ease-smooth: cubic-bezier(0.16, 1, 0.3, 1);
-  --transition-fast: 220ms var(--ease-smooth);
+  /* Regla del Rojo Puro (exclusivo para estados activos y controles activos) */
+  --accent-crimson: #D60B0B;
+  --accent-crimson-bright: #E11D2E;
+  --accent-crimson-deep: #9E0808;
+  --accent-crimson-tint: rgba(214, 11, 11, 0.16);
+  --accent-crimson-border: rgba(214, 11, 11, 0.55);
+
+  /* Curvas y Tiempos GPU (60-165 Hz) */
+  --ease-spring: cubic-bezier(0.22, 1.12, 0.36, 1);
+  --ease-cinematic: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-major: 350ms;
+  --duration-exit: 300ms;
+  --duration-micro: 160ms;
 }
 
 * {
@@ -44,49 +60,114 @@ html, body {
   justify-content: flex-end;
 }
 
-/* Contenedor General del Dock (Alineado en Esquina Inferior Derecha) */
+/* Lienzo Constante del Dock (514 × 580 px lógicos en modo Dock) */
 #dock-container {
+  width: 100vw;
+  height: 100vh;
   display: flex;
   gap: 12px;
   align-items: flex-end;
   justify-content: flex-end;
   padding: 16px;
+  position: relative;
   transform-origin: bottom right;
   opacity: 0;
+  will-change: transform, opacity;
 }
 
-/* Paneles Smoked Glassmorphism */
+/* Superficie Base Flat Matte */
+.flat-matte,
 .smoked-glass {
-  background: linear-gradient(135deg, rgba(24, 10, 16, 0.78) 0%, rgba(10, 4, 7, 0.88) 100%);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border: var(--border-crimson);
-  box-shadow: inset 0 1px 1px 0 rgba(255, 120, 120, 0.28), var(--shadow-deep), var(--inner-vignette);
+  background: var(--surface-base);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--surface-specular), var(--shadow-matte);
   position: relative;
-  transition: background 400ms var(--ease-smooth),
-              border-color 400ms var(--ease-smooth),
-              box-shadow 400ms var(--ease-smooth);
+  transition: background 280ms var(--ease-cinematic),
+              border-color 280ms var(--ease-cinematic),
+              box-shadow 280ms var(--ease-cinematic);
+}
+
+/* Riel Superior 2px para Deep Focus (Neon High) */
+#preview-module::before,
+#settings-module::before,
+#visualizer-module::before,
+#status-module::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  pointer-events: none;
+  z-index: 45;
+  opacity: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(214, 11, 11, 0.18) 0%,
+    var(--accent-crimson) 12%,
+    var(--accent-crimson-bright) 50%,
+    var(--accent-crimson) 88%,
+    rgba(214, 11, 11, 0.18) 100%
+  );
+  transition: opacity 320ms var(--ease-cinematic);
 }
 
 /* ==========================================================================
-   COLUMNA IZQUIERDA: PREVISUALIZADOR COMPACTO (260 × 307 px)
+   COLUMNA IZQUIERDA: PREVISUALIZADOR COMPACTO (260 × 324 px)
+   Permanece montado en el flex flow con visibility: hidden para 0 reflujo en #right-column
    ========================================================================== */
 #preview-module {
-  display: none;
+  display: flex;
+  visibility: hidden;
+  pointer-events: none;
+  opacity: 0;
   width: 260px;
   min-width: 260px;
   max-width: 260px;
-  height: 307px;
-  min-height: 307px;
-  max-height: 307px;
-  border-radius: 18px;
+  height: 324px;
+  min-height: 324px;
+  max-height: 324px;
+  border-radius: 16px;
   overflow: hidden;
   flex-direction: column;
+  z-index: 1;
+  transform: translate3d(32px, 0, 0) scale(0.96);
+  transform-origin: right center;
+  will-change: transform, opacity;
 }
 
-/* Se muestra cuando el dock tiene la clase has-preview */
 #dock-container.has-preview #preview-module {
-  display: flex;
+  visibility: visible;
+  pointer-events: auto;
+  animation: previewSlideIn 340ms var(--ease-spring) forwards;
+}
+
+#dock-container.preview-closing #preview-module {
+  visibility: visible;
+  pointer-events: none;
+  animation: previewSlideOut 300ms var(--ease-cinematic) forwards;
+}
+
+@keyframes previewSlideIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(32px, 0, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes previewSlideOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(26px, 0, 0) scale(0.96);
+  }
 }
 
 /* Botón de Expansión en la Esquina Superior Izquierda (↖) */
@@ -98,26 +179,37 @@ html, body {
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  background: rgba(22, 10, 14, 0.75);
-  border: 1px solid rgba(255, 60, 60, 0.3);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-default);
   color: var(--text-platinum);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: transform var(--duration-micro) var(--ease-cinematic),
+              background var(--duration-micro) var(--ease-cinematic),
+              border-color var(--duration-micro) var(--ease-cinematic),
+              color var(--duration-micro) var(--ease-cinematic);
   font-size: 14px;
 }
 
 .btn-expand:hover {
-  background: rgba(214, 11, 11, 0.35);
-  border: var(--border-crimson-hover);
-  color: #FFFFFF;
-  transform: scale(1.08);
-  box-shadow: 0 0 12px rgba(255, 40, 40, 0.4);
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+  color: var(--text-white);
+  transform: scale(1.06);
 }
 
-/* Botones de Acción en Visualizer (— y ✕) */
+.btn-expand:active {
+  transform: scale(0.95);
+}
+
+.btn-expand:focus-visible {
+  outline: 2px solid var(--border-hover);
+  outline-offset: 1px;
+}
+
+/* Botones de Acción en Visualizer (⚙, — y ✕) */
 .btn-dock-action {
   position: absolute;
   top: 10px;
@@ -126,14 +218,17 @@ html, body {
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  background: rgba(22, 10, 14, 0.75);
-  border: 1px solid rgba(255, 60, 60, 0.3);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-default);
   color: var(--text-platinum);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: transform var(--duration-micro) var(--ease-cinematic),
+              background var(--duration-micro) var(--ease-cinematic),
+              border-color var(--duration-micro) var(--ease-cinematic),
+              color var(--duration-micro) var(--ease-cinematic);
   font-size: 14px;
 }
 
@@ -144,14 +239,13 @@ html, body {
 }
 
 #btn-settings-dock svg {
-  transition: transform var(--transition-fast);
+  transition: transform var(--duration-micro) var(--ease-cinematic);
 }
 
 #btn-settings-dock.is-active {
-  background: rgba(214, 11, 11, 0.38);
-  border-color: rgba(214, 11, 11, 0.85);
-  color: #FFFFFF;
-  box-shadow: 0 0 12px rgba(214, 11, 11, 0.45);
+  background: var(--accent-crimson-tint);
+  border-color: var(--accent-crimson-border);
+  color: var(--text-white);
 }
 
 #btn-settings-dock.is-active svg {
@@ -167,11 +261,25 @@ html, body {
 }
 
 .btn-dock-action:hover {
-  background: rgba(214, 11, 11, 0.45);
-  border: var(--border-crimson-hover);
-  color: #FFFFFF;
-  transform: scale(1.08);
-  box-shadow: 0 0 12px rgba(255, 40, 40, 0.4);
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+  color: var(--text-white);
+  transform: scale(1.06);
+}
+
+.btn-dock-action:active {
+  transform: scale(0.95);
+}
+
+#btn-close-dock:hover {
+  background: var(--accent-crimson-tint);
+  border-color: var(--accent-crimson-border);
+  color: var(--text-white);
+}
+
+#btn-settings-dock.is-active:hover {
+  background: rgba(214, 11, 11, 0.24);
+  border-color: var(--accent-crimson-bright);
 }
 
 /* Tirador de Arrastre para Modo Mini (• • •) */
@@ -187,16 +295,16 @@ html, body {
   justify-content: center;
   padding: 3px 8px;
   border-radius: 8px;
-  background: rgba(22, 10, 14, 0.75);
-  border: 1px solid rgba(255, 60, 60, 0.25);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-default);
   cursor: grab;
-  transition: all var(--transition-fast);
+  transition: background var(--duration-micro) var(--ease-cinematic),
+              border-color var(--duration-micro) var(--ease-cinematic);
 }
 
 #mini-drag-handle:hover {
-  background: rgba(214, 11, 11, 0.35);
-  border-color: rgba(255, 80, 80, 0.55);
-  box-shadow: 0 0 10px rgba(255, 40, 40, 0.3);
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
 }
 
 #mini-drag-handle:active {
@@ -208,29 +316,28 @@ html, body {
   height: 4px;
   border-radius: 50%;
   background: var(--text-platinum);
-  transition: background var(--transition-fast);
+  transition: background var(--duration-micro) var(--ease-cinematic);
 }
 
 #mini-drag-handle:hover .dot {
-  background: #FFFFFF;
+  background: var(--text-white);
 }
 
 /* Área de Contenido del Previsualizador con Desvanecimiento Gradual */
 #preview-content {
   width: 100%;
   height: 100%;
-  padding: 42px 14px 14px 14px;
+  padding: 44px 14px 14px 14px;
   overflow: hidden;
   font-size: 0.82rem;
-  line-height: 1.42;
+  line-height: 1.44;
   color: var(--text-platinum);
   word-break: break-word;
 
-  /* Fade-out inferior (72% a 100%) y lateral derecho (85% a 100%) */
-  mask-image: linear-gradient(to bottom, black 72%, transparent 100%),
-              linear-gradient(to right, black 85%, transparent 100%);
-  -webkit-mask-image: -webkit-linear-gradient(top, black 72%, transparent 100%),
-                      -webkit-linear-gradient(left, black 85%, transparent 100%);
+  mask-image: linear-gradient(to bottom, black 74%, transparent 100%),
+              linear-gradient(to right, black 86%, transparent 100%);
+  -webkit-mask-image: -webkit-linear-gradient(top, black 74%, transparent 100%),
+                      -webkit-linear-gradient(left, black 86%, transparent 100%);
   -webkit-mask-composite: source-in;
   mask-composite: intersect;
 }
@@ -239,8 +346,8 @@ html, body {
 #preview-content h4, #preview-content h5, #preview-content h6 {
   font-size: 0.92rem;
   margin: 10px 0 6px 0;
-  color: #FFFFFF;
-  border-bottom: 1px solid rgba(255, 60, 60, 0.2);
+  color: var(--text-white);
+  border-bottom: 1px solid var(--border-subtle);
   padding-bottom: 3px;
   font-weight: 600;
 }
@@ -248,12 +355,12 @@ html, body {
 #preview-content h4, #preview-content h5, #preview-content h6 {
   font-size: 0.84rem;
   color: var(--text-platinum);
-  border-bottom: 1px dashed rgba(255, 60, 60, 0.15);
+  border-bottom: 1px dashed var(--border-subtle);
 }
 
 #preview-content hr, #preview-content hr.akai-hr {
   border: none;
-  border-top: 1px solid rgba(255, 60, 60, 0.25);
+  border-top: 1px solid var(--border-subtle);
   margin: 10px 0;
 }
 
@@ -274,9 +381,30 @@ html, body {
   font-family: var(--font-mono);
   font-size: 0.8em;
   background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border-subtle);
   padding: 1px 4px;
   border-radius: 4px;
-  color: #FFAAAA;
+  color: var(--text-white);
+}
+
+#preview-content a,
+#preview-content a:visited,
+#preview-content .akai-link,
+#preview-content .akai-link:visited {
+  color: var(--accent-crimson-bright);
+  text-decoration: none;
+  border-bottom: 1px solid rgba(225, 29, 46, 0.45);
+  transition: color var(--duration-micro) var(--ease-cinematic),
+              border-color var(--duration-micro) var(--ease-cinematic);
+  cursor: pointer;
+}
+
+#preview-content a:hover,
+#preview-content a:focus-visible,
+#preview-content .akai-link:hover,
+#preview-content .akai-link:focus-visible {
+  color: var(--text-white);
+  border-bottom-color: var(--accent-crimson-bright);
 }
 
 #preview-content .cards-container {
@@ -289,18 +417,31 @@ html, body {
 #preview-content .card {
   display: flex;
   align-items: baseline;
-  gap: 6px;
-  padding: 5px 8px;
+  gap: 7px;
+  padding: 6px 9px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 60, 60, 0.16);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  animation: cardStaggerIn 240ms var(--ease-cinematic) both;
+  animation-delay: calc(var(--card-i, 0) * 35ms);
+}
+
+@keyframes cardStaggerIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 
 #preview-content .card-index {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.71rem;
   font-weight: 700;
-  color: #FF6666;
+  color: var(--text-platinum);
   flex-shrink: 0;
 }
 
@@ -313,8 +454,8 @@ html, body {
   margin: 6px 0;
   border-radius: 8px;
   overflow: hidden;
-  background: rgba(0, 0, 0, 0.45);
-  border: 1px solid rgba(255, 60, 60, 0.18);
+  background: var(--surface-recessed);
+  border: 1px solid var(--border-subtle);
 }
 
 #preview-content .code-header {
@@ -323,7 +464,8 @@ html, body {
   font-family: var(--font-mono);
   text-transform: uppercase;
   color: var(--text-muted);
-  background: rgba(255, 60, 60, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 #preview-content .code-content {
@@ -331,64 +473,90 @@ html, body {
   padding: 6px 8px;
   font-size: 0.74rem;
   overflow: hidden;
+  color: var(--text-platinum);
 }
 
 #preview-content .code-content code {
   background: transparent;
+  border: none;
   padding: 0;
+  color: inherit;
 }
 
 /* ==========================================================================
-   COLUMNA DERECHA FIJA (210 × 307 px; 210 × 531 px con panel modular abierto)
+   COLUMNA DERECHA FIJA (210 × 548 px en lienzo constante; 324 px base abajo)
    ========================================================================== */
 #right-column {
   display: flex;
   flex-direction: column;
+  justify-content: flex-end;
   gap: 12px;
   width: 210px;
   min-width: 210px;
   max-width: 210px;
-  height: 307px;
-  min-height: 307px;
-  max-height: 307px;
+  height: 548px;
+  max-height: 100%;
+  position: relative;
+  z-index: 2;
 }
 
-#dock-container.settings-open #right-column {
-  height: 531px;
-  min-height: 531px;
-  max-height: 531px;
-}
-
-/* Panel Modular Superior de Configuración Rápida (210 × 212 px) (Spec 021, Spec 027) */
+/* Panel Modular Superior de Configuración Rápida (210 × 212 px) */
 #settings-module {
-  display: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  display: flex;
+  visibility: hidden;
+  pointer-events: none;
+  opacity: 0;
   width: 210px;
   min-width: 210px;
   max-width: 210px;
   height: 212px;
   min-height: 212px;
   max-height: 212px;
-  border-radius: 18px;
+  border-radius: 16px;
   padding: 8px 12px;
   overflow: hidden;
   flex-direction: column;
   gap: 5px;
+  transform: translate3d(0, 26px, 0) scale(0.97);
   transform-origin: bottom center;
+  will-change: transform, opacity;
 }
 
 #dock-container.settings-open #settings-module {
-  display: flex;
-  animation: settingsReveal 180ms var(--ease-smooth) forwards;
+  visibility: visible;
+  pointer-events: auto;
+  animation: settingsEmerge 340ms var(--ease-spring) forwards;
 }
 
-@keyframes settingsReveal {
+#dock-container.settings-closing #settings-module {
+  visibility: visible;
+  pointer-events: none;
+  animation: settingsRetract 300ms var(--ease-cinematic) forwards;
+}
+
+@keyframes settingsEmerge {
   0% {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translate3d(0, 26px, 0) scale(0.97);
   }
   100% {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes settingsRetract {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 20px, 0) scale(0.97);
   }
 }
 
@@ -400,8 +568,8 @@ html, body {
   gap: 2px;
   padding: 4px 8px;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid rgba(255, 60, 60, 0.16);
+  background: var(--surface-recessed);
+  border: 1px solid var(--border-subtle);
   flex-shrink: 0;
 }
 
@@ -418,43 +586,35 @@ html, body {
   border-radius: 50%;
   flex-shrink: 0;
   background: var(--text-platinum);
-  box-shadow: 0 0 6px rgba(229, 228, 226, 0.35);
-  transition: background var(--transition-fast), box-shadow var(--transition-fast);
+  transition: background var(--duration-micro) var(--ease-cinematic);
 }
 
 .settings-status-dot.dot-waiting {
   background: var(--text-platinum);
-  box-shadow: 0 0 6px rgba(229, 228, 226, 0.35);
 }
 
 .settings-status-dot.dot-listening {
-  background: #FF3B3B;
-  box-shadow: 0 0 8px rgba(255, 59, 59, 0.7);
+  background: var(--accent-crimson-bright);
 }
 
 .settings-status-dot.dot-thinking {
-  background: #FF7B7B;
-  box-shadow: 0 0 8px rgba(255, 119, 119, 0.6);
+  background: var(--accent-crimson);
 }
 
 .settings-status-dot.dot-speaking {
-  background: #FFFFFF;
-  box-shadow: 0 0 8px rgba(255, 100, 100, 0.65);
+  background: var(--accent-crimson-bright);
 }
 
 .settings-status-dot.dot-deep-focus {
-  background: var(--accent-crimson);
-  box-shadow: 0 0 9px rgba(255, 30, 30, 0.85);
+  background: var(--accent-crimson-bright);
 }
 
 .settings-status-dot.dot-fallback {
   background: var(--accent-crimson);
-  box-shadow: 0 0 8px rgba(214, 11, 11, 0.75);
 }
 
 .settings-status-dot.dot-mic-paused {
-  background: #FF7A8A;
-  box-shadow: 0 0 8px rgba(214, 11, 11, 0.72);
+  background: var(--accent-crimson);
 }
 
 #settings-status-label {
@@ -479,7 +639,7 @@ html, body {
 }
 
 #dock-container.dock-deep-focus #settings-profile-label {
-  color: #FF8888;
+  color: var(--accent-crimson-bright);
 }
 
 /* Bloque 2: Fila Dual de Accesos Rápidos */
@@ -494,8 +654,8 @@ html, body {
   height: 28px;
   padding: 0 8px;
   border-radius: 8px;
-  border: 1px solid rgba(255, 60, 60, 0.28);
-  background: rgba(22, 10, 14, 0.72);
+  border: 1px solid var(--border-default);
+  background: var(--surface-elevated);
   color: var(--text-platinum);
   font-family: var(--font-base);
   font-size: 0.73rem;
@@ -505,23 +665,25 @@ html, body {
   justify-content: center;
   gap: 5px;
   cursor: pointer;
-  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast);
+  transition: background var(--duration-micro) var(--ease-cinematic),
+              border-color var(--duration-micro) var(--ease-cinematic),
+              color var(--duration-micro) var(--ease-cinematic),
+              transform var(--duration-micro) var(--ease-cinematic);
 }
 
 .settings-action-btn:hover {
-  background: rgba(214, 11, 11, 0.36);
-  border-color: rgba(255, 80, 80, 0.58);
-  color: #FFFFFF;
-  box-shadow: 0 0 10px rgba(214, 11, 11, 0.32);
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+  color: var(--text-white);
 }
 
 .settings-action-btn:active {
-  transform: scale(0.97);
+  transform: scale(0.96);
 }
 
 .settings-action-btn:focus-visible,
 .btn-dock-action:focus-visible {
-  outline: 2px solid rgba(255, 80, 80, 0.85);
+  outline: 2px solid var(--border-hover);
   outline-offset: 1px;
 }
 
@@ -529,11 +691,11 @@ html, body {
 .settings-divider {
   width: 100%;
   height: 1px;
-  background: rgba(255, 60, 60, 0.16);
+  background: var(--border-subtle);
   flex-shrink: 0;
 }
 
-/* Bloque 3: Ranuras Modulares Paginadas (máx. 3 filas visibles de 26 px + barra 16 px) */
+/* Bloque 3: Ranuras Modulares Paginadas (máx. 3 filas visibles + barra 16 px) */
 #settings-future-slots {
   display: flex;
   flex-direction: column;
@@ -560,17 +722,17 @@ html, body {
 
 .settings-slots-page.is-active {
   display: flex;
-  animation: settingsPageReveal 150ms var(--ease-smooth);
+  animation: settingsPageReveal var(--duration-micro) var(--ease-cinematic);
 }
 
 @keyframes settingsPageReveal {
   0% {
     opacity: 0;
-    transform: translateY(3px);
+    transform: translate3d(0, 4px, 0);
   }
   100% {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -595,17 +757,19 @@ html, body {
   border: none;
   border-radius: 4px;
   background: transparent;
-  color: rgba(229, 228, 226, 0.58);
+  color: var(--text-muted);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: color var(--transition-fast), background var(--transition-fast), transform var(--transition-fast);
+  transition: color var(--duration-micro) var(--ease-cinematic),
+              background var(--duration-micro) var(--ease-cinematic),
+              transform var(--duration-micro) var(--ease-cinematic);
 }
 
 .settings-page-arrow:hover {
-  color: #FFFFFF;
-  background: rgba(214, 11, 11, 0.24);
+  color: var(--text-white);
+  background: var(--surface-hover);
 }
 
 .settings-page-arrow:active {
@@ -613,7 +777,7 @@ html, body {
 }
 
 .settings-page-arrow:focus-visible {
-  outline: 1.5px solid rgba(255, 80, 80, 0.85);
+  outline: 1.5px solid var(--border-hover);
   outline-offset: 1px;
 }
 
@@ -641,59 +805,25 @@ html, body {
   border-radius: 999px;
   background: rgba(229, 228, 226, 0.28);
   cursor: pointer;
-  transition: width var(--transition-fast), background var(--transition-fast), box-shadow var(--transition-fast);
+  transition: width var(--duration-micro) var(--ease-cinematic),
+              background var(--duration-micro) var(--ease-cinematic);
 }
 
 .settings-page-dot:hover {
-  background: rgba(255, 122, 138, 0.72);
+  background: rgba(255, 255, 255, 0.55);
 }
 
 .settings-page-dot.is-active {
   width: 14px;
-  background: #FFFFFF;
-  box-shadow: 0 0 6px rgba(214, 11, 11, 0.78);
+  background: var(--text-white);
 }
 
 .settings-page-dot:focus-visible {
-  outline: 1.5px solid rgba(255, 80, 80, 0.85);
+  outline: 1.5px solid var(--border-hover);
   outline-offset: 2px;
 }
 
-.settings-future-card {
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.025);
-  border: 1px dashed rgba(255, 255, 255, 0.14);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  cursor: default;
-}
-
-.settings-future-title {
-  font-size: 0.70rem;
-  font-weight: 400;
-  color: rgba(229, 228, 226, 0.68);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.settings-future-badge {
-  font-size: 0.58rem;
-  font-weight: 500;
-  color: rgba(229, 228, 226, 0.5);
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 6px;
-  padding: 1px 5px;
-  line-height: 1.25;
-  flex-shrink: 0;
-}
-
-/* Ranura activa Consola en vivo (Spec 022) — preserva exactamente 26 px de alto */
+/* Ranura activa Consola en vivo — 26 px */
 .settings-slot-btn {
   width: 100%;
   height: 26px;
@@ -702,8 +832,8 @@ html, body {
   margin: 0;
   padding: 0 8px;
   border-radius: 8px;
-  border: 1px solid rgba(255, 60, 60, 0.28);
-  background: rgba(22, 10, 14, 0.72);
+  border: 1px solid var(--border-default);
+  background: var(--surface-elevated);
   color: var(--text-platinum);
   font-family: var(--font-base);
   display: flex;
@@ -711,22 +841,24 @@ html, body {
   justify-content: space-between;
   gap: 6px;
   cursor: pointer;
-  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
+  transition: background var(--duration-micro) var(--ease-cinematic),
+              border-color var(--duration-micro) var(--ease-cinematic),
+              color var(--duration-micro) var(--ease-cinematic),
+              transform var(--duration-micro) var(--ease-cinematic);
 }
 
 .settings-slot-btn:hover {
-  background: rgba(214, 11, 11, 0.36);
-  border-color: rgba(255, 80, 80, 0.58);
-  color: #FFFFFF;
-  box-shadow: 0 0 10px rgba(214, 11, 11, 0.32);
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+  color: var(--text-white);
 }
 
 .settings-slot-btn:active {
-  transform: scale(0.985);
+  transform: scale(0.98);
 }
 
 .settings-slot-btn:focus-visible {
-  outline: 2px solid rgba(255, 80, 80, 0.85);
+  outline: 2px solid var(--border-hover);
   outline-offset: 1px;
 }
 
@@ -739,12 +871,12 @@ html, body {
 
 .settings-slot-left svg {
   flex-shrink: 0;
-  color: rgba(255, 110, 110, 0.9);
-  transition: color var(--transition-fast);
+  color: var(--text-secondary);
+  transition: color var(--duration-micro) var(--ease-cinematic);
 }
 
 .settings-slot-btn:hover .settings-slot-left svg {
-  color: #FFFFFF;
+  color: var(--text-white);
 }
 
 .settings-slot-title {
@@ -759,23 +891,25 @@ html, body {
 .settings-slot-action {
   font-size: 0.60rem;
   font-weight: 600;
-  color: rgba(255, 165, 165, 0.92);
-  background: rgba(214, 11, 11, 0.20);
-  border: 1px solid rgba(255, 70, 70, 0.32);
+  color: var(--text-platinum);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-subtle);
   border-radius: 6px;
   padding: 1px 6px;
   line-height: 1.25;
   flex-shrink: 0;
-  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+  transition: background var(--duration-micro) var(--ease-cinematic),
+              border-color var(--duration-micro) var(--ease-cinematic),
+              color var(--duration-micro) var(--ease-cinematic);
 }
 
 .settings-slot-btn:hover .settings-slot-action {
-  background: rgba(214, 11, 11, 0.45);
-  border-color: rgba(255, 120, 120, 0.65);
-  color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.12);
+  border-color: var(--border-hover);
+  color: var(--text-white);
 }
 
-/* Ranura unificada Auto-pausa (Spec 027 + Spec 028) — [⏸] Auto-pausa a la izq y switches [🎤][🔊] a la der */
+/* Ranura unificada Auto-pausa */
 .settings-auto-pause-row {
   width: 100%;
   height: 26px;
@@ -784,42 +918,42 @@ html, body {
   margin: 0;
   padding: 0 4px 0 8px;
   border-radius: 8px;
-  border: 1px solid rgba(255, 60, 60, 0.28);
-  background: rgba(22, 10, 14, 0.72);
+  border: 1px solid var(--border-default);
+  background: var(--surface-elevated);
   color: var(--text-platinum);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast);
+  transition: background var(--duration-micro) var(--ease-cinematic),
+              border-color var(--duration-micro) var(--ease-cinematic),
+              color var(--duration-micro) var(--ease-cinematic);
 }
 
 .settings-auto-pause-row:hover {
-  background: rgba(34, 12, 18, 0.84);
-  border-color: rgba(255, 80, 80, 0.54);
-  color: #FFFFFF;
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+  color: var(--text-white);
 }
 
 .settings-auto-pause-row:hover .settings-slot-left svg {
-  color: #FFFFFF;
+  color: var(--text-white);
 }
 
 .settings-auto-pause-row.is-holding {
-  background: rgba(214, 11, 11, 0.24);
-  border-color: rgba(255, 122, 138, 0.68);
-  color: #FFFFFF;
-  box-shadow: 0 0 9px rgba(214, 11, 11, 0.32);
+  background: var(--accent-crimson-tint);
+  border-color: var(--accent-crimson-border);
+  color: var(--text-white);
 }
 
 .settings-auto-pause-row.is-holding .settings-slot-left svg {
-  color: #FF7A8A;
+  color: var(--accent-crimson-bright);
 }
 
 .settings-auto-pause-row.is-all-disabled {
-  background: rgba(255, 255, 255, 0.025);
-  border-color: rgba(255, 255, 255, 0.14);
-  color: rgba(229, 228, 226, 0.45);
-  box-shadow: none;
+  background: var(--surface-recessed);
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
 }
 
 .settings-auto-pause-row.is-all-disabled .settings-slot-left svg {
@@ -827,13 +961,13 @@ html, body {
 }
 
 .settings-auto-pause-row.is-all-disabled:hover {
-  background: rgba(255, 255, 255, 0.05);
-  border-color: rgba(229, 228, 226, 0.26);
-  color: rgba(229, 228, 226, 0.72);
+  background: var(--surface-elevated);
+  border-color: var(--border-default);
+  color: var(--text-secondary);
 }
 
 .settings-auto-pause-row.is-all-disabled:hover .settings-slot-left svg {
-  color: rgba(229, 228, 226, 0.72);
+  color: var(--text-secondary);
 }
 
 .auto-pause-switches {
@@ -852,20 +986,22 @@ html, body {
   padding: 0;
   margin: 0;
   border-radius: 5px;
-  border: 1px solid rgba(255, 90, 90, 0.52);
-  background: rgba(214, 11, 11, 0.28);
-  color: #FFFFFF;
+  border: 1px solid var(--accent-crimson-border);
+  background: var(--accent-crimson-tint);
+  color: var(--text-white);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
+  transition: background var(--duration-micro) var(--ease-cinematic),
+              border-color var(--duration-micro) var(--ease-cinematic),
+              color var(--duration-micro) var(--ease-cinematic),
+              transform var(--duration-micro) var(--ease-cinematic);
 }
 
 .auto-pause-switch:hover {
-  background: rgba(214, 11, 11, 0.46);
-  border-color: rgba(255, 122, 138, 0.85);
-  box-shadow: 0 0 7px rgba(214, 11, 11, 0.36);
+  background: rgba(214, 11, 11, 0.28);
+  border-color: var(--accent-crimson-bright);
 }
 
 .auto-pause-switch:active {
@@ -873,42 +1009,34 @@ html, body {
 }
 
 .auto-pause-switch:focus-visible {
-  outline: 2px solid rgba(255, 80, 80, 0.85);
+  outline: 2px solid var(--border-hover);
   outline-offset: 1px;
 }
 
 .auto-pause-switch.is-paused,
 .auto-pause-switch.is-holding {
-  background: rgba(214, 11, 11, 0.52);
-  border-color: rgba(255, 122, 138, 0.92);
-  color: #FF7A8A;
-  box-shadow: 0 0 8px rgba(214, 11, 11, 0.50);
-}
-
-.auto-pause-switch.is-paused:hover,
-.auto-pause-switch.is-holding:hover {
-  color: #FFFFFF;
+  background: rgba(214, 11, 11, 0.36);
+  border-color: var(--accent-crimson-bright);
+  color: var(--text-white);
 }
 
 .auto-pause-switch.is-disabled {
   background: rgba(255, 255, 255, 0.04);
-  border-color: rgba(255, 255, 255, 0.12);
-  color: rgba(229, 228, 226, 0.36);
-  box-shadow: none;
+  border-color: var(--border-subtle);
+  color: rgba(229, 228, 226, 0.38);
 }
 
 .auto-pause-switch.is-disabled:hover {
-  background: rgba(255, 255, 255, 0.10);
-  border-color: rgba(229, 228, 226, 0.32);
-  color: rgba(229, 228, 226, 0.82);
-  box-shadow: none;
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+  color: var(--text-platinum);
 }
 
 .settings-auto-pause-row .settings-slot-title {
   user-select: none;
 }
 
-/* Ranura activa Volumen de voz (Spec 024) — 1 sola fila de exactamente 26 px de alto */
+/* Ranura activa Volumen de voz — 26 px */
 .settings-volume-row {
   width: 100%;
   height: 26px;
@@ -916,22 +1044,22 @@ html, body {
   max-height: 26px;
   padding: 0 7px;
   border-radius: 8px;
-  border: 1px solid rgba(255, 60, 60, 0.28);
-  background: rgba(22, 10, 14, 0.72);
+  border: 1px solid var(--border-default);
+  background: var(--surface-elevated);
   display: flex;
   align-items: center;
   gap: 6px;
-  transition: background var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
+  transition: background var(--duration-micro) var(--ease-cinematic),
+              border-color var(--duration-micro) var(--ease-cinematic);
 }
 
 .settings-volume-row:hover {
-  background: rgba(32, 12, 18, 0.82);
-  border-color: rgba(255, 80, 80, 0.52);
-  box-shadow: 0 0 8px rgba(214, 11, 11, 0.2);
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
 }
 
 .settings-volume-row.is-muted {
-  border-color: rgba(255, 80, 80, 0.36);
+  border-color: var(--accent-crimson-border);
 }
 
 .settings-volume-mute-btn {
@@ -949,11 +1077,13 @@ html, body {
   justify-content: center;
   flex-shrink: 0;
   cursor: pointer;
-  transition: color var(--transition-fast), background var(--transition-fast), transform var(--transition-fast);
+  transition: color var(--duration-micro) var(--ease-cinematic),
+              background var(--duration-micro) var(--ease-cinematic),
+              transform var(--duration-micro) var(--ease-cinematic);
 }
 
 .settings-volume-mute-btn:hover {
-  color: #FFFFFF;
+  color: var(--text-white);
   background: rgba(255, 255, 255, 0.08);
 }
 
@@ -962,7 +1092,7 @@ html, body {
 }
 
 .settings-volume-mute-btn:focus-visible {
-  outline: 2px solid rgba(255, 80, 80, 0.85);
+  outline: 2px solid var(--border-hover);
   outline-offset: 1px;
 }
 
@@ -971,12 +1101,12 @@ html, body {
 }
 
 .settings-volume-mute-btn.is-muted {
-  color: #FF7A8A;
+  color: var(--accent-crimson-bright);
 }
 
 .settings-volume-mute-btn.is-muted:hover {
-  color: #FFFFFF;
-  background: rgba(214, 11, 11, 0.28);
+  color: var(--text-white);
+  background: var(--accent-crimson-tint);
 }
 
 .settings-volume-mute-btn.is-muted .icon-volume-on {
@@ -1002,7 +1132,6 @@ html, body {
     var(--accent-crimson) var(--volume-pct, 100%),
     rgba(255, 255, 255, 0.16) var(--volume-pct, 100%)
   );
-  transition: filter var(--transition-fast);
 }
 
 .settings-volume-row.is-muted #voice-volume-slider {
@@ -1020,21 +1149,20 @@ html, body {
   height: 11px;
   border-radius: 50%;
   background: var(--text-platinum);
-  border: 1.5px solid #FFFFFF;
-  box-shadow: 0 0 6px rgba(214, 11, 11, 0.45);
+  border: 1.5px solid var(--text-white);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
   cursor: pointer;
-  transition: transform 140ms var(--ease-smooth), background 140ms var(--ease-smooth), box-shadow 140ms var(--ease-smooth);
+  transition: transform 140ms var(--ease-cinematic), background 140ms var(--ease-cinematic);
 }
 
 #voice-volume-slider:hover::-webkit-slider-thumb,
 #voice-volume-slider:active::-webkit-slider-thumb {
-  background: #FFFFFF;
+  background: var(--text-white);
   transform: scale(1.12);
-  box-shadow: 0 0 9px rgba(255, 60, 60, 0.78);
 }
 
 #voice-volume-slider:focus-visible {
-  outline: 2px solid rgba(255, 80, 80, 0.85);
+  outline: 2px solid var(--border-hover);
   outline-offset: 3px;
 }
 
@@ -1051,10 +1179,10 @@ html, body {
 }
 
 .settings-volume-row.is-muted #voice-volume-percent {
-  color: rgba(255, 122, 138, 0.9);
+  color: var(--accent-crimson-bright);
 }
 
-/* Ranura activa Repetir audio (Spec 025) — 1 sola fila de exactamente 26 px de alto */
+/* Ranura activa Repetir audio — 26 px */
 .settings-replay-btn {
   height: 26px;
   min-height: 26px;
@@ -1066,11 +1194,10 @@ html, body {
 }
 
 .settings-replay-btn.is-empty {
-  background: rgba(255, 255, 255, 0.025);
-  border: 1px dashed rgba(255, 255, 255, 0.14);
-  color: rgba(229, 228, 226, 0.56);
+  background: var(--surface-recessed);
+  border: 1px dashed var(--border-default);
+  color: var(--text-muted);
   cursor: default;
-  box-shadow: none;
 }
 
 .settings-replay-btn.is-empty .settings-slot-left svg {
@@ -1078,40 +1205,38 @@ html, body {
 }
 
 .settings-replay-btn.is-empty .settings-slot-action {
-  color: rgba(229, 228, 226, 0.48);
+  color: var(--text-muted);
   background: rgba(255, 255, 255, 0.04);
-  border-color: rgba(255, 255, 255, 0.09);
+  border-color: var(--border-subtle);
 }
 
 .settings-replay-btn.is-busy {
-  background: rgba(22, 10, 14, 0.52);
-  border-color: rgba(255, 60, 60, 0.22);
-  color: rgba(229, 228, 226, 0.58);
+  background: var(--surface-recessed);
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
   opacity: 0.72;
   cursor: not-allowed;
-  box-shadow: none;
 }
 
 .settings-replay-btn.is-busy .settings-slot-left svg {
-  color: rgba(255, 110, 110, 0.58);
+  color: var(--text-muted);
 }
 
 .settings-replay-btn.is-busy .settings-slot-action {
-  color: rgba(255, 165, 165, 0.65);
-  background: rgba(214, 11, 11, 0.12);
-  border-color: rgba(255, 70, 70, 0.22);
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--border-subtle);
 }
 
 .settings-replay-btn:disabled:hover,
 .settings-replay-btn:disabled:active {
   transform: none;
-  box-shadow: none;
 }
 
 .settings-replay-btn.is-empty:hover {
-  background: rgba(255, 255, 255, 0.025);
-  border-color: rgba(255, 255, 255, 0.14);
-  color: rgba(229, 228, 226, 0.56);
+  background: var(--surface-recessed);
+  border-color: var(--border-default);
+  color: var(--text-muted);
 }
 
 .settings-replay-btn.is-empty:hover .settings-slot-left svg {
@@ -1120,38 +1245,35 @@ html, body {
 
 .settings-replay-btn.is-empty:hover .settings-slot-action {
   background: rgba(255, 255, 255, 0.04);
-  border-color: rgba(255, 255, 255, 0.09);
-  color: rgba(229, 228, 226, 0.48);
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
 }
 
 .settings-replay-btn.is-busy:hover {
-  background: rgba(22, 10, 14, 0.52);
-  border-color: rgba(255, 60, 60, 0.22);
-  color: rgba(229, 228, 226, 0.58);
+  background: var(--surface-recessed);
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
 }
 
 .settings-replay-btn.is-busy:hover .settings-slot-left svg {
-  color: rgba(255, 110, 110, 0.58);
+  color: var(--text-muted);
 }
 
 .settings-replay-btn.is-busy:hover .settings-slot-action {
-  background: rgba(214, 11, 11, 0.12);
-  border-color: rgba(255, 70, 70, 0.22);
-  color: rgba(255, 165, 165, 0.65);
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
 }
 
 .settings-replay-btn.is-playing {
-  background: rgba(214, 11, 11, 0.28);
-  border-color: #D60B0B;
-  color: #FFFFFF;
-  box-shadow: 0 0 10px rgba(214, 11, 11, 0.38);
-  animation: replayPulse 1.6s ease-in-out infinite;
+  background: var(--accent-crimson-tint);
+  border-color: var(--accent-crimson);
+  color: var(--text-white);
 }
 
 .settings-replay-btn.is-playing:hover {
-  background: rgba(214, 11, 11, 0.48);
-  border-color: rgba(255, 95, 95, 0.85);
-  box-shadow: 0 0 12px rgba(214, 11, 11, 0.52);
+  background: rgba(214, 11, 11, 0.28);
+  border-color: var(--accent-crimson-bright);
 }
 
 .settings-replay-btn.is-playing .icon-replay {
@@ -1160,26 +1282,17 @@ html, body {
 
 .settings-replay-btn.is-playing .icon-replay-stop {
   display: block;
-  color: #FF8A96;
+  color: var(--accent-crimson-bright);
 }
 
 .settings-replay-btn.is-playing:hover .icon-replay-stop {
-  color: #FFFFFF;
+  color: var(--text-white);
 }
 
 .settings-replay-btn.is-playing .settings-slot-action {
-  background: rgba(214, 11, 11, 0.52);
-  border-color: rgba(255, 110, 110, 0.72);
-  color: #FFFFFF;
-}
-
-@keyframes replayPulse {
-  0%, 100% {
-    box-shadow: 0 0 8px rgba(214, 11, 11, 0.30);
-  }
-  50% {
-    box-shadow: 0 0 13px rgba(214, 11, 11, 0.55);
-  }
+  background: var(--accent-crimson);
+  border-color: var(--accent-crimson-bright);
+  color: var(--text-white);
 }
 
 /* Fila Superior: Visualizador 3D (210 × 210 px) */
@@ -1190,12 +1303,13 @@ html, body {
   height: 210px;
   min-height: 210px;
   max-height: 210px;
-  border-radius: 18px;
+  border-radius: 16px;
   overflow: hidden;
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
 }
 
 #visualizer-container {
@@ -1217,106 +1331,229 @@ html, body {
   background: transparent !important;
 }
 
-/* Fila Inferior: Módulo de Estado / Texto Orbe (210 × 85 px) */
+/* ==========================================================================
+   FILA INFERIOR: MÓDULO DE ESTADO (210 × 102 px — 3 LÍNEAS COMPLETAS)
+   ========================================================================== */
 #status-module {
   width: 210px;
   min-width: 210px;
   max-width: 210px;
-  height: 85px;
-  min-height: 85px;
-  max-height: 85px;
+  height: 102px;
+  min-height: 102px;
+  max-height: 102px;
   border-radius: 16px;
   padding: 10px 14px;
   display: flex;
   flex-direction: column;
   justify-content: center;
+  gap: 5px;
   overflow: hidden;
+  flex-shrink: 0;
+}
+
+.status-header-row {
+  height: 15px;
+  min-height: 15px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 #status-title {
-  margin: 0 0 3px 0;
+  margin: 0;
+  flex: 1;
+  min-width: 0;
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 1.4px;
   text-transform: uppercase;
   color: var(--text-muted);
-  transition: color var(--transition-fast);
+  transition: color var(--duration-micro) var(--ease-cinematic);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 100%;
 }
 
 #status-title.status-listening {
-  color: #FF5555;
-  text-shadow: 0 0 8px rgba(255, 60, 60, 0.4);
+  color: var(--accent-crimson-bright);
 }
 
 #status-title.status-thinking {
-  color: #FF7777;
-  text-shadow: 0 0 10px rgba(255, 60, 60, 0.6);
+  color: var(--accent-crimson);
 }
 
 #status-title.fallback-warning {
-  color: #D60B0B !important;
+  color: var(--accent-crimson) !important;
   letter-spacing: 1px;
-  text-shadow: 0 0 8px rgba(214, 11, 11, 0.45);
 }
 
 #status-module.fallback-active {
-  border: 1px solid rgba(214, 11, 11, 0.65) !important;
-  box-shadow: 0 0 10px rgba(214, 11, 11, 0.25), inset 0 0 12px rgba(214, 11, 11, 0.12) !important;
+  border-color: var(--accent-crimson-border) !important;
+}
+
+/* Píldora Discreta NEON para Deep Focus */
+.neon-pill {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  height: 15px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  line-height: 1;
+  color: var(--text-white);
+  background: var(--accent-crimson-tint);
+  border: 1px solid var(--accent-crimson-border);
+  flex-shrink: 0;
+}
+
+#dock-container.dock-deep-focus #status-neon-pill {
+  display: inline-flex;
 }
 
 #status-orb-text {
   margin: 0;
-  font-size: 0.82rem;
-  line-height: 1.25;
+  font-size: 0.79rem;
+  line-height: 1.32;
   color: var(--text-white);
   font-weight: 400;
-  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
   overflow: hidden;
   text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  will-change: transform, opacity;
+}
+
+#status-orb-text.is-text-updating {
+  animation: statusTextReveal 180ms var(--ease-cinematic) both;
+}
+
+@keyframes statusTextReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 
 /* ==========================================================================
-   ANIMACIONES DE CICLO DE VIDA (BARRA DE TAREAS)
+   ANIMACIONES DE CICLO DE VIDA (GPU 60-165 Hz)
    ========================================================================== */
 .dock-emerging {
-  animation: dockEmerge 320ms var(--ease-smooth) forwards;
+  animation: dockEmerge var(--duration-major) var(--ease-spring) forwards;
 }
 
 .dock-collapsing {
-  animation: dockCollapse 320ms var(--ease-smooth) forwards;
+  animation: dockCollapse 320ms var(--ease-cinematic) forwards;
+}
+
+.dock-minimizing {
+  animation: dockMinimizeOut 220ms var(--ease-cinematic) forwards;
+}
+
+.mini-pre-spring {
+  opacity: 0 !important;
+  transform: scale(0.80) !important;
+  animation: none !important;
+}
+
+.mini-spring-in {
+  animation: miniSpringIn 340ms var(--ease-spring) forwards;
+}
+
+.mini-exiting {
+  animation: miniExitOut 200ms var(--ease-cinematic) forwards;
+}
+
+.dock-pre-spring {
+  opacity: 0 !important;
+  transform: scale(0.92) translate3d(0, 12px, 0) !important;
+  animation: none !important;
+}
+
+.dock-spring-in {
+  animation: dockSpringIn 340ms var(--ease-spring) forwards;
 }
 
 @keyframes dockEmerge {
   0% {
-    transform: translateY(115%);
     opacity: 0;
+    transform: translate3d(0, 26px, 0) scale(0.94);
   }
   100% {
-    transform: translateY(0);
     opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 @keyframes dockCollapse {
   0% {
-    transform: translateY(0);
     opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
   }
   100% {
-    transform: translateY(115%);
     opacity: 0;
+    transform: translate3d(0, 22px, 0) scale(0.95);
+  }
+}
+
+@keyframes dockMinimizeOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.84);
+  }
+}
+
+@keyframes miniSpringIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.80);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes miniExitOut {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.80);
+  }
+}
+
+@keyframes dockSpringIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 /* ==========================================================================
-   MODO MINI-VISUALIZADOR (88 × 88 px con 16px de padding para sombra) (T6)
+   MODO MINI-VISUALIZADOR (88 × 88 px con 16 px de padding perimetral)
    ========================================================================== */
 body.mini-mode-active {
   justify-content: center !important;
@@ -1342,10 +1579,14 @@ body.mini-mode-active {
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
-  opacity: 1 !important;
-  transform: none !important;
+  transform-origin: center center !important;
   background: transparent !important;
   border: none !important;
+}
+
+#dock-container.mini-mode:not(.mini-pre-spring):not(.mini-spring-in):not(.mini-exiting):not(.dock-emerging):not(.dock-collapsing) {
+  opacity: 1;
+  transform: scale(1);
 }
 
 #dock-container.mini-mode #preview-module,
@@ -1374,8 +1615,8 @@ body.mini-mode-active {
   height: 88px !important;
   min-height: 88px !important;
   max-height: 88px !important;
-  border-radius: 18px;
-  cursor: pointer; /* Clic restaura el dock normal */
+  border-radius: 16px;
+  cursor: pointer;
 }
 
 #dock-container.mini-mode #visualizer-container,
@@ -1389,49 +1630,127 @@ body.mini-mode-active {
 }
 
 #dock-container.mini-mode.has-pending-cards #visualizer-module {
-  border-color: rgba(255, 75, 75, 0.85) !important;
-  box-shadow: 0 0 14px rgba(214, 11, 11, 0.45), inset 0 0 10px rgba(214, 11, 11, 0.22) !important;
+  border-color: var(--accent-crimson-border) !important;
 }
 
 /* ==========================================================================
-   ESTADO DE MÁXIMA CONCENTRACIÓN COGNITIVA: DEEP FOCUS (Spec 014)
+   ESTADO DE MÁXIMA CONCENTRACIÓN COGNITIVA: DEEP FOCUS (NEON HIGH)
    ========================================================================== */
+#dock-container.dock-deep-focus .flat-matte,
 #dock-container.dock-deep-focus .smoked-glass,
+.dock-deep-focus.flat-matte,
 .dock-deep-focus.smoked-glass,
 #dock-container.dock-deep-focus #preview-module,
 #dock-container.dock-deep-focus #settings-module,
 #dock-container.dock-deep-focus #visualizer-module,
-#dock-container.dock-deep-focus #status-module {
-  background: #020102 !important;
-  border-color: rgba(255, 30, 30, 0.65) !important;
-  box-shadow: 0 0 24px rgba(220, 15, 15, 0.28), inset 0 0 20px rgba(0, 0, 0, 0.9) !important;
-  transition: background 400ms cubic-bezier(0.16, 1, 0.3, 1),
-              border-color 400ms cubic-bezier(0.16, 1, 0.3, 1),
-              box-shadow 400ms cubic-bezier(0.16, 1, 0.3, 1) !important;
+#dock-container.dock-deep-focus #status-module,
+#dock-container.mini-mode.dock-deep-focus #visualizer-module {
+  background: var(--surface-deep-focus) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  box-shadow: var(--surface-specular), var(--shadow-matte) !important;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  #dock-container.settings-open #settings-module,
-  .settings-slots-page.is-active {
-    animation-duration: 0.01ms !important;
-  }
+#dock-container.dock-deep-focus #preview-module::before,
+#dock-container.dock-deep-focus #settings-module::before,
+#dock-container.dock-deep-focus #visualizer-module::before,
+#dock-container.dock-deep-focus #status-module::before {
+  opacity: 1;
 }
 
 #dock-container.dock-deep-focus #status-title {
-  color: #FF3030 !important;
-  text-shadow: 0 0 8px rgba(255, 30, 30, 0.5) !important;
+  color: var(--accent-crimson-bright) !important;
 }
 
 #dock-container.dock-deep-focus .settings-volume-row {
-  background: rgba(14, 3, 6, 0.88);
-  border-color: rgba(255, 45, 45, 0.42);
+  background: var(--surface-recessed);
+  border-color: var(--border-default);
 }
 
-#dock-container.mini-mode.dock-deep-focus #visualizer-module {
-  background: #000000 !important;
-  border-color: rgba(255, 30, 30, 0.85) !important;
-  box-shadow: 0 0 20px rgba(220, 15, 15, 0.45), inset 0 0 12px rgba(0, 0, 0, 0.9) !important;
+/* ==========================================================================
+   ACCESIBILIDAD: MOVIMIENTO REDUCIDO
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  #dock-container,
+  #preview-module,
+  #settings-module,
+  #status-orb-text,
+  #preview-content .card,
+  .settings-slots-page.is-active,
+  .btn-expand,
+  .btn-dock-action,
+  .settings-action-btn,
+  .settings-slot-btn,
+  .auto-pause-switch,
+  .settings-volume-mute-btn,
+  .settings-page-arrow,
+  .settings-page-dot {
+    transition-duration: 120ms !important;
+    transition-property: opacity, background-color, border-color, color !important;
+  }
+
+  .dock-emerging,
+  .dock-collapsing,
+  .dock-minimizing,
+  .mini-spring-in,
+  .mini-exiting,
+  .dock-spring-in,
+  #dock-container.has-preview #preview-module,
+  #dock-container.preview-closing #preview-module,
+  #dock-container.settings-open #settings-module,
+  #dock-container.settings-closing #settings-module,
+  #status-orb-text.is-text-updating,
+  #preview-content .card,
+  .settings-slots-page.is-active {
+    animation-duration: 120ms !important;
+    animation-delay: 0ms !important;
+  }
+
+  @keyframes dockEmerge {
+    from { opacity: 0; transform: none; }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes dockCollapse {
+    from { opacity: 1; transform: none; }
+    to { opacity: 0; transform: none; }
+  }
+  @keyframes previewSlideIn {
+    from { opacity: 0; transform: none; }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes previewSlideOut {
+    from { opacity: 1; transform: none; }
+    to { opacity: 0; transform: none; }
+  }
+  @keyframes settingsEmerge {
+    from { opacity: 0; transform: none; }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes settingsRetract {
+    from { opacity: 1; transform: none; }
+    to { opacity: 0; transform: none; }
+  }
+  @keyframes dockMinimizeOut {
+    from { opacity: 1; transform: none; }
+    to { opacity: 0; transform: none; }
+  }
+  @keyframes miniSpringIn {
+    from { opacity: 0; transform: none; }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes miniExitOut {
+    from { opacity: 1; transform: none; }
+    to { opacity: 0; transform: none; }
+  }
+  @keyframes dockSpringIn {
+    from { opacity: 0; transform: none; }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes statusTextReveal {
+    from { opacity: 0; transform: none; }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes cardStaggerIn {
+    from { opacity: 0; transform: none; }
+    to { opacity: 1; transform: none; }
+  }
 }
-
-
-

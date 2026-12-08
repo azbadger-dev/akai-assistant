@@ -11,7 +11,7 @@
 
 ## Decisiones Arquitectónicas Clave
 *   **Procesamiento LLM:** Nube vía Antigravity (`agy.exe`: `LOW = gemini-4-hydrogen-high`, `HIGH = gemini-4-neon-high`) y Groq para acuses instantáneos. API Keys en `.env` (ignorado en Git; plantilla `.env.example`).
-*   **Framework de Interfaz:** **PyWebView** (HTML/CSS/JS nativo, Glassmorphism con acento `#D60B0B`, Boxicons). Prohibido migrar a Electron/Tauri/PyQt.
+*   **Framework de Interfaz:** **PyWebView** (HTML/CSS/JS nativo, *Flat Matte Dark Surface Elevation* `~88%` neutro / `94%` Deep Focus con acento rojo puro `#D60B0B` / `#E11D2E`, Boxicons). Prohibido migrar a Electron/Tauri/PyQt.
 *   **Búsqueda y Audio:** Búsqueda nativa PowerShell (Everything purgado en Spec 016), **OpenWakeWord** (`models/oye_akai.onnx`) y **Edge-TTS** (`Catalina -> Dalia`, `xml:lang='es-ES'`).
 *   **Persistencia y Blueprints:** Estado dinámico desacoplado de Git (`config.json`, `.env`, `long_term_memory.json`, `last_session_context.json`, `lighting_devices.json`, `lighting_scenes.json`) e inicializado por `blueprints/` + `src/backend/bootstrap.py` (`< 11 ms`).
 *   **Flujo SDD en 3 Niveles:** `/hotfix` (`<= 2` archivos), `/sdd-lite` (`3–6` archivos / 1 subsistema, 2 subagentes: Dev `pro` + QA `flash`), `/sdd-team` (`> 6` archivos / multi-subsistema, 5 subagentes con *Model Tiering*).
@@ -25,15 +25,16 @@
 
 ## Estado Actual del Proyecto
 *   **Fase:** Desarrollo activo en rama pública `develop` (`azbadger-dev/akai-assistant`); rama `main` pública en modo "Próximamente" (solo `README.md`) hasta primera release estable.
-*   **Punto Actual:** **Spec 028 (`Media Auto-Pause & Ducking`)** completada y certificada **`8/8 PASA`** (`0` procesos zombi, `0` deps nuevas, `~0%` CPU reposo, `tray_manager.py` y `requirements.txt` intactos). Historial previo archivado localmente en `.git-archive-log.md`; rama `develop` limpia.
+*   **Punto Actual:** **Spec 029 (`Rediseño Estético Integral & Animaciones GPU Cero-Parpadeo`)** completada y certificada **`21/21 PASA`** (`0` procesos zombi, `0` deps nuevas, `0.0%` CPU reposo, `tray_manager.py` y `requirements.txt` intactos). Historial previo archivado localmente en `.git-archive-log.md`; rama `develop` limpia.
 *   **Qué estamos haciendo:** Avanzamos **secuencialmente spec por spec** en `docs/roadmap.md` con `tray_manager.py` intacto.
 *   **Cola de Próximas Specs (orden de ejecución):**
-    1. **Sección 10 (Siguiente paso inmediato — Spec Mayor `/sdd-team` + `frontend-design` en sesión nueva):** Revisión Estética Integral de UI + Motor Enriquecido de Markdown (Tablas GFM, Callouts, Código, Tarjetas) & LaTeX Offline (`KaTeX`) + Micro-Animaciones GPU + Visual QA autónomo.
+    1. **Sección 10.1 (Siguiente paso inmediato — Spec 030):** Motor de Renderizado Enriquecido de Markdown Dinámico (Tablas GFM, Callouts, Código con copiado) & LaTeX Offline (`KaTeX`) + actualización de `src/akai_brain/AGENTS.md`.
     2. **Secciones 11 y 12:** Gemini Live Full-Duplex (Barge-in + AEC) y `AKAI Swarm & Station`.
     3. **Largo plazo (`13.5`, `16.4`, `17`–`20`):** Portabilidad, Conexión Móvil, Plugins/Function Calling, OS API, Apps de Terceros y Context-Aware Visual.
 *   **Estrategia de Cuota:** Abrir un **chat nuevo por cada spec**, usar `/sdd-lite` en specs de 3–6 archivos, `Model: "flash"` en `sdd-spec-writer`/`sdd-reviewer`/`sdd-qa`, y `/compact` en sesiones largas.
 
 ## Índice Resumido de Hitos (Detalle técnico en `docs/history.md` — On-Demand Only)
+*   **Spec 029 (`21/21 PASA`):** *Flat Matte Dark* (`88%` neutro / `94%` Deep Focus + riel `2px` + `NEON`), Orbe rojo puro, `#status-module` `102 px` centrado (3 líneas), enlaces carmesí, `SetWindowRgn` lienzo constante `514×580` cero-parpadeo + coreografía 2 tiempos GPU (`~320–380 ms`).
 *   **Spec 028 (`8/8 PASA`):** `Media Auto-Pause & Ducking` híbrido GSMTC (`pythonnet`, `~52 ms`) + Core Audio `eRender` Ducking `15%` (`ctypes`, `~22 ms`, fade-in `300 ms`), árbol PID protegido, ciclo doble (`LISTENING/ack`->libera `THINKING`->`SPEAKING/Replay/Startup`), y barra unificada `#auto-pause-control` (`[⏸] Auto-pausa [🎤][🔊]`) en Pág. 2.
 *   **Spec 027 (`9/9 PASA`):** `Mic-In-Use Lock` Core Audio `eCapture` (`ctypes`, `~5.1 ms`, `0` deps), pausa/reapertura serializada `OpenWakeWord` (`0.0%` CPU), Tray intacto y `#settings-module` paginado (`210×212 px`, `#right-column` `531 px`, máx. 3 filas/pág.).
 *   **Spec 026 (`12/12 PASA`):** Dictado continuo encadenado sin límite de 45s (`>= 44.5s` vs silencio 4s), `24/24` avisos Catalina RAM (`< 0.01 ms`), `_dictation_prompt_done_event`, `1` reintento STT/Timeout y `max_dictation_segments=15`.

@@ -20,27 +20,27 @@ class AkaiVisualizer {
     this.isRunning = false;
     this.rafId = null;
 
-    // Colores objetivo actuales e interpolados
-    // WAITING: Blanco platino muy pálido (RF-21)
-    this.colorWaitingTop = new THREE.Color(1.0, 1.0, 1.0);
-    this.colorWaitingBottom = new THREE.Color(235 / 255, 220 / 255, 225 / 255);
+    // Colores objetivo actuales e interpolados (Spec 029: Platino puro en reposo / Rojo puro en activos)
+    // WAITING: Blanco y platino neutro (#FFFFFF -> #E5E4E2) en sRGB explícito (Three.js 0.160 ColorManagement)
+    this.colorWaitingTop = new THREE.Color(0xffffff);
+    this.colorWaitingBottom = new THREE.Color(0xe5e4e2);
 
-    // LISTENING: Rojo suave-medio (RF-22)
-    this.colorListeningTop = new THREE.Color(255 / 255, 210 / 255, 210 / 255);
-    this.colorListeningBottom = new THREE.Color(225 / 255, 20 / 255, 20 / 255);
+    // LISTENING: Rojo carmesí vivo equilibrado (#FF6E72 -> #D6141A)
+    this.colorListeningTop = new THREE.Color(0xff6e72);
+    this.colorListeningBottom = new THREE.Color(0xd6141a);
 
-    // THINKING: Rojo saturado e intenso (RF-23)
-    this.colorThinkingTop = new THREE.Color(255 / 255, 140 / 255, 140 / 255);
-    this.colorThinkingBottom = new THREE.Color(255 / 255, 0, 0);
+    // THINKING: Rojo carmesí brillante saturado (#FF5258 -> #C40E14)
+    this.colorThinkingTop = new THREE.Color(0xff5258);
+    this.colorThinkingBottom = new THREE.Color(0xc40e14);
 
-    // DEEP FOCUS: Rojo láser concentrado de alta pureza (Spec 014)
+    // DEEP FOCUS: Carmesí intenso con corona luminosa (#FF474D -> #B30A10)
     this.isDeepFocus = false;
-    this.colorDeepFocusTop = new THREE.Color(255 / 255, 32 / 255, 32 / 255); // #FF2020
-    this.colorDeepFocusBottom = new THREE.Color(221 / 255, 15 / 255, 14 / 255); // #DD0F0E
+    this.colorDeepFocusTop = new THREE.Color(0xff474d);
+    this.colorDeepFocusBottom = new THREE.Color(0xb30a10);
 
-    // SPEAKING Base: Carmesí activo
-    this.colorSpeakingTop = new THREE.Color(255 / 255, 180 / 255, 180 / 255);
-    this.colorSpeakingBottom = new THREE.Color(240 / 255, 0, 0);
+    // SPEAKING Base: Rojo carmesí dinámico vivo (#FF666A -> #CC1016)
+    this.colorSpeakingTop = new THREE.Color(0xff666a);
+    this.colorSpeakingBottom = new THREE.Color(0xcc1016);
 
     this.currentColorTop = this.colorWaitingTop.clone();
     this.currentColorBottom = this.colorWaitingBottom.clone();
@@ -134,7 +134,7 @@ class AkaiVisualizer {
       0.08  // Umbral
     );
     // Habilitar transparencia en el material básico de pantalla para que el fondo del canvas
-    // sea 100% translúcido y deje visible el vidrio ahumado (smoked-glass) de la interfaz de Akai
+    // sea 100% translúcido y deje visible la superficie mate (flat-matte) de la interfaz de Akai
     if (this.bloomPass.basic) {
       this.bloomPass.basic.transparent = true;
     }
@@ -178,10 +178,9 @@ class AkaiVisualizer {
 
     this.visualizerGroup = new THREE.Group();
 
-    // Capa 1: Núcleo oscuro (Core) con leve translucidez de vidrio ahumado
-    // Ocluye la cara trasera de la esfera para conservar las aristas nítidas y contrastadas (idéntico a Screenshot 205220.png)
+    // Capa 1: Núcleo oscuro (Core) en obsidiana neutra mate (Spec 029)
     this.coreMaterial = new THREE.MeshBasicMaterial({
-      color: 0x0a0305,
+      color: 0x0c0c0e,
       transparent: true,
       opacity: 0.88,
       depthWrite: true,
@@ -470,17 +469,19 @@ class AkaiVisualizer {
     } else if (this.state === 'SPEAKING') {
       const speechIntensity = THREE.MathUtils.clamp(this.smoothedBass * 1.6 + this.smoothedMid * 0.6, 0, 1);
       if (this.isDeepFocus) {
-        // En Deep Focus, preservar rojo láser saturado puro sin componentes blanquecinas
-        const redG = Math.max(0.04, (32 - speechIntensity * 20) / 255);
-        const redB = Math.max(0.04, (32 - speechIntensity * 20) / 255);
-        this.targetColorTop.setRGB(1.0, redG, redB);
-        this.targetColorBottom.setRGB(221 / 255, 15 / 255, 14 / 255);
+        // En Deep Focus, preservar carmesí intenso equilibrado con brillo en sRGB
+        const redR = 1.0;
+        const redG = (71 + speechIntensity * 28) / 255;
+        const redB = (77 + speechIntensity * 24) / 255;
+        this.targetColorTop.setRGB(redR, redG, redB, THREE.SRGBColorSpace);
+        this.targetColorBottom.setHex(0xb30a10);
         this.bloomPass.strength = 0.88 + this.smoothedBass * 0.35;
       } else {
-        const redG = (180 - speechIntensity * 120) / 255;
-        const redB = (180 - speechIntensity * 120) / 255;
-        this.targetColorTop.setRGB(1.0, Math.max(0.12, redG), Math.max(0.12, redB));
-        this.targetColorBottom.setRGB(1.0, 0, 0);
+        const redR = 1.0;
+        const redG = (92 + speechIntensity * 30) / 255;
+        const redB = (96 + speechIntensity * 26) / 255;
+        this.targetColorTop.setRGB(redR, redG, redB, THREE.SRGBColorSpace);
+        this.targetColorBottom.setHex(0xcc1016);
         this.bloomPass.strength = 0.70 + this.smoothedBass * 0.40;
       }
     } else {
@@ -522,7 +523,10 @@ class AkaiVisualizer {
 
       const crestFactor = (n + 1.0) * 0.5;
       const dynamicBloom = THREE.MathUtils.lerp(0.85, 1.25, crestFactor) + this.smoothedBass * 0.15;
-      const brightness = THREE.MathUtils.lerp(1.0, dynamicBloom, audioActivity);
+      const crownLift = (this.state !== 'WAITING' && this.state !== 'STANDBY')
+        ? Math.pow(valorY, 3.0) * 0.16
+        : 0;
+      const brightness = THREE.MathUtils.lerp(1.0, dynamicBloom, audioActivity) + crownLift;
 
       colors[i3] = this.tempColor.r * brightness;
       colors[i3 + 1] = this.tempColor.g * brightness;
@@ -1091,8 +1095,8 @@ class AkaiVisualizer {
         this.targetColorBottom.copy(this.colorDeepFocusBottom);
       }
     } else {
-      this.colorThinkingTop.setRGB(255 / 255, 140 / 255, 140 / 255);
-      this.colorThinkingBottom.setRGB(255 / 255, 0, 0);
+      this.colorThinkingTop.setHex(0xff5258);
+      this.colorThinkingBottom.setHex(0xc40e14);
       this.targetBloom = 0.75;
       if (this.state === 'THINKING') {
         this.targetColorTop.copy(this.colorThinkingTop);

@@ -213,18 +213,19 @@ def get_window_scale(window) -> float:
 
 DOCK_BASE_WIDTH_RIGHT = 242
 DOCK_BASE_WIDTH_SPLIT = 514
-DOCK_BASE_HEIGHT = 339
+DOCK_BASE_HEIGHT = 356
 DOCK_SETTINGS_PANEL_HEIGHT = 212
 DOCK_SETTINGS_GAP = 12
 DOCK_SETTINGS_EXTRA_HEIGHT = DOCK_SETTINGS_PANEL_HEIGHT + DOCK_SETTINGS_GAP  # 224
+DOCK_MAX_HEIGHT = DOCK_BASE_HEIGHT + DOCK_SETTINGS_EXTRA_HEIGHT  # 580
 
 
 def get_dock_physical_geometry(has_left_module: bool = False, scale: float = 1.0, settings_open: bool = False):
     """
     Calcula la posición y dimensiones FÍSICAS exactas del contenedor del Dock Compacto
-    sobre el reloj de Windows.
-    - Modo solo columna derecha: 242x339 px lógicos (242x563 con panel modular abierto).
-    - Modo previsualizador activo: 514x339 px lógicos (514x563 con panel modular abierto).
+    sobre el reloj de Windows (Spec 029: #status-module 102 px -> base 356 px).
+    - Modo solo columna derecha: 242x356 px lógicos (242x580 con panel modular abierto).
+    - Modo previsualizador activo: 514x356 px lógicos (514x580 con panel modular abierto).
     Expande exclusivamente hacia arriba manteniendo fijo el borde inferior y acotando contra rcWork.top.
     """
     left, top, right, bottom = get_work_area()
@@ -238,6 +239,14 @@ def get_dock_physical_geometry(has_left_module: bool = False, scale: float = 1.0
     x_phys = right - w_phys - margin_phys
     y_phys = bottom_anchor - h_phys
     return int(x_phys), int(y_phys), int(w_phys), int(h_phys)
+
+
+def get_dock_constant_canvas_physical_geometry(scale: float = 1.0):
+    """
+    Retorna el lienzo físico constante de dock_window en modo Dock (514x580 px lógicos),
+    anclado al borde inferior derecho sobre el reloj de Windows (Spec 029 Zero-Resize).
+    """
+    return get_dock_physical_geometry(has_left_module=True, scale=scale, settings_open=True)
 
 def get_mini_physical_geometry(scale: float = 1.0):
     """
@@ -335,17 +344,24 @@ def get_hwnd(window):
         pass
     return 0
 
-def configure_window_transparency(window):
+_dwm_initialized_hwnds = set()
+_dwm_init_lock = threading.Lock()
+
+
+def configure_window_transparency(window, force: bool = False):
     """
     Configura transparencia limpia nativa y elimina el efecto Mica de Windows 11.
-    Evita que la ventana cambie a blanco/gris claro al ganar foco o moverse,
-    y asegura que las esquinas redondeadas y márgenes sean 100% transparentes al escritorio.
+    Spec 029: se ejecuta una sola vez por HWND (_dwm_initialized_hwnds) para evitar
+    reinicializaciones DWM/swap-chain que provocan parpadeo durante transiciones.
     """
     if not window:
         return
     hwnd = get_hwnd(window)
     if not hwnd:
         return
+    with _dwm_init_lock:
+        if not force and hwnd in _dwm_initialized_hwnds:
+            return
     try:
         # Configurar colores del Form WinForms y WebView2 en el hilo UI
         if hasattr(window, 'native') and window.native:
@@ -382,8 +398,11 @@ def configure_window_transparency(window):
             ]
         margins = MARGINS(-1, -1, -1, -1)
         ctypes.windll.dwmapi.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(margins))
+        with _dwm_init_lock:
+            _dwm_initialized_hwnds.add(hwnd)
     except Exception as e:
         print(f"[Backend] Error configurando transparencia de ventana {hwnd}: {e}")
+        logging.warning(f"[DWM] Error configurando transparencia de ventana {hwnd}: {e}")
 
 def apply_win32_icon(hwnd: int, icon_path: str):
     """Aplica WM_SETICON al HWND para conmutador de tareas (Alt+Tab) y Administrador de Tareas."""
@@ -547,14 +566,98 @@ def set_window_visible(window, visible: bool):
     except Exception:
         pass
 
-def set_dock_geometry_mode(has_left_module: bool):
+
+def update_dock_hit_region(has_left_module: bool, settings_open: bool):
     """
-    Ajusta dinámicamente la geometría física de dock_window según si está en modo mini,
-    si el previsualizador izquierdo está visible o solo la columna derecha, y si el
-    panel modular de configuración está desplegado.
-    - Modo Mini: 120x120 px lógicos (con 16px de padding para sombra perimetral).
-    - Modo normal solo columna derecha: 242x339 px lógicos (242x563 con panel abierto).
-    - Modo previsualizador activo: 514x339 px lógicos (514x563 con panel abierto).
+    Actualiza la región Win32 click-through de dock_window mediante SetWindowRgn
+    sobre el lienzo constante 514x580 (Spec 029 T1/T2).
+    - En modo Mini (120x120), limpia la región (SetWindowRgn(hwnd, 0, True)).
+    - En modo Dock, une rectángulos BR + [TR si settings_open] + [BL si has_left_module].
+    """
+    if not dock_window:
+        return
+    hwnd = get_hwnd(dock_window)
+    if not hwnd:
+        return
+    gdi32 = ctypes.windll.gdi32
+    RGN_OR = 2
+    created_rgns = []
+    try:
+        if is_minimized:
+            ctypes.windll.user32.SetWindowRgn(hwnd, 0, True)
+            return
+
+        scale = get_window_scale(dock_window)
+        rect = RECT()
+        if ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            w_phys = max(1, rect.right - rect.left)
+            h_phys = max(1, rect.bottom - rect.top)
+        else:
+            _, _, w_phys, h_phys = get_dock_constant_canvas_physical_geometry(scale)
+
+        pad_phys = int(16 * scale)
+        right_col_w = int(DOCK_BASE_WIDTH_RIGHT * scale)
+        base_h = int(DOCK_BASE_HEIGHT * scale)
+        gap_phys = int(DOCK_SETTINGS_GAP * scale)
+        left_w = int(260 * scale) + 2 * pad_phys
+
+        br_left = max(0, w_phys - right_col_w)
+        br_top = max(0, h_phys - base_h)
+
+        rgn_br = gdi32.CreateRectRgn(br_left, br_top, w_phys, h_phys)
+        if not rgn_br:
+            return
+        created_rgns.append(rgn_br)
+        h_final = rgn_br
+
+        if settings_open and br_top > 0:
+            rgn_tr = gdi32.CreateRectRgn(br_left, 0, w_phys, min(h_phys, br_top + gap_phys))
+            if rgn_tr:
+                created_rgns.append(rgn_tr)
+                rgn_comb = gdi32.CreateRectRgn(0, 0, 0, 0)
+                if rgn_comb:
+                    gdi32.CombineRgn(rgn_comb, h_final, rgn_tr, RGN_OR)
+                    h_final = rgn_comb
+                    created_rgns.append(rgn_comb)
+
+        if has_left_module:
+            rgn_bl = gdi32.CreateRectRgn(0, br_top, min(w_phys, left_w), h_phys)
+            if rgn_bl:
+                created_rgns.append(rgn_bl)
+                rgn_comb2 = gdi32.CreateRectRgn(0, 0, 0, 0)
+                if rgn_comb2:
+                    gdi32.CombineRgn(rgn_comb2, h_final, rgn_bl, RGN_OR)
+                    h_final = rgn_comb2
+                    created_rgns.append(rgn_comb2)
+
+        # Liberar todas las regiones intermedias excepto h_final antes de transferir propiedad a Win32
+        for rgn in created_rgns:
+            if rgn != h_final:
+                gdi32.DeleteObject(rgn)
+        created_rgns = [h_final]
+
+        res = ctypes.windll.user32.SetWindowRgn(hwnd, h_final, True)
+        if res == 0:
+            gdi32.DeleteObject(h_final)
+            logging.warning(f"[Win32] SetWindowRgn retornó 0 en HWND {hwnd}")
+        else:
+            created_rgns.clear()
+    except Exception as e:
+        logging.warning(f"[Win32] Error en update_dock_hit_region({has_left_module}, {settings_open}): {e}")
+        for rgn in created_rgns:
+            try:
+                gdi32.DeleteObject(rgn)
+            except Exception:
+                pass
+
+
+def set_dock_geometry_mode(has_left_module: bool, update_region: bool = True):
+    """
+    Gestiona la geometría física de dock_window sin parpadeo (Spec 029):
+    - Modo Dock (not is_minimized): mantiene lienzo constante 514x580 px (Zero-Resize)
+      y actualiza el hit-testing multi-rectángulo vía SetWindowRgn.
+    - Modo Mini (is_minimized): limpia SetWindowRgn y aplica SetBounds atómico de 120x120 px
+      sin re-invocar configure_window_transparency().
     """
     if not dock_window:
         return
@@ -564,45 +667,65 @@ def set_dock_geometry_mode(has_left_module: bool):
             hwnd = get_hwnd(dock_window)
             if is_minimized:
                 x_phys, y_phys, w_phys, h_phys = get_mini_physical_geometry(scale)
-            else:
-                settings_active = bool(is_settings_open and not is_minimized)
-                x_phys, y_phys, w_phys, h_phys = get_dock_physical_geometry(
-                    has_left_module, scale, settings_open=settings_active
-                )
-
-            # 1. Actualizar el Form nativo de WinForms en su hilo UI para que WebView2 se redimensione
-            if hasattr(dock_window, 'native') and dock_window.native:
-                from System.Drawing import Size, Point
-                from System import Action
-                form = dock_window.native
-                def _update_native():
+                if hwnd:
                     try:
-                        form.MinimumSize = Size(0, 0)
-                        form.Location = Point(x_phys, y_phys)
-                        form.Size = Size(w_phys, h_phys)
-                        if hasattr(form, 'browser') and form.browser:
-                            form.browser.Size = Size(w_phys, h_phys)
-                    except Exception as ex:
-                        print(f"[Backend] Error actualizando Form nativo: {ex}")
-                if form.InvokeRequired:
-                    form.Invoke(Action(_update_native))
-                else:
-                    _update_native()
+                        ctypes.windll.user32.SetWindowRgn(hwnd, 0, True)
+                    except Exception as ex_rgn:
+                        logging.warning(f"[Win32] Error limpiando SetWindowRgn en mini: {ex_rgn}")
+            else:
+                x_phys, y_phys, w_phys, h_phys = get_dock_constant_canvas_physical_geometry(scale)
 
-            # 2. Asegurar TOPMOST y posición Win32
-            if hwnd:
-                ctypes.windll.user32.SetWindowPos(
-                    hwnd, HWND_TOPMOST,
-                    x_phys, y_phys, w_phys, h_phys,
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW
-                )
-                configure_window_transparency(dock_window)
+            needs_bounds_update = True
+            if hwnd and not is_minimized:
+                cur_rect = RECT()
+                if ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(cur_rect)):
+                    cur_w = cur_rect.right - cur_rect.left
+                    cur_h = cur_rect.bottom - cur_rect.top
+                    if (
+                        cur_rect.left == x_phys
+                        and cur_rect.top == y_phys
+                        and cur_w == w_phys
+                        and cur_h == h_phys
+                    ):
+                        needs_bounds_update = False
+
+            if needs_bounds_update:
+                if hasattr(dock_window, 'native') and dock_window.native:
+                    from System.Drawing import Size
+                    from System import Action
+                    form = dock_window.native
+                    def _update_native():
+                        try:
+                            form.SuspendLayout()
+                            form.MinimumSize = Size(0, 0)
+                            form.SetBounds(x_phys, y_phys, w_phys, h_phys)
+                            if hasattr(form, 'browser') and form.browser:
+                                form.browser.Size = Size(w_phys, h_phys)
+                            form.ResumeLayout(True)
+                        except Exception as ex:
+                            logging.warning(f"[Backend] Error actualizando Form nativo: {ex}")
+                    if form.InvokeRequired:
+                        form.Invoke(Action(_update_native))
+                    else:
+                        _update_native()
+
+                if hwnd:
+                    ctypes.windll.user32.SetWindowPos(
+                        hwnd, HWND_TOPMOST,
+                        x_phys, y_phys, w_phys, h_phys,
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW
+                    )
+
+            if not is_minimized and update_region:
+                settings_active = bool(is_settings_open)
+                update_dock_hit_region(has_left_module=has_left_module, settings_open=settings_active)
         except Exception as e:
-            print(f"[Backend] Error ajustando geometría del dock: {e}")
+            logging.warning(f"[Backend] Error ajustando geometría del dock: {e}")
 
-def set_dock_hit_region(has_left_module: bool):
+
+def set_dock_hit_region(has_left_module: bool, update_region: bool = True):
     """Alias para set_dock_geometry_mode para mantener compatibilidad."""
-    set_dock_geometry_mode(has_left_module)
+    set_dock_geometry_mode(has_left_module, update_region=update_region)
 
 # ==============================================================================
 # BUCLE ASÍNCRONO DEL BACKEND
@@ -922,8 +1045,51 @@ _voice_volume_lock = threading.Lock()
 _mic_lock_config_lock = threading.Lock()
 _media_lock_config_lock = threading.Lock()
 _dock_geometry_lock = threading.Lock()
+_transition_lock = threading.Lock()
+_transition_epoch: int = 0
+_committed_mini_epoch: int = 0
+_committed_restore_epoch: int = 0
+_region_contract_timer: Optional[threading.Timer] = None
 current_left_module_html = None
 last_espera_respuesta = False
+
+
+def _next_transition_epoch() -> int:
+    global _transition_epoch
+    with _transition_lock:
+        _transition_epoch += 1
+        return _transition_epoch
+
+
+def _current_transition_epoch() -> int:
+    with _transition_lock:
+        return _transition_epoch
+
+
+def _schedule_dock_hit_region_sync(delay_sec: float = 0.34) -> None:
+    """Contrae o resincroniza la región Win32 tras concluir una animación CSS de cierre."""
+    global _region_contract_timer
+    epoch_snapshot = _current_transition_epoch()
+    with _transition_lock:
+        if _region_contract_timer is not None:
+            try:
+                _region_contract_timer.cancel()
+            except Exception:
+                pass
+            _region_contract_timer = None
+
+        def _run_sync():
+            if _current_transition_epoch() != epoch_snapshot:
+                return
+            if is_minimized or is_standby:
+                return
+            has_left = bool(current_left_module_html is not None and not is_expanded_open)
+            update_dock_hit_region(has_left_module=has_left, settings_open=bool(is_settings_open))
+
+        timer = threading.Timer(delay_sec, _run_sync)
+        timer.daemon = True
+        _region_contract_timer = timer
+        timer.start()
 
 
 def _format_engine_status_label(
@@ -1768,7 +1934,7 @@ def _show_expanded_window() -> None:
     """Muestra expanded_window restaurando su geometría de sesión y despejando el split del Dock."""
     if dock_window:
         dock_window.evaluate_js("if(typeof window.clearSplitView === 'function') window.clearSplitView();")
-    set_dock_hit_region(has_left_module=False)
+    _schedule_dock_hit_region_sync(0.33)
 
     exp_hwnd = get_hwnd(expanded_window)
     scale = get_window_scale(expanded_window)
@@ -1783,6 +1949,12 @@ def _show_expanded_window() -> None:
         session_expanded_state["y"] = exp_y
         session_expanded_state["width"] = exp_w
         session_expanded_state["height"] = exp_h
+
+    if expanded_window:
+        try:
+            expanded_window.evaluate_js("if(typeof window.prepareEmerge === 'function') window.prepareEmerge();")
+        except Exception:
+            pass
 
     if exp_hwnd:
         ctypes.windll.user32.SetWindowPos(
@@ -1883,18 +2055,21 @@ class AkaiApi:
             return False
 
     def toggle_settings_panel(self) -> Dict[str, Any]:
-        """Alterna el despliegue del panel modular superior en el Dock Compacto (Spec 021)."""
+        """Alterna el despliegue del panel modular superior en el Dock Compacto (Spec 021/029)."""
         global is_settings_open
         if is_minimized or is_standby:
             is_settings_open = False
             return self.get_settings_panel_state()
         is_settings_open = not is_settings_open
         has_left = bool(current_left_module_html is not None and not is_expanded_open)
-        set_dock_geometry_mode(has_left_module=has_left)
+        if is_settings_open:
+            set_dock_geometry_mode(has_left_module=has_left, update_region=True)
+        else:
+            _schedule_dock_hit_region_sync(0.33)
         return self.get_settings_panel_state()
 
     def set_settings_panel_open(self, open_state: bool) -> Dict[str, Any]:
-        """Setter idempotente del estado abierto/cerrado del panel modular superior (Spec 021)."""
+        """Setter idempotente del estado abierto/cerrado del panel modular superior (Spec 021/029)."""
         global is_settings_open
         if is_minimized or is_standby:
             is_settings_open = False
@@ -1903,8 +2078,19 @@ class AkaiApi:
         if is_settings_open != target:
             is_settings_open = target
             has_left = bool(current_left_module_html is not None and not is_expanded_open)
-            set_dock_geometry_mode(has_left_module=has_left)
+            if is_settings_open:
+                set_dock_geometry_mode(has_left_module=has_left, update_region=True)
+            else:
+                _schedule_dock_hit_region_sync(0.33)
         return self.get_settings_panel_state()
+
+    def sync_dock_hit_region(self) -> bool:
+        """Resincroniza manualmente la región SetWindowRgn tras animaciones de cierre CSS."""
+        if is_minimized or is_standby:
+            return False
+        has_left = bool(current_left_module_html is not None and not is_expanded_open)
+        update_dock_hit_region(has_left_module=has_left, settings_open=bool(is_settings_open))
+        return True
 
     def get_settings_panel_state(self) -> Dict[str, Any]:
         """Retorna la instantánea de estado operativo y perfil cognitivo para el panel modular."""
@@ -2139,7 +2325,7 @@ class AkaiApi:
             if was_open:
                 dock_window.evaluate_js("if(typeof window.clearSplitView === 'function') window.clearSplitView();")
         if was_open:
-            set_dock_geometry_mode(has_left_module=False)
+            _schedule_dock_hit_region_sync(0.33)
 
         is_expanded_open = True
         expanded_window_mode = "console"
@@ -2231,8 +2417,9 @@ class AkaiApi:
             return False
 
     def expand_to_large(self):
-        """Transición de Previsualizador Compacto a Ventana Grande (RF-12)."""
+        """Transición de Previsualizador Compacto a Ventana Grande (RF-12, Spec 029)."""
         global is_expanded_open, expanded_window_mode
+        _next_transition_epoch()
         _pause_expanded_tokens_timer()
         is_expanded_open = True
         expanded_window_mode = "content"
@@ -2249,8 +2436,9 @@ class AkaiApi:
         _show_expanded_window()
 
     def collapse_to_dock(self):
-        """Retorno de Ventana Grande a Previsualizador Compacto en el Dock (RF-17)."""
+        """Retorno de Ventana Grande a Previsualizador Compacto en el Dock (RF-17, Spec 029)."""
         global is_expanded_open, expanded_window_mode
+        epoch = _next_transition_epoch()
         _pause_expanded_tokens_timer()
         is_expanded_open = False
         expanded_window_mode = "content"
@@ -2268,15 +2456,40 @@ class AkaiApi:
                 session_expanded_state["height"] = rect.bottom - rect.top
                 session_expanded_state["has_custom_geometry"] = True
 
-        set_window_visible(expanded_window, False)
+        if expanded_window:
+            try:
+                expanded_window.evaluate_js(
+                    f"if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar({epoch});"
+                )
+            except Exception:
+                set_window_visible(expanded_window, False)
+        else:
+            set_window_visible(expanded_window, False)
+
+        # Watchdog para ocultar expanded_window si el callback JS no dispara a tiempo
+        def _watchdog_hide_expanded():
+            if _current_transition_epoch() == epoch and not is_expanded_open:
+                set_window_visible(expanded_window, False)
+
+        t_exp = threading.Timer(0.34, _watchdog_hide_expanded)
+        t_exp.daemon = True
+        t_exp.start()
 
         # 2. Restaurar Previsualizador Izquierdo en dock_window si hay contenido activo
-        if current_left_module_html:
+        if current_left_module_html and not is_minimized and not is_standby:
             set_dock_hit_region(has_left_module=True)
             html_safe = json.dumps(current_left_module_html)
             dock_window.evaluate_js(f"if(typeof window.setSplitView === 'function') window.setSplitView({html_safe});")
-        else:
+        elif not is_minimized and not is_standby:
             set_dock_hit_region(has_left_module=False)
+
+    def on_expanded_collapsed(self, epoch: int = 0) -> bool:
+        """Oculta expanded_window inmediatamente tras finalizar su fade-out GPU (Spec 029)."""
+        if epoch and epoch != _current_transition_epoch():
+            return False
+        if not is_expanded_open:
+            set_window_visible(expanded_window, False)
+        return True
 
     def start_drag_expanded(self):
         """Inicia el hilo ligero de arrastre Win32 para la Ventana Grande (RF-15)."""
@@ -2370,9 +2583,10 @@ class AkaiApi:
                 release_media_hold("onboarding_complete")
 
     def minimize_to_mini(self):
-        """Contrae el Dock a Modo Mini-Visualizador Low-Poly (88 × 88 px) (RF-15)."""
+        """Contrae el Dock a Modo Mini-Visualizador (88 × 88 px) con coreografía en 2 tiempos (Spec 029)."""
         global is_minimized, is_expanded_open, is_settings_open, expanded_window_mode
         print("[Backend] Minimizando a Modo Mini-Visualizador (88x88)...")
+        epoch = _next_transition_epoch()
         _pause_expanded_tokens_timer()
         is_settings_open = False
         is_minimized = True
@@ -2382,36 +2596,120 @@ class AkaiApi:
         if is_expanded_open:
             is_expanded_open = False
             set_window_visible(expanded_window, False)
+
         if dock_window:
-            dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
-            dock_window.evaluate_js("if(typeof window.enterMiniMode === 'function') window.enterMiniMode();")
-        set_dock_geometry_mode(has_left_module=False)
+            try:
+                dock_window.evaluate_js(
+                    f"if(typeof window.startMinimizeTransition === 'function') window.startMinimizeTransition({epoch});"
+                    f" else if(window.pywebview && window.pywebview.api && window.pywebview.api.commit_minimize_geometry) window.pywebview.api.commit_minimize_geometry({epoch});"
+                )
+            except Exception as ex:
+                logging.warning(f"[Transition] Error iniciando minimize_to_mini: {ex}")
+                self.commit_minimize_geometry(epoch)
+
+            def _watchdog_mini():
+                if _current_transition_epoch() == epoch and is_minimized and _committed_mini_epoch != epoch:
+                    self.commit_minimize_geometry(epoch)
+
+            t_mini = threading.Timer(0.28, _watchdog_mini)
+            t_mini.daemon = True
+            t_mini.start()
+
+    def commit_minimize_geometry(self, epoch: int = 0) -> bool:
+        """Tiempo intermedio invisible: muta geometría a 120x120 y dispara spring-in del Mini-Widget."""
+        global _committed_mini_epoch
+        with _transition_lock:
+            if epoch and epoch != _transition_epoch:
+                return False
+            if not is_minimized or is_standby:
+                return False
+            if epoch and _committed_mini_epoch == epoch:
+                return True
+            if epoch:
+                _committed_mini_epoch = epoch
+
+        if dock_window:
+            try:
+                dock_window.evaluate_js("if(typeof window.enterMiniMode === 'function') window.enterMiniMode(true);")
+            except Exception as ex:
+                logging.warning(f"[Transition] Error en enterMiniMode: {ex}")
+        set_dock_geometry_mode(has_left_module=False, update_region=False)
+        if dock_window:
+            try:
+                dock_window.evaluate_js(
+                    f"if(typeof window.finishMiniSpringIn === 'function') window.finishMiniSpringIn({epoch});"
+                )
+            except Exception as ex:
+                logging.warning(f"[Transition] Error en finishMiniSpringIn: {ex}")
+        return True
 
     def start_drag_mini(self):
         """Inicia el hilo Win32 a 120Hz para arrastre fluido del Mini-Visualizador (RF-20)."""
         threading.Thread(target=_drag_mini_thread, daemon=True).start()
 
     def restore_from_mini(self):
-        """Restaura el Dock Normal exclusivamente en su Posición Oficial sobre el reloj (RF-22, RF-25)."""
+        """Restaura el Dock Normal en Posición Oficial con coreografía en 2 tiempos (Spec 029)."""
         global is_minimized, is_settings_open, _is_dragging_mini, _last_drag_mini_time
         if _is_dragging_mini or (time.time() - _last_drag_mini_time < 0.35):
             print("[Backend] Ignorando restore_from_mini accidental durante o inmediatamente tras arrastre.")
             return
         print("[Backend] Restaurando de Modo Mini a Dock Normal en Posición Oficial...")
+        epoch = _next_transition_epoch()
         is_minimized = False
         is_settings_open = False
         if dock_window:
-            dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
-            dock_window.evaluate_js("if(typeof window.exitMiniMode === 'function') window.exitMiniMode();")
+            try:
+                dock_window.evaluate_js(
+                    f"if(typeof window.startRestoreTransition === 'function') window.startRestoreTransition({epoch});"
+                    f" else if(window.pywebview && window.pywebview.api && window.pywebview.api.commit_restore_geometry) window.pywebview.api.commit_restore_geometry({epoch});"
+                )
+            except Exception as ex:
+                logging.warning(f"[Transition] Error iniciando restore_from_mini: {ex}")
+                self.commit_restore_geometry(epoch)
+
+            def _watchdog_restore():
+                if _current_transition_epoch() == epoch and not is_minimized and _committed_restore_epoch != epoch:
+                    self.commit_restore_geometry(epoch)
+
+            t_res = threading.Timer(0.26, _watchdog_restore)
+            t_res.daemon = True
+            t_res.start()
+
+    def commit_restore_geometry(self, epoch: int = 0) -> bool:
+        """Tiempo intermedio invisible: restaura lienzo 514x580 + SetWindowRgn y dispara spring-in del Dock."""
+        global _committed_restore_epoch
+        with _transition_lock:
+            if epoch and epoch != _transition_epoch:
+                return False
+            if is_minimized or is_standby:
+                return False
+            if epoch and _committed_restore_epoch == epoch:
+                return True
+            if epoch:
+                _committed_restore_epoch = epoch
 
         has_left = bool(current_left_module_html)
-        if has_left and dock_window:
-            html_safe = json.dumps(current_left_module_html)
-            dock_window.evaluate_js(f"if(typeof window.setSplitView === 'function') window.setSplitView({html_safe});")
+        if dock_window:
+            try:
+                dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false, true);")
+                dock_window.evaluate_js("if(typeof window.exitMiniMode === 'function') window.exitMiniMode(true);")
+                if has_left:
+                    html_safe = json.dumps(current_left_module_html)
+                    dock_window.evaluate_js(f"if(typeof window.setSplitView === 'function') window.setSplitView({html_safe}, true);")
+            except Exception as ex:
+                logging.warning(f"[Transition] Error preparando exitMiniMode: {ex}")
 
-        set_dock_geometry_mode(has_left_module=has_left)
+        set_dock_geometry_mode(has_left_module=has_left, update_region=True)
+        if dock_window:
+            try:
+                dock_window.evaluate_js(
+                    f"if(typeof window.finishDockSpringIn === 'function') window.finishDockSpringIn({epoch});"
+                )
+            except Exception as ex:
+                logging.warning(f"[Transition] Error en finishDockSpringIn: {ex}")
         _sync_idle_tray_and_mic_lock_status()
         _push_mic_lock_state_to_ui()
+        return True
 
     def request_standby(self):
         """Solicita el paso inmediato a Standby desde la UI (ej. botón de cierre 'X')."""
@@ -2424,6 +2722,7 @@ class AkaiApi:
         was_minimized = is_minimized
 
         # Invalidar inmediatamente cualquier procesamiento en curso (Groq, Gemini, TTS)
+        _next_transition_epoch()
         global_interaction_id += 1
         _pending_ack_release_id = 0
         is_standby = True
@@ -2471,8 +2770,10 @@ class AkaiApi:
         is_minimized = False
         _drag_cancelled = True
         if dock_window:
-            dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
+            dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false, true);")
             if was_settings_open and not was_minimized:
+                _schedule_dock_hit_region_sync(0.33)
+            elif was_minimized:
                 set_dock_geometry_mode(has_left_module=(current_left_module_html is not None and not is_expanded_open))
             dock_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
         if is_expanded_open and expanded_window:
@@ -2517,13 +2818,13 @@ class AkaiApi:
         # Permanece en memoria para que reemerja intacto cuando el usuario vuelva a llamar a Akai.
         try:
             if dock_window:
-                dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
+                dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false, true);")
                 if was_settings_open and not is_minimized:
                     set_dock_geometry_mode(has_left_module=(current_left_module_html is not None and not is_expanded_open))
                 set_window_visible(dock_window, False)
             if expanded_window:
                 set_window_visible(expanded_window, False)
-                expanded_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
+                expanded_window.evaluate_js("if(typeof window.prepareEmerge === 'function') window.prepareEmerge();")
         except Exception as e:
             print(f"[Backend] Error ocultando ventanas en standby: {e}")
 
@@ -2538,6 +2839,7 @@ def on_wake_word_detected() -> bool:
             threading.Thread(target=_run_onboarding_presentation, daemon=True).start()
         return True
 
+    _next_transition_epoch()
     global_interaction_id += 1
     _pending_ack_release_id = 0
     ack_audio_playing = False
@@ -2565,12 +2867,12 @@ def on_wake_word_detected() -> bool:
         is_standby = False
         is_settings_open = False
         if dock_window:
-            dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
+            dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false, true);")
         if is_minimized:
             # RF-15b: Despertar directamente en Modo Mini-Visualizador en su posición de sesión
             if dock_window:
-                dock_window.evaluate_js("if(typeof window.enterMiniMode === 'function') window.enterMiniMode();")
-            set_dock_geometry_mode(has_left_module=False)
+                dock_window.evaluate_js("if(typeof window.enterMiniMode === 'function') window.enterMiniMode(false);")
+            set_dock_geometry_mode(has_left_module=False, update_region=False)
             set_window_visible(dock_window, True)
             if dock_window:
                 dock_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
@@ -2580,7 +2882,7 @@ def on_wake_word_detected() -> bool:
                 html_safe = json.dumps(current_left_module_html)
                 dock_window.evaluate_js(f"if(typeof window.setSplitView === 'function') window.setSplitView({html_safe});")
             else:
-                dock_window.evaluate_js("if(typeof window.clearSplitView === 'function') window.clearSplitView();")
+                dock_window.evaluate_js("if(typeof window.clearSplitView === 'function') window.clearSplitView(true);")
             set_dock_hit_region(has_left_module=has_left)
             set_window_visible(dock_window, True)
             dock_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
@@ -2914,9 +3216,9 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
         _push_mic_lock_state_to_ui()
         _drag_cancelled = True
         if dock_window:
-            dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
+            dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false, true);")
             if was_settings_open and not is_minimized:
-                set_dock_geometry_mode(has_left_module=(current_left_module_html is not None and not is_expanded_open))
+                _schedule_dock_hit_region_sync(0.33)
             dock_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
         if is_expanded_open and expanded_window:
             expanded_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
@@ -4128,8 +4430,8 @@ def main():
     backend_async_loop.submit(daemon.start())
     backend_async_loop.submit(cached_acks_manager.ensure_catalog_synthesized())
 
-    # Geometría inicial (en píxeles lógicos 96-DPI; pywebview aplica el factor DPI automáticamente)
-    dock_x, dock_y, dock_w, dock_h = get_dock_geometry(has_left_module=False)
+    # Geometría inicial (en píxeles lógicos 96-DPI; lienzo constante 514x580 para Zero-Resize)
+    dock_x, dock_y, dock_w, dock_h = get_dock_geometry(has_left_module=True, settings_open=True)
     exp_x, exp_y, exp_w, exp_h = get_default_expanded_geometry()
 
     # Ventana 1: Dock Compacto (Esquina inferior derecha sobre reloj de Windows)
@@ -4179,7 +4481,7 @@ def main():
             except Exception:
                 pass
             scale = float(dock_window.native._scale)
-            x_phys, y_phys, w_phys, h_phys = get_dock_physical_geometry(False, scale)
+            x_phys, y_phys, w_phys, h_phys = get_dock_constant_canvas_physical_geometry(scale)
             dock_window.native.MinimumSize = Size(0, 0)
             dock_window.native.Opacity = 0.0
             dock_window.native.BackColor = Color.Black
@@ -4201,6 +4503,7 @@ def main():
             configure_window_transparency(dock_window)
             remove_from_taskbar(hwnd)
             apply_win32_icon(hwnd, icon_path)
+            update_dock_hit_region(has_left_module=False, settings_open=False)
             if dock_window:
                 vol_js = f"if(typeof window.setVoiceVolumeState === 'function') window.setVoiceVolumeState({json.dumps(current_voice_volume)});"
                 dock_window.evaluate_js(vol_js)
