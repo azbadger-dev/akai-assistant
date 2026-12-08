@@ -8,6 +8,7 @@
   let isCollapsing = false;
   let desiredVizState = 'STANDBY';
   let desiredVizOptions = {};
+  let pendingThinkingUpdate = null;
   let isFallbackActive = false;
   let fallbackMessage = '';
   let isDeepFocusActive = false;
@@ -814,6 +815,26 @@
     }
   }
 
+  function isVizActivelySpeaking(viz) {
+    return Boolean(viz && (viz.isAckPlaying || viz.isFinalPlaying || viz.duckingTimeout));
+  }
+
+  function applyThinkingUI(titleText, orbText) {
+    applyVizState('THINKING');
+
+    const title = getStatusTitle();
+    if (title) {
+      title.textContent = titleText;
+      title.className = 'status-thinking';
+      title.removeAttribute('title');
+    }
+    updateStatusOrbText(truncateOrbText(orbText), true);
+    syncSettingsStatusIndicator(
+      isDeepFocusActive ? 'REASONING_HIGH' : 'THINKING',
+      isDeepFocusActive ? 'Razonamiento avanzado' : 'Procesando...'
+    );
+  }
+
   function applyVizState(state, options = {}) {
     desiredVizState = state;
     desiredVizOptions = options;
@@ -1001,6 +1022,7 @@
 
   // Estado: Standby / Reposo
   window.setIdle = function() {
+    pendingThinkingUpdate = null;
     applyVizState('WAITING');
 
     const title = getStatusTitle();
@@ -1020,6 +1042,7 @@
 
   // Estado: Espera Pasiva (Esfera blanca platino 100% lisa)
   window.setWaiting = function() {
+    pendingThinkingUpdate = null;
     applyVizState('WAITING');
 
     const title = getStatusTitle();
@@ -1039,6 +1062,7 @@
 
   // Estado: Escuchando (Transición fluida a rojo activo; soporta lotes continuos Spec 026)
   window.setListening = function(segmentIndex = 1, isRetry = false) {
+    pendingThinkingUpdate = null;
     applyVizState('LISTENING');
 
     const segNum = Number.isFinite(Number(segmentIndex)) ? Math.max(1, Math.floor(Number(segmentIndex))) : 1;
@@ -1064,38 +1088,24 @@
 
   // Estado: Streaming reactivo en vivo (Tools, PowerShell, Everything)
   window.setStreamingStatus = function(label) {
-    applyVizState('THINKING');
-
-    const title = getStatusTitle();
-    if (title) {
-      title.textContent = 'PROCESANDO';
-      title.className = 'status-thinking';
-      title.removeAttribute('title');
-    }
     const formatted = formatActionOrbText(label, 'Analizando solicitud...');
-    updateStatusOrbText(truncateOrbText(formatted), true);
-    syncSettingsStatusIndicator(
-      isDeepFocusActive ? 'REASONING_HIGH' : 'THINKING',
-      isDeepFocusActive ? 'Razonamiento avanzado' : 'Procesando...'
-    );
+    if (isVizActivelySpeaking(getVisualizer())) {
+      pendingThinkingUpdate = { titleText: 'PROCESANDO', orbText: formatted };
+      return;
+    }
+    pendingThinkingUpdate = null;
+    applyThinkingUI('PROCESANDO', formatted);
   };
 
   // Estado: Procesando general
   window.setProcessing = function(text = 'Procesando solicitud...') {
-    applyVizState('THINKING');
-
-    const title = getStatusTitle();
-    if (title) {
-      title.textContent = 'PROCESANDO';
-      title.className = 'status-thinking';
-      title.removeAttribute('title');
-    }
     const formatted = formatActionOrbText(text, 'Procesando solicitud...');
-    updateStatusOrbText(truncateOrbText(formatted), true);
-    syncSettingsStatusIndicator(
-      isDeepFocusActive ? 'REASONING_HIGH' : 'THINKING',
-      isDeepFocusActive ? 'Razonamiento avanzado' : 'Procesando...'
-    );
+    if (isVizActivelySpeaking(getVisualizer())) {
+      pendingThinkingUpdate = { titleText: 'PROCESANDO', orbText: formatted };
+      return;
+    }
+    pendingThinkingUpdate = null;
+    applyThinkingUI('PROCESANDO', formatted);
   };
 
   // Estado: Previsualizador Izquierdo (Muestra contenido enriquecido con tarjetas escalonadas)
@@ -1168,6 +1178,7 @@
 
   // Estado: Timeout de micrófono
   window.setTimeoutFeedback = function() {
+    pendingThinkingUpdate = null;
     applyVizState('WAITING');
 
     const title = getStatusTitle();
@@ -1203,6 +1214,7 @@
   // Reproducir Voz Sintetizada de Akai y alimentar el visualizador (Dual-Track: ack o final)
   window.playAkaiVoice = function(b64Audio, textoOrbe = '', moduloIzquierdo = null, esperaRespuesta = false, audioType = 'final') {
     const isAck = (audioType === 'ack');
+    pendingThinkingUpdate = null;
     const isSubstantiveAudio = (
       typeof b64Audio === 'string' &&
       b64Audio.length > 0 &&
@@ -1249,6 +1261,7 @@
     const viz = getVisualizer();
     if (viz && b64Audio) {
       desiredVizState = 'SPEAKING';
+      desiredVizOptions = { espera_respuesta: isAck ? false : Boolean(esperaRespuesta) };
       syncSettingsStatusIndicator('SPEAKING', 'Hablando...');
       viz.playBase64Audio(b64Audio, function() {
         if (isAck) {
@@ -1256,22 +1269,17 @@
           if (viz.isFinalPlaying || viz.duckingTimeout) {
             return;
           }
-          // Al concluir el acuse de forma natural, retornar a THINKING mientras Gemini procesa
-          applyVizState('THINKING');
-          const t = getStatusTitle();
-          if (t) {
-            t.textContent = 'PENSANDO';
-            t.className = 'status-thinking';
-            t.removeAttribute('title');
+          // Al concluir el acuse (o aviso de encadenamiento), aplicar el estado THINKING diferido o estándar
+          const deferredThinking = pendingThinkingUpdate;
+          pendingThinkingUpdate = null;
+          if (deferredThinking) {
+            applyThinkingUI(deferredThinking.titleText, deferredThinking.orbText);
+          } else {
+            applyThinkingUI(
+              'PENSANDO',
+              isDeepFocusActive ? 'Analizando en profundidad...' : 'Procesando tu solicitud...'
+            );
           }
-          updateStatusOrbText(
-            isDeepFocusActive ? 'Analizando en profundidad...' : 'Procesando tu solicitud...',
-            true
-          );
-          syncSettingsStatusIndicator(
-            isDeepFocusActive ? 'REASONING_HIGH' : 'THINKING',
-            isDeepFocusActive ? 'Razonamiento avanzado' : 'Procesando...'
-          );
           if (window.pywebview && window.pywebview.api && window.pywebview.api.on_tts_finished) {
             window.pywebview.api.on_tts_finished('ack');
           }
@@ -1309,21 +1317,16 @@
     } else {
       // Si no hay audio o falló la carga
       if (isAck) {
-        applyVizState('THINKING');
-        const t = getStatusTitle();
-        if (t) {
-          t.textContent = 'PENSANDO';
-          t.className = 'status-thinking';
-          t.removeAttribute('title');
+        const deferredThinking = pendingThinkingUpdate;
+        pendingThinkingUpdate = null;
+        if (deferredThinking) {
+          applyThinkingUI(deferredThinking.titleText, deferredThinking.orbText);
+        } else {
+          applyThinkingUI(
+            'PENSANDO',
+            isDeepFocusActive ? 'Analizando en profundidad...' : 'Procesando tu solicitud...'
+          );
         }
-        updateStatusOrbText(
-          isDeepFocusActive ? 'Analizando en profundidad...' : 'Procesando tu solicitud...',
-          true
-        );
-        syncSettingsStatusIndicator(
-          isDeepFocusActive ? 'REASONING_HIGH' : 'THINKING',
-          isDeepFocusActive ? 'Razonamiento avanzado' : 'Procesando...'
-        );
         if (window.pywebview && window.pywebview.api && window.pywebview.api.on_tts_finished) {
           window.pywebview.api.on_tts_finished('ack');
         }
@@ -1343,6 +1346,7 @@
 
   // Detener audio (Barge-In) blindado en ambos canales
   window.stopAkaiVoice = function() {
+    pendingThinkingUpdate = null;
     const wasReplay = isReplayPlaying;
     isReplayPlaying = false;
     replaySessionToken += 1;

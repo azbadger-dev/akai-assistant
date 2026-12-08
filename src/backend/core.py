@@ -2704,6 +2704,12 @@ class AkaiApi:
             _dictation_prompt_done_event.set()
             if current_engine_status == "SPEAKING":
                 current_engine_status = "REASONING_HIGH" if current_reasoning_mode == "HIGH" else "THINKING"
+                if (
+                    tray_manager_instance
+                    and not is_standby
+                    and not bool(getattr(audio_engine_instance, "_is_recording", False))
+                ):
+                    tray_manager_instance.update_status(current_engine_status)
             if ack_finished_event and backend_async_loop.loop.is_running():
                 backend_async_loop.loop.call_soon_threadsafe(ack_finished_event.set)
             if should_release_for_thinking:
@@ -3942,9 +3948,10 @@ def on_dictation_state(phase: str, segment_idx: int) -> None:
 
     seg_num = max(1, int(segment_idx))
     if phase == "processing":
-        current_engine_status = "THINKING"
-        if tray_manager_instance:
-            tray_manager_instance.update_status("THINKING")
+        if _dictation_prompt_done_event.is_set():
+            current_engine_status = "THINKING"
+            if tray_manager_instance:
+                tray_manager_instance.update_status("THINKING")
         if dock_window:
             label_safe = json.dumps(f"PROCESANDO PARTE {seg_num}...")
             dock_window.evaluate_js(

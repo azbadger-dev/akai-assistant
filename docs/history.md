@@ -191,3 +191,15 @@
 - **Archivos Afectados:** `src/frontend/styles.css`.
 - **Diagnóstico & Intervención:** `--shadow-matte: 0 8px 24px rgba(0, 0, 0, 0.48)` proyectaba hasta `32 px` hacia abajo y `24 px` lateralmente, cortándose contra los `16 px` de margen libre en Dock y Mini (`120 × 120`). Calibrado a `0 3px 10px rgba(0, 0, 0, 0.45)` (`13 px` máx. inferior, `10 px` lateral, `7 px` superior) para atenuación completa sin recorte de borde.
 - **Verificación QA:** `tools/qa_baseline.py --all --strict-tray --strict-reqs` = `PASS`, verificación CSS computada en PyWebView (`mini_rect` `16 px` en 4 lados, `boxShadow` `rgba(0, 0, 0, 0.45) 0px 3px 10px 0px`), `0` procesos zombi.
+
+
+---
+
+### Hotfix HF-021 — Conexión Reactiva del Visualizador en Avisos de Encadenamiento de Dictado (`dictation_pause`)
+- **Fecha:** 2026-12-08 | **Estado:** VERIFICADO | **Documento:** `hotfixes/HF-021-connect-dictation-cue-to-visualizer/hotfix.md`
+- **Archivos Afectados:** `src/frontend/app.js`, `src/backend/core.py`.
+- **Diagnóstico (RCA):** Al exceder `phrase_time_limit` (45s) en dictado continuo (`Spec 026`), `audio_engine.py` emitía `on_dictation_cue("dictation_pause", seg, wait_for_finish=False)` (`playAkaiVoice(..., 'ack')`) e inmediatamente invocaba `on_dictation_state("processing", seg)` (`window.setProcessing("PROCESANDO PARTE N...")`) para transcribir en paralelo. `setProcessing` (y `setStreamingStatus`) en `app.js` ejecutaba `applyVizState('THINKING')` sin comprobar locución activa, cortando `SPEAKING` tras ~1 ms (por lo que `visualizer.js::getAudioFrequencies()` devolvía `{ bass: 0, mid: 0 }`) y sobrescribiendo el título/texto del orbe; en paralelo `core.py` cambiaba `current_engine_status` y tray a `"THINKING"`.
+- **Intervención:**
+  - `src/frontend/app.js`: añadidas guardas `isVizActivelySpeaking(viz)` y `pendingThinkingUpdate` en `setProcessing` / `setStreamingStatus` (con helper compartido `applyThinkingUI()`) para preservar `SPEAKING` durante locuciones activas (`ack`/`final`/ducking) y aplicar el estado `THINKING` diferido al finalizar el `ack` en `playAkaiVoice` (limpiando la cola en `setListening`/`setWaiting`/`setIdle`/`setTimeoutFeedback`/`stopAkaiVoice`).
+  - `src/backend/core.py`: en `on_dictation_state("processing", ...)`, se preserva `current_engine_status`/`tray` en `"SPEAKING"` mientras `_dictation_prompt_done_event` siga sin señalizar, sincronizando `tray_manager_instance.update_status(...)` en `on_tts_finished("ack")`.
+- **Verificación QA:** `tools/qa_baseline.py --all --strict-tray --strict-reqs` = `PASS`, prueba en vivo PyWebView/WebView2 (`dictation_pause` + `setProcessing('PROCESANDO PARTE 1...')` sostuvo `vizState='SPEAKING'` y frecuencias `bass` hasta `0.713` / `mid` hasta `0.3924` durante los `3.5s` de locución antes de pasar a `'THINKING'`/`PROCESANDO PARTE 1...`, seguido de `dictation_resume` en `'SPEAKING'` y `'LISTENING'` en parte 2), `0` errores en `logs/akai.log` y `0` procesos residuales.
