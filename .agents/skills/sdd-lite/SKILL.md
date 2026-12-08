@@ -29,6 +29,8 @@ Esta variante conserva el **100% del rigor determinista SDD** (`spec.md`, `plan.
 
 ## Patrón de Ejecución en 6 Fases
 
+> **Continuidad Autónoma entre Fases:** Nunca devuelvas el turno al usuario entre fases internas (ej. 2→3, 3→4, 4→5, 5→6). Pausa únicamente para presentar los *Grill-Me* (`ask_question`), ante alertas del Quota Gate (*Precaución*/*Crítico*) o en la entrega final de la Fase 6.
+
 1. **Fase 1: Grill-Me Inicial (Validación de Idea)**
    - Antes de redactar nada, realiza preguntas estructuradas (`ask_question`) al usuario para cerrar alcance, UX, bordes y restricciones.
 
@@ -49,7 +51,11 @@ Esta variante conserva el **100% del rigor determinista SDD** (`spec.md`, `plan.
    - Paso 1 obligatorio: `./.venv/Scripts/python.exe tools/qa_baseline.py --all` (con `--strict-tray` / `--strict-reqs` si aplica).
    - Luego ejecuta todas las pruebas específicas y visuales PyWebView de `testing-checklist.md` hasta marcar el **100% (`- [x]`)** y purga cualquier archivo temporal en `scratch/`.
 
-6. **Fase 6: Cierre de Memoria en 2 Niveles, `walkthrough.md` y Pase al Usuario**
+6. **Fase 6: Pre-Closure Gate, Cierre de Memoria en 2 Niveles, `walkthrough.md` y Pase al Usuario**
+   - **Pre-Closure Gate Obligatorio (antes de declarar cerrada la spec o generar `walkthrough.md`):**
+     1. Ejecuta `manage_subagents(Action="list")` y confirma **0 subagentes activos/en ejecución** (si el usuario envía un mensaje a mitad de QA, atiende o registra su nota sin dar jamás por cerrada la spec mientras `sdd-qa` o `sdd-developer` sigan corriendo).
+     2. Lee `testing-checklist.md` directamente desde disco y verifica **`0` casillas `- [ ]` pendientes**.
+     3. Verifica que no exista `scratch/` (`Test-Path scratch` = `False`) y que `./.venv/Scripts/python.exe tools/qa_baseline.py --all` retorne `PASS`.
    - Actualiza `docs/roadmap.md` (`[x]` sección completada), **`MEMORY.md`** (handoff + **1 línea ultra-resumida** en el índice) y **`docs/history.md`** (detalle técnico completo).
    - Crea/sobrescribe el artifact `walkthrough.md` (Resumen Ejecutivo con enlaces clicables + veredicto QA, diagrama `mermaid` + archivos modificados, Tabla de Certificación QA) y elimina artifacts antiguos.
    - Entrega comandos de verificación en **Git Bash** (`ENVIRONMENT.md`) y espera aprobación explícita antes de cualquier `git commit`.

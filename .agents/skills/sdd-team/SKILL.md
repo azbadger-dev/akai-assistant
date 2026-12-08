@@ -33,6 +33,8 @@ Cuentas con un equipo de **Custom Agents nativos** instalados en `.agents/agents
 
 ## Patrón de Ejecución del Ciclo SDD:
 
+> **Continuidad Autónoma entre Fases:** Nunca devuelvas el turno al usuario entre fases internas (ej. 3→4, 4→5, 5→6, 6→7). Pausa únicamente para presentar los *Grill-Me* (`ask_question`), ante alertas del Quota Gate (*Precaución*/*Crítico*) o en la entrega final de la Fase 8.
+
 1. **Fase 1: Validación de Idea (Grill-Me Inicial)**
    - Al recibir una solicitud, no pases directamente a crear la spec. Haz una sesión de preguntas intensivas y estructuradas ("grill-me") para delimitar el alcance, validar la viabilidad y pulir la idea.
 
@@ -62,7 +64,11 @@ Cuentas con un equipo de **Custom Agents nativos** instalados en `.agents/agents
      2. Ejecuta y estresa todos los escenarios específicos y visuales PyWebView de `testing-checklist.md` (máximo 2 reintentos ante el mismo bloqueo/error repetido antes de reportar).
      3. Si algo falla, reporta a `sdd-developer` para corregirlo hasta marcar el **100% (`- [x]`)** de `testing-checklist.md` y limpia `scratch/` / temporales.
 
-8. **Fase 8: Memoria en 2 Niveles, `walkthrough.md`, Limpieza y Pase al Usuario**
+8. **Fase 8: Pre-Closure Gate, Memoria en 2 Niveles, `walkthrough.md`, Limpieza y Pase al Usuario**
+   - **Pre-Closure Gate Obligatorio (antes de declarar cerrada la spec o generar `walkthrough.md`):**
+     1. Ejecuta `manage_subagents(Action="list")` y confirma **0 subagentes activos/en ejecución** (si el usuario envía un mensaje a mitad de QA, atiende o registra su nota sin dar jamás por cerrada la spec mientras `sdd-qa` o `sdd-developer` sigan corriendo).
+     2. Lee `testing-checklist.md` directamente desde disco y verifica **`0` casillas `- [ ]` pendientes**.
+     3. Verifica que no exista `scratch/` (`Test-Path scratch` = `False`) y que `./.venv/Scripts/python.exe tools/qa_baseline.py --all` retorne `PASS`.
    - Actualiza `docs/roadmap.md` (`[x]` sección completada), **`MEMORY.md`** (handoff + **1 línea ultra-resumida** en el índice) y **`docs/history.md`** (detalle técnico completo para consulta bajo demanda).
    - Crea o sobrescribe el artifact temporal `walkthrough.md` en el directorio de artifacts con:
      1. **Resumen Ejecutivo:** Enlaces clicables a `spec.md`, `plan.md`, `tasks.md` y `testing-checklist.md` junto con el veredicto de QA (`N/N PASA`).

@@ -118,3 +118,4 @@ Para evitar interrupciones a mitad de una especificación (errores `RESOURCE_EXH
 3. **Estrategia de Ahorro de Cuota en Sesiones SDD:**
    * Abrir un **chat nuevo por cada spec**.
    * En `/sdd-lite`, preferir **`Hydrogen (Medium/High)`** y `Model: "inherit"` en `sdd-developer` en lugar de forzar `Neon High` (`pro`), reservando `Neon High` para `/sdd-team` o decisiones arquitectónicas complejas.
+   * **Usar `/model` directo en lugar de `Orchestrator`:** En sesiones con subagentes SDD, usar un modelo de un solo nivel (**`Neon High`** en `/sdd-team`, **`Hydrogen High`** en `/sdd-lite`) en vez de `Orchestrator`, ya que los subagentes SDD aplican su propio *Model Tiering* (`flash`/`inherit`) sin añadir una doble capa de delegación.
