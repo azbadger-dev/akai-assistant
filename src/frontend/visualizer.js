@@ -1055,14 +1055,14 @@ class AkaiVisualizer {
 
     const oldGeo = this.geometry;
     if (this.isMini) {
-      // Modo Mini Low-Poly: Icosahedron con detail 3
-      this.geometry = new THREE.IcosahedronGeometry(this.baseRadius, 3);
-      this.pointsMaterial.size = 0.13;
+      // Modo Mini (88x88 px): detail 6 (980 caras; proporción 7/17 = 0.412 equivalente a 88/210 = 0.419)
+      this.geometry = new THREE.IcosahedronGeometry(this.baseRadius, 6);
+      this.pointsMaterial.size = 0.095;
       if (this.ambientParticles) {
         this.ambientParticles.visible = false;
       }
     } else {
-      // Modo Normal: Icosahedron con detail 20
+      // Modo Normal (210x210 px): Icosahedron con detail 16 (5780 caras)
       this.geometry = new THREE.IcosahedronGeometry(this.baseRadius, 16);
       this.pointsMaterial.size = 0.08;
       if (this.ambientParticles) {

@@ -90,8 +90,8 @@ from media_controller import (
 
 # Configuración obligatoria para habilitar reproducción programática de audio en WebView2 sin interacción previa
 os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--autoplay-policy=no-user-gesture-required"
-# Fondo 100% transparente sin halo blanco en WebView2 (ARGB: 00000000 = alpha 0, RGB 0)
-os.environ["WEBVIEW2_DEFAULT_BACKGROUND_COLOR"] = "00000000"
+# Fondo 100% transparente sin halo blanco en WebView2 (ARGB: 0x00000000 = alpha 0, RGB 0)
+os.environ["WEBVIEW2_DEFAULT_BACKGROUND_COLOR"] = "0x00000000"
 
 # Habilitar reconocimiento DPI por monitor v2 de inmediato para cálculo de coordenadas físicas 1:1
 try:
@@ -345,14 +345,103 @@ def get_hwnd(window):
     return 0
 
 _dwm_initialized_hwnds = set()
+_theme_handler_detached_hwnds = set()
 _dwm_init_lock = threading.Lock()
+_wndproc_callbacks = {}
+_prev_wndprocs = {}
+_wndproc_windows = {}
+_post_resize_dwm_timers = []
+
+_LRESULT_TYPE = ctypes.c_ssize_t
+_WNDPROC_TYPE = ctypes.WINFUNCTYPE(_LRESULT_TYPE, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+try:
+    _set_window_long_ptr = ctypes.windll.user32.SetWindowLongPtrW
+    _set_window_long_ptr.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
+    _set_window_long_ptr.restype = ctypes.c_void_p
+    _call_window_proc = ctypes.windll.user32.CallWindowProcW
+    _call_window_proc.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    _call_window_proc.restype = _LRESULT_TYPE
+except Exception:
+    _set_window_long_ptr = None
+    _call_window_proc = None
 
 
-def configure_window_transparency(window, force: bool = False):
+def _get_webview2_controller(webview_ctrl):
+    """Obtiene _coreWebView2Controller de WebView2 WinForms de forma segura en hilo UI."""
+    if not webview_ctrl:
+        return None
+    try:
+        from System.Reflection import BindingFlags
+        flags = BindingFlags.NonPublic | BindingFlags.Instance
+        fi = webview_ctrl.GetType().GetField("_coreWebView2Controller", flags)
+        if fi:
+            return fi.GetValue(webview_ctrl)
+    except Exception:
+        pass
+    return None
+
+
+def _install_dwm_wndproc(hwnd: int, window) -> None:
+    """
+    Subclasifica WndProc en 64-bit para auto-curar transparencia ante cambios
+    DWM/tema/pantalla (HF-019). Debe llamarse en hilo UI.
+    """
+    if not hwnd or not _set_window_long_ptr or not _call_window_proc:
+        return
+    with _dwm_init_lock:
+        if hwnd in _wndproc_callbacks:
+            _wndproc_windows[hwnd] = window
+            return
+
+    def _wndproc(h, msg, wparam, lparam):
+        if msg in (0x031E, 0x031A, 0x007E):  # WM_DWMCOMPOSITIONCHANGED, WM_THEMECHANGED, WM_DISPLAYCHANGE
+            win_ref = _wndproc_windows.get(h)
+            if win_ref:
+                def _reheal():
+                    try:
+                        configure_window_transparency(win_ref, force=True, recommit_webview=False)
+                    except Exception:
+                        pass
+                t = threading.Timer(0.02, _reheal)
+                t.daemon = True
+                t.start()
+        if msg == 0x0082:  # WM_NCDESTROY: restaurar WndProc original antes de destruir HWND
+            with _dwm_init_lock:
+                prev = _prev_wndprocs.pop(h, None)
+                _wndproc_callbacks.pop(h, None)
+                _wndproc_windows.pop(h, None)
+            if prev:
+                try:
+                    _set_window_long_ptr(h, -4, prev)
+                except Exception:
+                    pass
+                return _call_window_proc(prev, h, msg, wparam, lparam)
+        prev = _prev_wndprocs.get(h)
+        if prev:
+            return _call_window_proc(prev, h, msg, wparam, lparam)
+        return ctypes.windll.user32.DefWindowProcW(h, msg, wparam, lparam)
+
+    try:
+        cb = _WNDPROC_TYPE(_wndproc)
+        ptr = ctypes.cast(cb, ctypes.c_void_p).value
+        prev_proc = _set_window_long_ptr(hwnd, -4, ptr)
+        if prev_proc:
+            with _dwm_init_lock:
+                _wndproc_callbacks[hwnd] = cb
+                _prev_wndprocs[hwnd] = prev_proc
+                _wndproc_windows[hwnd] = window
+    except Exception as ex:
+        logging.warning(f"[Win32] Error instalando WndProc anti-fondo en HWND {hwnd}: {ex}")
+
+
+def configure_window_transparency(window, force: bool = False, recommit_webview: bool = False):
     """
     Configura transparencia limpia nativa y elimina el efecto Mica de Windows 11.
-    Spec 029: se ejecuta una sola vez por HWND (_dwm_initialized_hwnds) para evitar
-    reinicializaciones DWM/swap-chain que provocan parpadeo durante transiciones.
+    Spec 029 / HF-019:
+    - Desacopla SystemEvents.UserPreferenceChanged de BrowserForm e instala WndProc anti-WM_ERASEBKGND.
+    - Si force=False y hwnd ya fue inicializado, valida que DWMWA_SYSTEMBACKDROP_TYPE siga en 1.
+    - Con recommit_webview=True fuerza re-compromiso de transparencia en CoreWebView2Controller
+      (útil tras resize Dock<->Mini o al emerger de Standby en WebView2 Runtime 154+).
     """
     if not window:
         return
@@ -360,7 +449,14 @@ def configure_window_transparency(window, force: bool = False):
     if not hwnd:
         return
     with _dwm_init_lock:
-        if not force and hwnd in _dwm_initialized_hwnds:
+        already_initialized = hwnd in _dwm_initialized_hwnds
+    if not force and not recommit_webview and already_initialized:
+        try:
+            attr38 = ctypes.c_int(0)
+            hr = ctypes.windll.dwmapi.DwmGetWindowAttribute(hwnd, 38, ctypes.byref(attr38), 4)
+            if hr == 0 and attr38.value == 1:
+                return
+        except Exception:
             return
     try:
         # Configurar colores del Form WinForms y WebView2 en el hilo UI
@@ -368,11 +464,40 @@ def configure_window_transparency(window, force: bool = False):
             from System.Drawing import Color
             from System import Action
             form = window.native
+            with _dwm_init_lock:
+                should_detach_theme = hwnd not in _theme_handler_detached_hwnds
             def _apply_form_colors():
                 try:
+                    if should_detach_theme and hasattr(form, 'on_system_theme_changed'):
+                        try:
+                            from Microsoft.Win32 import SystemEvents
+                            SystemEvents.UserPreferenceChanged -= form.on_system_theme_changed
+                            with _dwm_init_lock:
+                                _theme_handler_detached_hwnds.add(hwnd)
+                        except Exception:
+                            pass
+                    _install_dwm_wndproc(hwnd, window)
                     form.BackColor = Color.Black
                     if hasattr(form, 'browser') and form.browser and hasattr(form.browser, 'webview'):
-                        form.browser.webview.DefaultBackgroundColor = Color.FromArgb(0, 0, 0, 0)
+                        wv = form.browser.webview
+                        wv.BackColor = Color.Black
+                        transparent_black = Color.FromArgb(0, 0, 0, 0)
+                        wv.DefaultBackgroundColor = transparent_black
+                        ctrl = _get_webview2_controller(wv)
+                        if ctrl:
+                            try:
+                                ctrl.NotifyParentWindowPositionChanged()
+                                if recommit_webview:
+                                    # Evitar no-op cacheado en WebView2 154+ tras SetBounds/Hide
+                                    ctrl.DefaultBackgroundColor = Color.Black
+                                ctrl.DefaultBackgroundColor = transparent_black
+                            except Exception:
+                                pass
+                        if recommit_webview:
+                            try:
+                                wv.Invalidate(False)
+                            except Exception:
+                                pass
                 except Exception:
                     pass
             if form.InvokeRequired:
@@ -536,22 +661,29 @@ def set_window_visible(window, visible: bool):
             form = window.native
             def _toggle():
                 if visible:
-                    form.Opacity = 1.0
+                    if form.Opacity != 1.0:
+                        form.Opacity = 1.0
                     form.Show()
                     form.TopMost = True
                 else:
-                    form.Opacity = 0.0
+                    # HF-019: Evitar alternar Opacity 0.0<->1.0 en caliente (WS_EX_LAYERED thrashing).
+                    # Hide() oculta el HWND y restaura Opacity=1.0 solo tras quedar oculto en el arranque.
                     form.Hide()
+                    if form.Opacity != 1.0:
+                        form.Opacity = 1.0
             if form.InvokeRequired:
                 form.Invoke(Action(_toggle))
             else:
                 _toggle()
             hwnd = get_hwnd(window)
             if visible and hwnd:
-                configure_window_transparency(window)
+                configure_window_transparency(window, force=True, recommit_webview=True)
                 ctypes.windll.user32.SetWindowPos(
                     hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
                 )
+                if window is dock_window and not is_minimized:
+                    has_left = bool(current_left_module_html is not None and not is_expanded_open)
+                    update_dock_hit_region(has_left_module=has_left, settings_open=bool(is_settings_open))
                 tbl = get_taskbar_list()
                 if tbl:
                     tbl.contents.lpVtbl.contents.DeleteTab(tbl, hwnd)
@@ -690,18 +822,30 @@ def set_dock_geometry_mode(has_left_module: bool, update_region: bool = True):
                         needs_bounds_update = False
 
             if needs_bounds_update:
+                was_visible = False
                 if hasattr(dock_window, 'native') and dock_window.native:
                     from System.Drawing import Size
                     from System import Action
                     form = dock_window.native
                     def _update_native():
+                        nonlocal was_visible
                         try:
+                            was_visible = bool(form.Visible)
+                            # HF-019: Detach/re-mount visual DWM + WebView2 al mutar bounds Dock<->Mini
+                            # mientras el contenedor DOM está oculto (opacity: 0), evitando el cuadro blanco en el 1er Mini.
+                            if was_visible:
+                                form.Hide()
                             form.SuspendLayout()
                             form.MinimumSize = Size(0, 0)
                             form.SetBounds(x_phys, y_phys, w_phys, h_phys)
                             if hasattr(form, 'browser') and form.browser:
                                 form.browser.Size = Size(w_phys, h_phys)
+                                if hasattr(form.browser, 'webview') and form.browser.webview:
+                                    form.browser.webview.Size = Size(w_phys, h_phys)
                             form.ResumeLayout(True)
+                            if was_visible:
+                                form.Show()
+                                form.TopMost = True
                         except Exception as ex:
                             logging.warning(f"[Backend] Error actualizando Form nativo: {ex}")
                     if form.InvokeRequired:
@@ -710,17 +854,55 @@ def set_dock_geometry_mode(has_left_module: bool, update_region: bool = True):
                         _update_native()
 
                 if hwnd:
+                    SWP_FRAMECHANGED = 0x0020
+                    swp_vis = SWP_SHOWWINDOW if was_visible else SWP_HIDEWINDOW
                     ctypes.windll.user32.SetWindowPos(
                         hwnd, HWND_TOPMOST,
                         x_phys, y_phys, w_phys, h_phys,
-                        SWP_NOACTIVATE | SWP_SHOWWINDOW
+                        SWP_NOACTIVATE | swp_vis | SWP_FRAMECHANGED
                     )
+                    if was_visible:
+                        tbl = get_taskbar_list()
+                        if tbl:
+                            tbl.contents.lpVtbl.contents.DeleteTab(tbl, hwnd)
+                configure_window_transparency(dock_window, force=True, recommit_webview=True)
+                _schedule_post_resize_dwm_sync(dock_window)
 
             if not is_minimized and update_region:
                 settings_active = bool(is_settings_open)
                 update_dock_hit_region(has_left_module=has_left_module, settings_open=settings_active)
         except Exception as e:
             logging.warning(f"[Backend] Error ajustando geometría del dock: {e}")
+
+
+def _schedule_post_resize_dwm_sync(window) -> None:
+    """
+    Re-sincroniza posición del controlador WebView2 y marco DWM tras el redimensionamiento
+    asíncrono de swap-chain Chromium (60-220 ms post SetBounds en Dock <-> Mini).
+    """
+    if not window:
+        return
+    epoch_snapshot = _current_transition_epoch()
+    for t_old in list(_post_resize_dwm_timers):
+        try:
+            t_old.cancel()
+        except Exception:
+            pass
+    _post_resize_dwm_timers.clear()
+
+    for delay in (0.08, 0.22):
+        def _sync_step():
+            if _akai_shutting_down or _current_transition_epoch() != epoch_snapshot:
+                return
+            configure_window_transparency(window, force=True, recommit_webview=False)
+            if window is dock_window and not is_minimized and not is_standby:
+                has_left = bool(current_left_module_html is not None and not is_expanded_open)
+                update_dock_hit_region(has_left_module=has_left, settings_open=bool(is_settings_open))
+
+        t = threading.Timer(delay, _sync_step)
+        t.daemon = True
+        _post_resize_dwm_timers.append(t)
+        t.start()
 
 
 def set_dock_hit_region(has_left_module: bool, update_region: bool = True):
@@ -1838,13 +2020,17 @@ def _drag_mini_thread():
     _last_drag_mini_time = time.time()
 
     if hasattr(dock_window, 'native') and dock_window.native:
-        from System.Drawing import Point
+        from System.Drawing import Point, Size
         from System import Action
         form = dock_window.native
         def _sync_loc():
             try:
                 form.MinimumSize = Size(0, 0)
                 form.Location = Point(current_x, current_y)
+                if hasattr(form, 'browser') and form.browser and hasattr(form.browser, 'webview'):
+                    ctrl = _get_webview2_controller(form.browser.webview)
+                    if ctrl:
+                        ctrl.NotifyParentWindowPositionChanged()
             except Exception:
                 pass
         if form.InvokeRequired:
@@ -4486,6 +4672,7 @@ def main():
             dock_window.native.Opacity = 0.0
             dock_window.native.BackColor = Color.Black
             if hasattr(dock_window.native, 'browser') and dock_window.native.browser and hasattr(dock_window.native.browser, 'webview'):
+                dock_window.native.browser.webview.BackColor = Color.Black
                 dock_window.native.browser.webview.DefaultBackgroundColor = Color.FromArgb(0, 0, 0, 0)
             dock_window.native.Size = Size(w_phys, h_phys)
             dock_window.native.Location = Point(x_phys, y_phys)
@@ -4526,6 +4713,7 @@ def main():
             expanded_window.native.Opacity = 0.0
             expanded_window.native.BackColor = Color.Black
             if hasattr(expanded_window.native, 'browser') and expanded_window.native.browser and hasattr(expanded_window.native.browser, 'webview'):
+                expanded_window.native.browser.webview.BackColor = Color.Black
                 expanded_window.native.browser.webview.DefaultBackgroundColor = Color.FromArgb(0, 0, 0, 0)
             expanded_window.native.Size = Size(w_phys, h_phys)
             expanded_window.native.Location = Point(x_phys, y_phys)

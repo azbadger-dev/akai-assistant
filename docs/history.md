@@ -167,3 +167,27 @@
   3. **Orbe 3D (`visualizer.js`):** Reposo `WAITING` en blanco/platino puro (`#FFFFFF` / `#E5E4E2`), estados activos en rojo carmesí equilibrado con corona luminosa (`#FF6E72`/`#FF5258` → `#D6141A`/`#C40E14`, `crownLift` superior sutil) con instanciación hex sRGB y `THREE.SRGBColorSpace` para Three.js `0.160.0` (`ColorManagement.enabled = true`), y `coreMaterial` `0x0c0c0e`.
   4. **Cero-Parpadeo y Animaciones GPU (`60–165 Hz`):** Inicialización DWM única (`_dwm_initialized_hwnds`), estrategia *Zero-Resize Constant-Canvas* (`514 × 580`) + `SetWindowRgn` multi-rectángulo con *click-through* para `#preview-module` y `#settings-module` (`0.0 px` delta en `#visualizer-module`), coreografía 2 tiempos con `_transition_epoch` anti-race y `2 × requestAnimationFrame` para `Mini-Widget (88×88 px) ↔ Dock` y `Expandir/Colapsar` (`~320–380 ms` *spring*), más `@media (prefers-reduced-motion: reduce)`.
 - **Métricas QA:** `tools/qa_baseline.py --all --strict-tray --strict-reqs` en `PASS`, `21/21` (`13/13` QA + `8/8` Visual QA en PyWebView real), `0.0%` CPU en reposo, `dx=0.0 / dy=0.0` al abrir `⚙`/`#preview-module`, enlaces `rgb(225, 29, 46)`, `0` procesos residuales y `0` temporales en disco.
+
+
+---
+
+### Hotfix HF-019 — Blindaje de Transparencia DWM/WebView2 Anti-Cuadros Opacos (`#202020` / `#FFFFFF`) y Densidad Proporcional de Malla en Mini-Visualizador
+- **Fecha:** 2026-12-08 | **Estado:** VERIFICADO | **Documento:** `hotfixes/HF-019-fix-opaque-backdrop-and-mini-orb-detail/hotfix.md`
+- **Archivos Afectados:** `src/backend/core.py`, `src/frontend/visualizer.js`.
+- **Diagnóstico (RCA):**
+  1. `pywebview` (`winforms.py`) registra `SystemEvents.UserPreferenceChanged += self.on_system_theme_changed`, que ante eventos de Windows reescribe `DWMWA_SYSTEMBACKDROP_TYPE (38) = 2` (`DWMSBT_MAINWINDOW`, Mica oscuro `#202020`); al bloquear `_dwm_initialized_hwnds` la re-aplicación tras el arranque en Spec 029, los despertares posteriores mostraban el lienzo entero `#202020`.
+  2. `WebView2.BackColor` heredaba `Color [Control]` y `pywebview` inicializa `DefaultBackgroundColor = Color.Transparent` (`A=0, R=255, G=255, B=255`); además, `set_window_visible()` alternaba `form.Opacity = 0.0 <-> 1.0` (`WS_EX_LAYERED` thrashing) en cada Standby/Wake junto al redimensionamiento `514×580 ↔ 120×120`, desestabilizando DirectComposition/DWM (`#FFFFFF` opaco en Mini) y la sincronía de `SetWindowRgn`.
+  3. En `visualizer.js`, `detail = 3` (`320` caras) generaba triángulos ~1.78× mayores que `detail = 16` (`210×210`). Con `detail = 6` (`980` caras, `2940` vértices, proporción `7/17 = 0.412 ≈ 88/210 = 0.419`) y `pointsMaterial.size = 0.095`, se iguala visualmente el Dock sin sobrecarga WebGL.
+- **Intervención:**
+  - `src/backend/core.py`: `WEBVIEW2_DEFAULT_BACKGROUND_COLOR="0x00000000"`, desacoplamiento idempotente de `SystemEvents.UserPreferenceChanged`, subclasificación `WndProc` 64-bit (`_install_dwm_wndproc`) para autocurar ante `WM_DWMCOMPOSITIONCHANGED`/`WM_THEMECHANGED`/`WM_DISPLAYCHANGE`, fijación de `webview.BackColor = Color.Black` y `DefaultBackgroundColor = Color.FromArgb(0,0,0,0)`, ciclo `Hide -> SetBounds -> Show + SWP_FRAMECHANGED` en mutaciones `Dock <-> Mini` (mientras DOM está en `opacity: 0`) para desmontar el visual DWM inicial de `514×580` desde el primer Mini, re-compromiso COM en `_coreWebView2Controller` (`NotifyParentWindowPositionChanged()` + toggle `Color.Black -> (0,0,0,0)` para WebView2 Runtime `158.0`), timers post-resize `_schedule_post_resize_dwm_sync()` (`0.08s`/`0.22s`), eliminación de alternancia `Opacity 0.0 <-> 1.0` tras arranque, y resincronización `update_dock_hit_region()` tras `form.Show()`.
+  - `src/frontend/visualizer.js`: `THREE.IcosahedronGeometry(this.baseRadius, 6)` y `pointsMaterial.size = 0.095` en `setMiniMode(true)`.
+- **Verificación QA:** `tools/qa_baseline.py --all --strict-tray --strict-reqs` = `PASS`, comprobación PyWebView (`attr38=1`, `wv_back=Black`, `wv_defbg=(0,0,0,0)`, `rgn_type=2`, `opacity=1.0`, Three.js Mini `88×88` `vertexCount=2940` y `pointsMaterial.size=0.095`), `0` trazas de error en `logs/akai.log` y `0` procesos residuales.
+
+
+---
+
+### Hotfix HF-020 — Calibración de Sombra `--shadow-matte` dentro del Padding de `16 px`
+- **Fecha:** 2026-12-08 | **Estado:** VERIFICADO | **Documento:** `hotfixes/HF-020-calibrate-matte-shadow-bounds/hotfix.md`
+- **Archivos Afectados:** `src/frontend/styles.css`.
+- **Diagnóstico & Intervención:** `--shadow-matte: 0 8px 24px rgba(0, 0, 0, 0.48)` proyectaba hasta `32 px` hacia abajo y `24 px` lateralmente, cortándose contra los `16 px` de margen libre en Dock y Mini (`120 × 120`). Calibrado a `0 3px 10px rgba(0, 0, 0, 0.45)` (`13 px` máx. inferior, `10 px` lateral, `7 px` superior) para atenuación completa sin recorte de borde.
+- **Verificación QA:** `tools/qa_baseline.py --all --strict-tray --strict-reqs` = `PASS`, verificación CSS computada en PyWebView (`mini_rect` `16 px` en 4 lados, `boxShadow` `rgba(0, 0, 0, 0.45) 0px 3px 10px 0px`), `0` procesos zombi.
