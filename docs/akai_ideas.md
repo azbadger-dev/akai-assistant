@@ -128,3 +128,13 @@ Cada nueva idea agregada por Akai seguirá esta estructura ligera:
 - **Notas técnicas iniciales (opcional):**
   - **Skill + Script único (`akai-fastpath-manager`):** Exponer operaciones cerradas (`add_app`, `add_routine`, `remove_entry`, `list_entries`, `validate`) para evitar que distintos agentes o sesiones generen formatos dispares.
   - **Guardrails obligatorios del Harness:** (a) Bloquear triggers genéricos o demasiado cortos que secuestren conversación normal (`"abre"`, `"trabajo"`, `"ver"`); (b) Lista blanca estricta de tipos de paso (`app`, `file`, `url`, `scene`) sin `shell=True` ni comandos arbitrarios; (c) Reutilizar `StartMenuAppIndexer` / `AppUserModelId` antes de guardar rutas absolutas frágiles; (d) Cuota máxima / limpieza LRU para MP3s pre-generados en `assets/cached_fastpath/`.
+
+### 11. Hotfix: Alinear Instrucción de `akai-screen-view/SKILL.md` con Formatos Enriquecidos de Spec 030
+- **Fecha:** `2026-12-11`
+- **Estado:** `Aplicada en Hotfix HF-023` (`hotfixes/HF-023-align-brain-skills-spec030/hotfix.md`)
+- **Resumen / Idea:** Actualizar la línea 53 de `src/akai_brain/.agents/skills/akai-screen-view/SKILL.md`, que aún conserva la restricción obsoleta *"sin tablas Markdown ni LaTeX"* al describir el formato de `modulo_izquierdo`, para alinearla con las directivas ya actualizadas en `src/akai_brain/AGENTS.md` tras la **Spec 030** (donde tablas GFM, LaTeX/KaTeX, callouts, checklists y bloques de código interactivos ya están habilitados).
+- **Valor / Objetivo:** Evitar instrucciones contradictorias entre `AGENTS.md` y la skill `akai-screen-view` cuando Akai inspeccione la pantalla de Fabricio y necesite presentar comparativas tabulares, fórmulas o bloques de código limpios en `modulo_izquierdo`.
+- **Notas técnicas iniciales (opcional):**
+  - Archivo afectado: `src/akai_brain/.agents/skills/akai-screen-view/SKILL.md` (línea 53).
+  - Se auditó el resto de `src/akai_brain/.agents/` y es la única coincidencia residual con la antigua prohibición de tablas o LaTeX.
+  - Si se contempla en el mismo hotfix o revisión menor de `AGENTS.md`, también puede evaluarse mencionar explícitamente los delimitadores alternativos `\(...\)` y `\[...\]` o citas estándar `>`, aunque `$...$` y `$$...$$` ya cubren el uso habitual.

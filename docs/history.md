@@ -229,3 +229,16 @@
   - **Paridad UI Compartida (`markdown_enhancer.js` + `markdown_rich.css`):** Delegación única de copiado (Win32 `pywebview.api.copy_text_to_clipboard` `CF_UNICODETEXT` primero y `navigator.clipboard.writeText` fallback, feedback `"Copiado"` `1600 ms` sin saltos de layout), toggle efímero en DOM con guarda anti-arrastre (`window.getSelection()`), `user-select: text` en `#preview-content`, máscara vertical dinámica `.mask-none`/`.mask-bottom` en Dock, scroll horizontal encapsulado en tablas, `.code-content` (`white-space: pre`), `.katex-display` y `.akai-inline-math`, y soporte `renderMathSafe` (`$...$`, `$$...$$`, `\(...\)`, `\[...\]`) con heurística anti falsos positivos (`$50`, `$89`, `$10 y $20`, `$env:USERPROFILE`) y `throwOnError: false`.
   - **Directivas Cerebro (`src/akai_brain/AGENTS.md`):** Levantadas las prohibiciones de tablas GFM y LaTeX, incorporada la guía de formatos enriquecidos en `modulo_izquierdo` y preservado el contrato JSON de 4 campos.
 - **Verificación QA:** `tools/qa_baseline.py --all --strict-tray --strict-reqs` = `PASS`; `python -m unittest tests/test_markdown_parser.py -v` = `15/15 OK` (`0.002s`); PyWebView E2E (`edgechromium`) Dock `260 px` + Ventana Expandida + Deep Focus (`Neon High`) + portapapeles Win32 real = `16/16 PASA`; `0` procesos zombi y `0` temporales residuales.
+
+
+---
+
+### Hotfix HF-023 — Alineación de `akai-screen-view/SKILL.md` y Cerebro (`src/akai_brain/AGENTS.md`) con Spec 030 y MCP Actual
+- **Fecha:** 2026-12-11 | **Estado:** VERIFICADO | **Documento:** `hotfixes/HF-023-align-brain-skills-spec030/hotfix.md`
+- **Archivos Afectados:** `src/akai_brain/.agents/skills/akai-screen-view/SKILL.md`, `src/akai_brain/AGENTS.md`, `src/akai_brain/.agents/skills/akai-os-control/SKILL.md`, `src/backend/core.py` (comentarios internos) y trazabilidad Idea #11 en `docs/akai_ideas.md`.
+- **Diagnóstico (RCA):** Tras la Spec 030, `src/akai_brain/.agents/skills/akai-screen-view/SKILL.md` (línea 53) mantenía la prohibición obsoleta *"sin tablas Markdown ni LaTeX"* y *"tarjetas Glassmorphism"*. La auditoría completa de `src/akai_brain/` detectó además omisión de `\(...\)`/`\[...\]` y citas `>` en la guía de `AGENTS.md`, mención heredada a `Glassmorphism`, invocaciones de ejemplo con alias antiguos `tuya_*` en lugar de `light_*` (`magichome_mcp/server.py`) y `#FF7878` desfasado respecto a `#FF9696` en `lighting_scenes.json`/`blueprints/lighting_scenes.blueprint.json`.
+- **Intervención:**
+  - `src/akai_brain/.agents/skills/akai-screen-view/SKILL.md`: línea 53 alineada con `AGENTS.md` (tablas GFM, bloques de código, callouts, listas/checklists, tarjetas numeradas y LaTeX/KaTeX).
+  - `src/akai_brain/AGENTS.md`: incluidas guías para `\(...\)`/`\[...\]` y `>` en `modulo_izquierdo`, retirada la referencia heredada a *Glassmorphism* en favor de tarjetas numeradas (*Flat Matte Dark*), unificados los ejemplos MCP (`light_set_power`, `light_save_scene`, `light_list_scenes`) y actualizado `#FF9696` en `modo_normal`.
+  - `docs/akai_ideas.md`: Idea #11 marcada `Aplicada en Hotfix HF-023`.
+- **Verificación QA:** `tools/qa_baseline.py --all --strict-tray --strict-reqs` = `PASS`, `python -m unittest tests/test_markdown_parser.py` = `15/15 OK` (`0.002s`), `0` contradicciones residuales en `src/akai_brain/`, `logs/akai.log` limpio y `0` procesos zombi.

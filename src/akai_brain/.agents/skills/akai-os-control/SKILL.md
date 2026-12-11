@@ -24,7 +24,7 @@ Ejecuta:
 
 2. **Ambigüedad entre varios programas (`status: "ambiguous"`):**
    - El script devuelve varios candidatos.
-   - En `modulo_izquierdo`: Despliega las opciones en tarjetas Glassmorphism numeradas (`[1]`, `[2]`).
+   - En `modulo_izquierdo`: Despliega las opciones en tarjetas numeradas (`[1]`, `[2]`).
    - En `voz`: Pregunta cuál de las opciones desea abrir.
    - En `texto_orbe`: "¿Cuál aplicación abrir?"
    - En `espera_respuesta`: `true`.

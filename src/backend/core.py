@@ -3568,7 +3568,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
                     status_safe = json.dumps(status_label)
                     dock_window.evaluate_js(f"if(typeof window.setStreamingStatus === 'function') window.setStreamingStatus({status_safe});")
 
-            # Inferencia profunda y uso de herramientas (es.exe, PowerShell, LTM)
+            # Inferencia profunda y uso de herramientas (PowerShell nativo, MCP, LTM, skills)
             response = await daemon.send_instruction(texto, on_stream_callback=stream_callback)
 
             if global_interaction_id != current_id:
@@ -3940,7 +3940,7 @@ def _wait_for_internet_connection(timeout_seconds: float = 2.0) -> bool:
 def build_onboarding_payload() -> Dict[str, Any]:
     """
     Genera localmente el guión determinista y la tarjeta visual de bienvenida en primera ejecución
-    (0 tokens LLM, < 1 ms, contrato estricto de 4 campos JSON, 0 tablas GFM y 0 LaTeX).
+    (0 tokens LLM, < 1 ms, contrato estricto de 4 campos JSON, solo tarjetas numeradas y viñetas ligeras).
     """
     voz = (
         "Hola, soy Akai, tu asistente ultraligera para Windows. "

@@ -50,5 +50,5 @@ No dejes ningún archivo residual en disco.
 ## Formato de Respuesta
 - En `voz`: Explica de forma natural, fluida y directa lo que detectaste en pantalla y la solución o respuesta técnica correspondiente.
 - En `texto_orbe`: Resumen muy breve de lo detectado (máximo 60 caracteres).
-- En `modulo_izquierdo`: Si el análisis requiere resaltar líneas de código, pasos a seguir, comparativas o diagnósticos estructurados, formatéalo en Markdown limpio siguiendo las directivas (tarjetas Glassmorphism `[1]`, `[2]`, viñetas `•`, sin tablas Markdown ni LaTeX). Si es una confirmación simple, usa `null`.
+- En `modulo_izquierdo`: Si el análisis requiere resaltar código, pasos verificables, comparativas, advertencias técnicas o fórmulas matemáticas, formatéalo en Markdown enriquecido siguiendo las directivas de `AGENTS.md` (tablas GFM, bloques de código ` ```lenguaje `, callouts `> [!NOTE]`/`[!WARNING]`, listas/checklists, tarjetas numeradas `[1]`/`[2]` y notación LaTeX/KaTeX). Si es una confirmación simple, usa `null`.
 - En `espera_respuesta`: `false` si el diagnóstico concluye la tarea; `true` si requiere que el usuario confirme una acción sobre lo visto en pantalla.
