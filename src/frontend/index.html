@@ -6,6 +6,8 @@
   <title>Akai OS Assistant - Dock</title>
   <link href="https://unpkg.com/boxicons@2.1.4/css/boxicons.min.css" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="libs/katex/katex.min.css">
+  <link rel="stylesheet" href="markdown_rich.css">
   <script type="importmap">
     {
       "imports": {
@@ -206,6 +208,9 @@
   <audio id="akai-voice-audio" preload="auto"></audio>
 
   <!-- Script base resiliente sin módulos para comunicación infalible con pywebview -->
+  <script src="libs/katex/katex.min.js"></script>
+  <script src="libs/katex/auto-render.min.js"></script>
+  <script src="markdown_enhancer.js"></script>
   <script src="app.js"></script>
 
   <!-- Módulo Three.js 3D -->

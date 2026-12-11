@@ -1108,6 +1108,31 @@
     applyThinkingUI('PROCESANDO', formatted);
   };
 
+  function updatePreviewScrollMask() {
+    const previewContent = getPreviewContent();
+    if (!previewContent) {
+      return;
+    }
+    const scrollTop = previewContent.scrollTop;
+    const scrollHeight = previewContent.scrollHeight;
+    const clientHeight = previewContent.clientHeight;
+
+    if (scrollHeight <= clientHeight + 4) {
+      previewContent.classList.remove('mask-bottom');
+      previewContent.classList.add('mask-none');
+      return;
+    }
+
+    const isAtBottom = (scrollTop + clientHeight) >= (scrollHeight - 6);
+    if (isAtBottom) {
+      previewContent.classList.remove('mask-bottom');
+      previewContent.classList.add('mask-none');
+    } else {
+      previewContent.classList.remove('mask-none');
+      previewContent.classList.add('mask-bottom');
+    }
+  }
+
   // Estado: Previsualizador Izquierdo (Muestra contenido enriquecido con tarjetas escalonadas)
   window.setSplitView = function(htmlContent, immediate = false) {
     const container = getDockContainer();
@@ -1129,6 +1154,10 @@
       cards.forEach(function(card, idx) {
         card.style.setProperty('--card-i', String(Math.min(idx, 7)));
       });
+      if (window.AkaiMarkdownEnhancer && typeof window.AkaiMarkdownEnhancer.enhance === 'function') {
+        window.AkaiMarkdownEnhancer.enhance(previewContent);
+      }
+      previewContent.scrollTop = 0;
     }
     if (container) {
       container.classList.remove('preview-closing');
@@ -1137,6 +1166,8 @@
         container.classList.add('has-pending-cards');
       }
     }
+    requestAnimationFrame(updatePreviewScrollMask);
+    setTimeout(updatePreviewScrollMask, 80);
   };
 
   // Limpiar y ocultar Previsualizador Izquierdo con salida GPU suave
@@ -1883,6 +1914,7 @@
 
     const previewContent = getPreviewContent();
     if (previewContent) {
+      previewContent.addEventListener('scroll', updatePreviewScrollMask, { passive: true });
       previewContent.addEventListener('click', function(e) {
         const link = e.target.closest('a');
         if (link) {
@@ -1893,6 +1925,7 @@
           }
         }
       });
+      updatePreviewScrollMask();
     }
 
     const visualizerModule = document.getElementById('visualizer-module');

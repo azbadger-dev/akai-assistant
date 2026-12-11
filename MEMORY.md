@@ -25,16 +25,16 @@
 
 ## Estado Actual del Proyecto
 *   **Fase:** Desarrollo activo en rama pública `develop` (`azbadger-dev/akai-assistant`); rama `main` pública en modo "Próximamente" (solo `README.md`) hasta primera release estable.
-*   **Punto Actual:** **Spec 029 (`Rediseño Estético Integral & Animaciones GPU Cero-Parpadeo`)** completada y certificada **`21/21 PASA`** (`0` procesos zombi, `0` deps nuevas, `0.0%` CPU reposo, `tray_manager.py` y `requirements.txt` intactos). Historial previo archivado localmente en `.git-archive-log.md`; rama `develop` limpia.
+*   **Punto Actual:** **Spec 030 (`Motor de Renderizado Enriquecido de Markdown Dinámico y LaTeX Offline`)** completada y certificada **`16/16 PASA`** (`15/15 unittest` en `0.002s`, `KaTeX 0.16.11` 100% local con `20` `.woff2`, iconos nuevos SVG inline, `0` procesos zombi, `tray_manager.py`, `requirements.txt` y `tools/qa_baseline.py` intactos). Historial previo archivado localmente en `.git-archive-log.md`.
 *   **Qué estamos haciendo:** Avanzamos **secuencialmente spec por spec** en `docs/roadmap.md` con `tray_manager.py` intacto.
 *   **Cola de Próximas Specs (orden de ejecución):**
-    1. **Sección 10.1 (Siguiente paso inmediato — Spec 030):** Motor de Renderizado Enriquecido de Markdown Dinámico (Tablas GFM, Callouts, Código interactivo con copiado estilo Gemini Web) & LaTeX Offline (`KaTeX`) + actualización de `src/akai_brain/AGENTS.md`.
-    2. **Sección 11:** Suite base `unittest` estándar (lógica pura) integrada en `tools/qa_baseline.py --all`.
-    3. **Secciones 12, 13 y 14 (Prioridad Portabilidad/Comercial):** Saneamiento/deshardcodeo personal + Fast-Path modular & Rutinas `0 tokens` (`12`), Onboarding Portable + Presets de Consumo + *Fail Gracefully* (`13`), y Framework Multi-Agente con Selector de Motor (`14`).
-    4. **Alto impacto y largo plazo (`15`, `16`, `20.4`, `21`):** Voz Full-Duplex (`15`), `AKAI Swarm & Station` (`16`), Conexión Móvil (`20.4`) y Apps de Terceros + Controles puntuales de Hardware/SO (`21`).
+    1. **Sección 11 (Siguiente paso inmediato — Spec 031):** Suite base `unittest` estándar (lógica pura) integrada en `tools/qa_baseline.py --all` (Blindaje Determinista Zero-Bloatware).
+    2. **Secciones 12, 13 y 14 (Prioridad Portabilidad/Comercial):** Saneamiento/deshardcodeo personal + Fast-Path modular & Rutinas `0 tokens` (`12`), Onboarding Portable + Presets de Consumo + *Fail Gracefully* (`13`), y Framework Multi-Agente con Selector de Motor (`14`).
+    3. **Alto impacto y largo plazo (`15`, `16`, `20.4`, `21`):** Voz Full-Duplex (`15`), `AKAI Swarm & Station` (`16`), Conexión Móvil (`20.4`) y Apps de Terceros + Controles puntuales de Hardware/SO (`21`).
 *   **Estrategia de Cuota:** Abrir un **chat nuevo por cada spec**, usar `/sdd-lite` en specs de 3–6 archivos, `Model: "flash"` en `sdd-spec-writer`/`sdd-reviewer`/`sdd-qa`, y `/compact` en sesiones largas.
 
 ## Índice Resumido de Hitos (Detalle técnico en `docs/history.md` — On-Demand Only)
+*   **Spec 030 (`16/16 PASA`):** Parser puro `markdown_parser.py` + `tests/test_markdown_parser.py` (`15/15` `0.002s`), `KaTeX 0.16.11` offline (`.woff2`), `markdown_enhancer.js`/`markdown_rich.css` (*Flat Matte Dark* + Rojo Puro + Deep Focus), tablas GFM, callouts/SVG inline, código con **Copiar** (`CF_UNICODETEXT`), checklists efímeros, fade dinámico Dock y `src/akai_brain/AGENTS.md`.
 *   **Spec 029 (`21/21 PASA`):** *Flat Matte Dark* (`88%` neutro / `94%` Deep Focus + riel `2px` + `NEON`), Orbe rojo puro, `#status-module` `102 px` centrado (3 líneas), enlaces carmesí, `SetWindowRgn` lienzo constante `514×580` cero-parpadeo + coreografía 2 tiempos GPU (`~320–380 ms`).
 *   **Spec 028 (`8/8 PASA`):** `Media Auto-Pause & Ducking` híbrido GSMTC (`pythonnet`, `~52 ms`) + Core Audio `eRender` Ducking `15%` (`ctypes`, `~22 ms`, fade-in `300 ms`), árbol PID protegido, ciclo doble (`LISTENING/ack`->libera `THINKING`->`SPEAKING/Replay/Startup`), y barra unificada `#auto-pause-control` (`[⏸] Auto-pausa [🎤][🔊]`) en Pág. 2.
 *   **Spec 027 (`9/9 PASA`):** `Mic-In-Use Lock` Core Audio `eCapture` (`ctypes`, `~5.1 ms`, `0` deps), pausa/reapertura serializada `OpenWakeWord` (`0.0%` CPU), Tray intacto y `#settings-module` paginado (`210×212 px`, `#right-column` `531 px`, máx. 3 filas/pág.).

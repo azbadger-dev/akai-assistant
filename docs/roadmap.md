@@ -325,11 +325,11 @@ Para evitar latencias de síntesis Edge-TTS entre segmentos, los avisos vocales 
 
 ---
 
-## 10. Revisión Estética Integral (*Spec 029* `[x]`) & Motor Markdown/LaTeX Dinámico (*Spec 030* `[ ]`)
+## 10. Revisión Estética Integral (*Spec 029* `[x]`) & Motor Markdown/LaTeX Dinámico (*Spec 030* `[x]`)
 
-> **Estado Actual:** La auditoría estética integral, migración a **Flat Matte Dark Surface Elevation**, rediseño de **Deep Focus (`Neon High`)**, Orbe 3D rojo puro, `#status-module` de 3 líneas (`102 px`) y animaciones GPU cero-parpadeo fueron implementados y certificados al 100% en la **Spec 029** (`specs/029-ui-redesign-and-zero-flicker-animations/`, **`21/21 PASA`**). Queda pendiente la **Sección 10.1** (Motor Enriquecido de Markdown Dinámico y LaTeX Offline `KaTeX`) para la próxima **Spec 030**.
+> **Estado Actual:** La auditoría estética integral, migración a **Flat Matte Dark Surface Elevation**, rediseño de **Deep Focus (`Neon High`)**, Orbe 3D rojo puro, `#status-module` de 3 líneas (`102 px`) y animaciones GPU cero-parpadeo fueron certificados en **Spec 029** (`21/21 PASA`), y el **Motor de Renderizado Enriquecido de Markdown Dinámico y LaTeX Offline (`KaTeX`)** de la **Sección 10.1** quedó implementado y certificado al 100% en la **Spec 030** (`specs/030-rich-markdown-and-offline-katex/`, **`16/16 PASA`**).
 
-### 10.1. `[ ]` Motor de Renderizado Enriquecido de Markdown Dinámico & LaTeX Offline — Próxima Spec 030 (Módulo Izquierdo y Ventana Expandida)
+### 10.1. `[x]` Motor de Renderizado Enriquecido de Markdown Dinámico & LaTeX Offline — Completado (*Spec 030*, `16/16 PASA`) (Módulo Izquierdo y Ventana Expandida)
 * **Diagnóstico del Parser Actual:** Actualmente, el renderizador en `src/backend/core.py` (`parse_markdown_to_html`) opera con un motor regex ligero sin soporte para tablas, bloques dinámicos enriquecidos ni fórmulas algebraicas. Si el LLM emite tablas (`| col | col |`), las filas colapsan en párrafos corridos; si emite bloques enriquecidos o notación LaTeX (`$...$`), se muestran planos o como código crudo.
 * **Pilares de Arquitectura y Diseño Visual (`frontend-design`):**
   1. **Parser Nativo de Tablas GFM en Backend (`src/backend/core.py`):**

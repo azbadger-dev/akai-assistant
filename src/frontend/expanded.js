@@ -710,6 +710,9 @@
       if (hasHtml) {
         expandedContent.innerHTML = htmlContent;
         applyStaggerToCards(expandedContent);
+        if (window.AkaiMarkdownEnhancer && typeof window.AkaiMarkdownEnhancer.enhance === 'function') {
+          window.AkaiMarkdownEnhancer.enhance(expandedContent);
+        }
       } else {
         expandedContent.innerHTML = '<div class="empty-placeholder">Esperando contenido estructurado...</div>';
       }
@@ -797,6 +800,9 @@
     if (htmlContent && htmlContent.trim()) {
       expandedContent.innerHTML = htmlContent;
       applyStaggerToCards(expandedContent);
+      if (window.AkaiMarkdownEnhancer && typeof window.AkaiMarkdownEnhancer.enhance === 'function') {
+        window.AkaiMarkdownEnhancer.enhance(expandedContent);
+      }
     }
     if (expandedScrollArea) {
       expandedScrollArea.scrollTop = 0;

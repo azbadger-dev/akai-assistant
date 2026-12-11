@@ -557,8 +557,10 @@ body {
   line-height: 1.5;
   color: var(--text-platinum);
   overflow-x: auto;
-  white-space: pre-wrap;
-  word-break: break-all;
+  overflow-y: hidden;
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
 }
 
 /* ==========================================================================

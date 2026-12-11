@@ -57,6 +57,7 @@ from antigravity_daemon import AntigravityDaemon
 from audio_engine import AudioEngine
 from search_engine import SearchEngine
 from ltm_manager import LtmManager
+from markdown_parser import parse_markdown_to_html as _parse_markdown_to_html
 from instant_ack import (
     InstantAckSpeaker,
     sanitize_ack_orb_text,
@@ -1645,118 +1646,11 @@ _is_resizing = False
 _drag_cancelled = False
 
 # ==============================================================================
-# PARSER DE MARKDOWN ENRIQUECIDO
+# PARSER DE MARKDOWN ENRIQUECIDO (Delegado a markdown_parser.py - Spec 030)
 # ==============================================================================
 def parse_markdown_to_html(md_text: str) -> str:
-    """Convierte Markdown a HTML con tipografía enriquecida, bloques estilo Gemini y cards glassmorphism."""
-    if not md_text or not md_text.strip():
-        return ""
-
-    text = md_text.replace('\r\n', '\n').replace('\r', '\n')
-    code_blocks = []
-
-    def save_code_block(match):
-        lang = match.group(1).strip() if match.group(1) else "código"
-        code = match.group(2)
-        code_escaped = html.escape(code.strip())
-        placeholder = f"@@@CODE_BLOCK_{len(code_blocks)}@@@"
-        block_html = (
-            f'<div class="code-block">'
-            f'<div class="code-header"><span>{lang}</span></div>'
-            f'<pre class="code-content"><code>{code_escaped}</code></pre>'
-            f'</div>'
-        )
-        code_blocks.append(block_html)
-        return placeholder
-
-    text = re.sub(r'```([a-zA-Z0-9_-]*)[ \t]*\n([\s\S]*?)```', save_code_block, text)
-    text = html.escape(text)
-
-    text = re.sub(r'`([^`\n]+)`', r'<code class="inline-code">\1</code>', text)
-    text = re.sub(r'\[([^\]]+)\]\(([^)\s]+)\)', r'<a href="\2" target="_blank" class="akai-link">\1</a>', text)
-    text = re.sub(r'\*\*(.*?)\*\*', r'<b>\1</b>', text)
-    text = re.sub(r'__(.*?)__', r'<b>\1</b>', text)
-    text = re.sub(r'(?<!\*)\*(?!\*)(.*?)(?<!\*)\*(?!\*)', r'<i>\1</i>', text)
-
-    def replace_headers(match):
-        level = len(match.group(1))
-        content = match.group(2).strip()
-        return f'<h{level}>{content}</h{level}>'
-
-    text = re.sub(r'^[ \t]*(#{1,6})[ \t]+(.*)$', replace_headers, text, flags=re.MULTILINE)
-    text = re.sub(r'^[ \t]*([-\*_]){3,}[ \t]*$', r'<hr class="akai-hr">', text, flags=re.MULTILINE)
-
-    lines = text.split('\n')
-    html_lines = []
-    in_cards = False
-    in_ul = False
-    current_p = []
-
-    def flush_p():
-        nonlocal current_p
-        if current_p:
-            html_lines.append(f'<p>{" ".join(current_p)}</p>')
-            current_p = []
-
-    def close_lists():
-        nonlocal in_cards, in_ul
-        if in_cards:
-            html_lines.append('</div>')
-            in_cards = False
-        if in_ul:
-            html_lines.append('</ul>')
-            in_ul = False
-
-    for line in lines:
-        stripped = line.strip()
-        m_ol = re.match(r'^(?:\[?(\d+)\]?[\.\)]?|\b(\d+)\.)\s+(.*)', stripped)
-        m_ul = re.match(r'^[-\*•]\s+(.*)', stripped)
-        m_quote = re.match(r'^(?:&gt;|>)\s*(.*)', stripped)
-
-        if m_ol:
-            flush_p()
-            if in_ul:
-                html_lines.append('</ul>')
-                in_ul = False
-            if not in_cards:
-                html_lines.append('<div class="cards-container">')
-                in_cards = True
-            index = m_ol.group(1) or m_ol.group(2)
-            item_text = m_ol.group(3)
-            html_lines.append(f'<div class="card"><div class="card-index">[{index}]</div><div class="card-content">{item_text}</div></div>')
-        elif m_ul:
-            flush_p()
-            if in_cards:
-                html_lines.append('</div>')
-                in_cards = False
-            if not in_ul:
-                html_lines.append('<ul>')
-                in_ul = True
-            item_text = m_ul.group(1)
-            html_lines.append(f'<li>{item_text}</li>')
-        elif m_quote:
-            flush_p()
-            close_lists()
-            html_lines.append(f'<blockquote class="akai-quote">{m_quote.group(1)}</blockquote>')
-        elif stripped.startswith('<h') or stripped.startswith('<hr') or stripped.startswith('@@@CODE_BLOCK_'):
-            flush_p()
-            close_lists()
-            html_lines.append(stripped)
-        elif not stripped:
-            flush_p()
-            close_lists()
-        else:
-            close_lists()
-            current_p.append(stripped)
-
-    flush_p()
-    close_lists()
-
-    result = "".join(html_lines)
-    for i, block in enumerate(code_blocks):
-        result = result.replace(f"@@@CODE_BLOCK_{i}@@@", block)
-
-    return result
+    """Convierte Markdown enriquecido y LaTeX a HTML seguro para PyWebView."""
+    return _parse_markdown_to_html(md_text)
 
 # ==============================================================================
 # HILOS DE CONTROL WIN32 PARA ARRASTRE Y REDIMENSIONAMIENTO (RF-15, RF-16)

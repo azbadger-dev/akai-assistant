@@ -323,23 +323,29 @@ html, body {
   background: var(--text-white);
 }
 
-/* Área de Contenido del Previsualizador con Desvanecimiento Gradual */
+/* Área de Contenido del Previsualizador con Scroll Compacto y Desvanecimiento Dinámico */
 #preview-content {
   width: 100%;
   height: 100%;
-  padding: 44px 14px 14px 14px;
-  overflow: hidden;
+  padding: 44px 12px 18px 14px;
+  overflow-y: auto;
+  overflow-x: hidden;
   font-size: 0.82rem;
   line-height: 1.44;
   color: var(--text-platinum);
   word-break: break-word;
+  user-select: text;
+  transition: -webkit-mask-image 180ms ease, mask-image 180ms ease;
+}
 
-  mask-image: linear-gradient(to bottom, black 74%, transparent 100%),
-              linear-gradient(to right, black 86%, transparent 100%);
-  -webkit-mask-image: -webkit-linear-gradient(top, black 74%, transparent 100%),
-                      -webkit-linear-gradient(left, black 86%, transparent 100%);
-  -webkit-mask-composite: source-in;
-  mask-composite: intersect;
+#preview-content.mask-none {
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+
+#preview-content.mask-bottom {
+  mask-image: linear-gradient(to bottom, black 0%, black calc(100% - 28px), transparent 100%);
+  -webkit-mask-image: -webkit-linear-gradient(top, black 0%, black calc(100% - 28px), transparent 100%);
 }
 
 #preview-content h1, #preview-content h2, #preview-content h3,
@@ -472,7 +478,11 @@ html, body {
   margin: 0;
   padding: 6px 8px;
   font-size: 0.74rem;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
   color: var(--text-platinum);
 }
 
