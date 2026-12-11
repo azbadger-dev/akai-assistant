@@ -19,7 +19,7 @@
 
 ## Reglas de Comportamiento, UI y Gobernanza
 *   **Resource Monitor Lock & Memoria Espacial:** Suspender escucha/UI ante juegos exigentes; el visualizador sin inputs de texto recuerda su monitor y geometría en `config.json`.
-*   **Testing Zero-Bloatware y Guardrails:** Ejecutar `tools/qa_baseline.py --all` (incluye presupuesto de gobernanza `MEMORY.md <= 10 KB` y `AGENTS.md <= 20 KB`) + pruebas reales en PyWebView sin mocks ciegos y sin `pytest`/`unittest`. Hooks deterministas activos en `.agents/hooks.json`.
+*   **Testing Zero-Bloatware y Guardrails:** Ejecutar `tools/qa_baseline.py --all` (incluye presupuesto de gobernanza `MEMORY.md <= 10 KB` y `AGENTS.md <= 20 KB`), pruebas unitarias estándar con `unittest` (`0` deps externas) para lógica pura + pruebas reales en PyWebView sin mocks ciegos ni `pytest`. Todo `plan.md` exige contrato E/S, modos de fallo/fallbacks y pruebas reproducibles. Hooks deterministas activos en `.agents/hooks.json`.
 *   **Prohibición de Supresión Autónoma y Commits Anticipados:** Prohibido retirar/degradar características ante fallos sin consultar al desarrollador, y prohibido crear `git commit` sin autorización explícita tras validación manual.
 *   **Gobernanza de Lectura Selectiva:** Leer siempre `AGENTS.md`, `MEMORY.md`, `ENVIRONMENT.md` y `docs/constitution.md`. Prohibido auto-leer `docs/roadmap.md`, `docs/history.md`, `specs/` cerradas, `hotfixes/`, `USER.md` o `.git-archive-log.md` salvo petición explícita del usuario o lectura acotada por rango autorizada.
 
@@ -28,9 +28,10 @@
 *   **Punto Actual:** **Spec 029 (`Rediseño Estético Integral & Animaciones GPU Cero-Parpadeo`)** completada y certificada **`21/21 PASA`** (`0` procesos zombi, `0` deps nuevas, `0.0%` CPU reposo, `tray_manager.py` y `requirements.txt` intactos). Historial previo archivado localmente en `.git-archive-log.md`; rama `develop` limpia.
 *   **Qué estamos haciendo:** Avanzamos **secuencialmente spec por spec** en `docs/roadmap.md` con `tray_manager.py` intacto.
 *   **Cola de Próximas Specs (orden de ejecución):**
-    1. **Sección 10.1 (Siguiente paso inmediato — Spec 030):** Motor de Renderizado Enriquecido de Markdown Dinámico (Tablas GFM, Callouts, Código con copiado) & LaTeX Offline (`KaTeX`) + actualización de `src/akai_brain/AGENTS.md`.
-    2. **Secciones 11 y 12:** Gemini Live Full-Duplex (Barge-in + AEC) y `AKAI Swarm & Station`.
-    3. **Largo plazo (`13.5`, `16.4`, `17`–`20`):** Portabilidad, Conexión Móvil, Plugins/Function Calling, OS API, Apps de Terceros y Context-Aware Visual.
+    1. **Sección 10.1 (Siguiente paso inmediato — Spec 030):** Motor de Renderizado Enriquecido de Markdown Dinámico (Tablas GFM, Callouts, Código interactivo con copiado estilo Gemini Web) & LaTeX Offline (`KaTeX`) + actualización de `src/akai_brain/AGENTS.md`.
+    2. **Sección 11:** Suite base `unittest` estándar (lógica pura) integrada en `tools/qa_baseline.py --all`.
+    3. **Secciones 12, 13 y 14 (Prioridad Portabilidad/Comercial):** Saneamiento/deshardcodeo personal + Fast-Path modular & Rutinas `0 tokens` (`12`), Onboarding Portable + Presets de Consumo + *Fail Gracefully* (`13`), y Framework Multi-Agente con Selector de Motor (`14`).
+    4. **Alto impacto y largo plazo (`15`, `16`, `20.4`, `21`):** Voz Full-Duplex (`15`), `AKAI Swarm & Station` (`16`), Conexión Móvil (`20.4`) y Apps de Terceros + Controles puntuales de Hardware/SO (`21`).
 *   **Estrategia de Cuota:** Abrir un **chat nuevo por cada spec**, usar `/sdd-lite` en specs de 3–6 archivos, `Model: "flash"` en `sdd-spec-writer`/`sdd-reviewer`/`sdd-qa`, y `/compact` en sesiones largas.
 
 ## Índice Resumido de Hitos (Detalle técnico en `docs/history.md` — On-Demand Only)

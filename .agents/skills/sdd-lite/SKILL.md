@@ -36,7 +36,7 @@ Esta variante conserva el **100% del rigor determinista SDD** (`spec.md`, `plan.
 
 2. **Fase 2: Creación de Spec + Grill-Me Secundario + Diseño (`spec.md`, `plan.md`, `tasks.md`, `testing-checklist.md`)**
    - El Orquestador redacta `specs/NNN-nombre/spec.md` (formato EARS, solo QUÉ y POR QUÉ) y ejecuta un breve **Grill-Me Secundario** con el usuario para validar cabos sueltos.
-   - Tras aprobar la spec, el Orquestador redacta en paralelo `plan.md`, `tasks.md` y `testing-checklist.md` (incluyendo como Paso 1 obligatorio `./.venv/Scripts/python.exe tools/qa_baseline.py --all`).
+   - Tras aprobar la spec, el Orquestador redacta en paralelo `plan.md` (incluyendo obligatoriamente los 3 bloques deterministas: contrato E/S exacto, modos de fallo/fallbacks y pruebas deterministas reproducibles con `unittest` estándar + PyWebView), `tasks.md` y `testing-checklist.md` (incluyendo como Paso 1 obligatorio `./.venv/Scripts/python.exe tools/qa_baseline.py --all`).
 
 3. **Fase 3: Implementación (`sdd-developer`)**
    - Verifica el **Pre-Flight Quota Gate** antes de invocar `invoke_subagent` con `TypeName: "sdd-developer"`, usando `Model: "inherit"` por defecto (evitando forzar `"pro"` cuando la sesión corre en modelos ligeros como Hydrogen para proteger la ventana de 5h) y pasando únicamente `plan.md`, `tasks.md` y los rangos de líneas exactos de los archivos afectados.

@@ -20,7 +20,7 @@ Tu labor entra en juego una vez que existe un `spec.md` cerrado. Transformas los
 
 **Flujo de trabajo:**
 1. Analiza el `spec.md` objetivo y los módulos afectados.
-2. Redacta `plan.md` en la misma carpeta del spec: módulos a crear/modificar, funciones, flujo de datos asíncrono y manejo de errores silencioso.
+2. Redacta `plan.md` en la misma carpeta del spec: módulos a crear/modificar, funciones, flujo de datos asíncrono y manejo de errores silencioso. Todo `plan.md` DEBE incluir explícitamente tres bloques obligatorios: **(1)** contrato exacto de entrada/salida de datos, **(2)** modos de fallo y fallbacks cubiertos, y **(3)** pruebas deterministas reproducibles (`unittest` estándar para lógica pura + validación PyWebView).
 3. Asegura un diseño híbrido ligero (Python asyncio + PyWebView HTML/JS), sin frameworks pesados, honrando la regla "Zero-Bloatware".
 4. Redacta `tasks.md` desglosando `plan.md` en tareas atómicas con casillas (`- [ ] T1: ...`).
 5. **Crea la Planilla de Testing (`testing-checklist.md`):**

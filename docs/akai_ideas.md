@@ -20,7 +20,7 @@ Cada nueva idea agregada por Akai seguirá esta estructura ligera:
 
 ### 1. Menú de Primer Inicio (Onboarding) para Versión Portable
 - **Fecha:** `2026-12-08`
-- **Estado:** `Pendiente de revisión`
+- **Estado:** `Migrada a Roadmap` (`docs/roadmap.md` — Sección 13, fusionada con Idea #8)
 - **Resumen / Idea:** Cuando A.K.A.I. evolucione hacia una versión portable/distribuible, implementar un flujo guiado de primer arranque (First-Run Onboarding) con la misma identidad visual e interfaz gráfica actual del dock/orbe. Después de que Akai se presente por primera vez explicando quién es, debe desplegarse un menú dividido en dos partes:
   1. **Parte 1 — Requisitos y Guía Inicial:** Sección informativa que le explique al usuario de forma clara qué cuentas, credenciales y configuraciones necesita tener listas para que el programa funcione.
   2. **Parte 2 — Formulario de Configuración e Inicio de Sesión:** Formulario limpio donde el usuario pueda ingresar todas sus credenciales y enlazar sus cuentas sin tocar archivos de texto ni consola. Debe incluir:
@@ -35,7 +35,7 @@ Cada nueva idea agregada por Akai seguirá esta estructura ligera:
 
 ### 2. Framework Multi-Agente Estandarizado y Selector de Motor en Configuración
 - **Fecha:** `2026-12-08`
-- **Estado:** `Pendiente de revisión`
+- **Estado:** `Migrada a Roadmap` (`docs/roadmap.md` — Sección 14, evolucionando la antigua 13.5)
 - **Resumen / Idea:** Evolucionar a A.K.A.I. para que funcione como un framework estandarizado e independiente del proveedor de agente que corre por debajo, manteniendo siempre su identidad, interfaz de orbe/dock, voz y capacidades de asistencia proactiva en la computadora. Conforme el proyecto sume compatibilidad con distintos motores/agentes además de Antigravity/Gemini (por ejemplo, **Claude Code**, **Codex**, u otros agentes futuros), incorporar un menú de selección de agente (tanto en el onboarding como en configuración):
   1. **Selector de Agente / Motor:** El usuario elige con qué agente desea que opere Akai (Antigravity, Claude Code, Codex, etc.).
   2. **Formulario Dinámico de Credenciales y Parámetros:** Al elegir una opción, se muestran los campos específicos necesarios para ese agente (autenticación, API keys, rutas de CLI o parámetros propios).
@@ -47,7 +47,7 @@ Cada nueva idea agregada por Akai seguirá esta estructura ligera:
 
 ### 3. Habilitar `unittest` Estándar en `constitution.md` y `AGENTS.md` para Blindaje Determinista (Zero-Bloatware)
 - **Fecha:** `2026-12-08`
-- **Estado:** `Pendiente de revisión`
+- **Estado:** `Migrada a Roadmap` (Gobernanza aplicada en `docs/constitution.md` §3.5 y `AGENTS.md` §7; implementación de suite base en `docs/roadmap.md` — Sección 11)
 - **Resumen / Idea:** Actualizar `docs/constitution.md` (§3.5) y `AGENTS.md` (§7) para levantar la prohibición sobre `unittest` (manteniendo prohibidos frameworks externos como `pytest`), permitiendo escribir pruebas unitarias deterministas con la librería estándar de Python (`unittest`) sobre módulos de lógica pura e integrarlos en `tools/qa_baseline.py --all`.
 - **Valor / Objetivo:** Evitar regresiones silenciosas cuando los agentes de desarrollo modifican subsistemas existentes, elevando el determinismo y la confianza en cada cambio sin añadir una sola dependencia externa ni peso en runtime (`0` bloatware).
 - **Notas técnicas iniciales (opcional):**
@@ -56,7 +56,7 @@ Cada nueva idea agregada por Akai seguirá esta estructura ligera:
 
 ### 4. Saneamiento del `roadmap.md`: Depuración de Secciones Históricas Obsoletas (17, 18 y 20)
 - **Fecha:** `2026-12-08`
-- **Estado:** `Pendiente de revisión`
+- **Estado:** `Migrada a Roadmap` (Aplicada en `docs/roadmap.md`: antiguas 17, 18 y 20 depuradas; controles de brillo/Wi-Fi/Bluetooth rescatados en Sección 21)
 - **Resumen / Idea:** Auditar y limpiar las secciones **17** (*Migración a Arquitectura de Plugins y Function Calling*), **18** (*El Sistema Operativo como API / Powershell Bridge*) y **20** (*Integración "Context-Aware" Visual Profunda*) de `docs/roadmap.md`, ya que corresponden a borradores tempranos que quedaron superados o resueltos por la arquitectura actual (`skills/`, servidor MCP `magichome-lighting`, PowerShell Golden Commands y lectura multimodal con `akai-screen-view`).
 - **Valor / Objetivo:** Mantener `docs/roadmap.md` como un backlog vivo, coherente y libre de ruido histórico contradictorio cuando el agente de desarrollo o Fabricio lo consulten.
 - **Notas técnicas iniciales (opcional):**
@@ -64,7 +64,7 @@ Cada nueva idea agregada por Akai seguirá esta estructura ligera:
 
 ### 5. Contratos Explícitos y Regla de Validación Determinista en el Flujo SDD (`plan.md` y Revisión de `git diff`)
 - **Fecha:** `2026-12-08`
-- **Estado:** `Pendiente de revisión`
+- **Estado:** `Migrada a Roadmap` (Aplicada en `AGENTS.md` §2, `.agents/agents/sdd-architect.md`, `.agents/skills/sdd/SKILL.md` y `.agents/skills/sdd-lite/SKILL.md`)
 - **Resumen / Idea:** Reforzar el flujo SDD en `AGENTS.md` / plantillas de `specs/` para exigir que todo `plan.md` incluya de forma obligatoria tres bloques antes de aprobar implementación: **(1)** contrato exacto de entrada/salida de datos, **(2)** modos de fallo y fallbacks cubiertos, y **(3)** pruebas deterministas reproducibles. Complementarlo con una práctica de revisión técnica donde Fabricio inspeccione el `git diff` de la lógica central antes de autorizar commits bloqueados por `.agents/hooks.json`.
 - **Valor / Objetivo:** Maximizar el determinismo del desarrollo asistido por agentes y asegurar dominio real del código crítico sin caer en validación puramente "a ciegas" (anti vibe coding).
 - **Notas técnicas iniciales (opcional):**
@@ -72,7 +72,7 @@ Cada nueva idea agregada por Akai seguirá esta estructura ligera:
 
 ### 6. Estrategia Incremental Pragmática para Voz Full-Duplex (Sección 11) y AKAI Swarm (Sección 12)
 - **Fecha:** `2026-12-08`
-- **Estado:** `Pendiente de revisión`
+- **Estado:** `Migrada a Roadmap` (`docs/roadmap.md` — Secciones 15.3 y 16.5, marcada como horizonte muy a futuro / post-portabilidad)
 - **Resumen / Idea:** Establecer dos guardrails de ejecución antes de abordar los hitos mayores del roadmap:
   1. **Voz Full-Duplex (Sección 11):** Priorizar primero las **Fases A** (*barge-in* / interrupción local) y **B** (*streaming* TTS por oraciones) sobre el pipeline actual antes de evaluar la **Fase C** (Gemini Live WebSocket), evitando comprometer la compatibilidad con el contrato JSON de 4 campos, Fast-Path y MCP.
   2. **AKAI Swarm (Sección 12):** Validar primero **un único agente de dominio** (ej. **Aoi**) completando un flujo real de principio a fin con telemetría de tokens y aislamiento de workspace antes de construir el enjambre completo de 5 agentes y el dashboard 3D.
@@ -82,7 +82,7 @@ Cada nueva idea agregada por Akai seguirá esta estructura ligera:
 
 ### 7. Bloques de Código con Botón Funcional de Copiado Rápido (Estilo Gemini Web) junto a LaTeX y Markdown Enriquecido
 - **Fecha:** `2026-12-08`
-- **Estado:** `Pendiente de revisión`
+- **Estado:** `Migrada a Roadmap` (`docs/roadmap.md` — Sección 10.1 / Spec 030)
 - **Resumen / Idea:** Actualmente, en el módulo izquierdo (`modulo_izquierdo` / `#preview-module`), los bloques de código se renderizan únicamente como separaciones visuales sin ninguna interactividad ni botón real de copiado rápido (a diferencia de los cuadros de código en la interfaz web de Gemini, que incluyen cabecera de lenguaje, botón de copiar funcional y lógica detrás). Integrar esta funcionalidad dentro de la misma especificación futura que implemente el soporte de **LaTeX offline (`KaTeX`)** y **Markdown enriquecido** (actualmente pendiente en la Sección 10.1 / Spec 030 del roadmap).
 - **Valor / Objetivo:** Permitir a Fabricio copiar fragmentos de código, comandos o salidas técnicas en un solo clic directamente desde el módulo izquierdo y la ventana expandida, logrando una experiencia visual y práctica equivalente a Gemini Web sin depender de selección manual con el mouse.
 - **Notas técnicas iniciales (opcional):**
@@ -91,7 +91,7 @@ Cada nueva idea agregada por Akai seguirá esta estructura ligera:
 
 ### 8. Onboarding Portable con Guía de Antigravity, Presets de Consumo ("Ahorro de Tokens" vs. "Inteligencia Máxima") y Fallo Elegante (*Fail Gracefully*)
 - **Fecha:** `2026-12-08`
-- **Estado:** `Pendiente de revisión`
+- **Estado:** `Migrada a Roadmap` (`docs/roadmap.md` — Sección 13, fusionada con Idea #1)
 - **Resumen / Idea:** Extender el **Menú de Primer Inicio (Onboarding)** (Idea #1) para que cualquier usuario —incluso con una cuenta gratuita de Google Antigravity— pueda instalar, validar y usar A.K.A.I. sin fricción ni errores crudos, incorporando tres pilares:
   1. **Guía de Prerrequisitos y Sincronización Guiada:** Sumar al menú de onboarding una sección paso a paso con todo lo que el usuario debe descargar y dejar listo primero (instalación de Google Antigravity CLI `agy`, inicio de sesión con su cuenta de Google y dependencias base). Una vez listo Antigravity, el onboarding solicita únicamente los datos necesarios para sincronizar Akai con esa cuenta y entorno ya configurados.
   2. **Manejo Elegante de Errores (*Fail Gracefully*):** Envolver todo el proceso de detección, sincronización y validación en bloques `try/except` bien tipificados que nunca colapsen la UI ni muestren tracebacks técnicos. En caso de fallo, el menú debe indicar visualmente y de forma clara **exactamente qué falló y cómo solucionarlo** (ej. `agy` CLI no encontrado en `PATH`, sesión de Google no autenticada o expirada, API key inválida, sin conexión, cuota agotada o modelo no permitido por la cuenta).
@@ -106,7 +106,7 @@ Cada nueva idea agregada por Akai seguirá esta estructura ligera:
 
 ### 9. Fast-Path Router Modular y Configurable por el Usuario (Deshardcodeo de Alias, Apps y Acciones Rápidas)
 - **Fecha:** `2026-12-08`
-- **Estado:** `Pendiente de revisión`
+- **Estado:** `Migrada a Roadmap` (`docs/roadmap.md` — Sección 12.1)
 - **Resumen / Idea:** Actualmente `src/backend/fast_path_router.py` es un híbrido: aunque indexa dinámicamente los accesos directos del Menú Inicio (`StartMenuAppIndexer`) y lee dispositivos/escenas de luces desde JSON, mantiene **hardcodeados en código Python** los diccionarios de alias/homófonos (`HOMOPHONES_DICT` como `"navegador" -> Chrome`, `"terminal" -> Warp`, `"musica" -> Spotify`, `"samsung notes"`), las frases de voz (`APP_VOICE_PHRASES`), las rutas de respaldo por app, las regex de objetivos de iluminación (`monitor`/`barra`, `cama`/`cabecera`) y la lista fija de módulos activos (apps, hora/fecha, clima, telemetría, luces, apagado). La propuesta es deshardcodear esta capa para volverla **variable y controlada por el usuario**:
   1. **Configuración Externa Editable (`fast_path_config.json` + blueprint):** Sacar a un archivo JSON (y exponer en el menú de Onboarding / Configuración) los toggles de qué módulos rápidos desea activar el usuario (apps, hora/fecha, clima, telemetría, domótica, control multimedia/sistema) y sus mapeos personalizados (qué navegador, terminal, reproductor o apps frecuentes corresponden a sus alias/comandos rápidos).
   2. **Extensibilidad Dinámica por Voz / Contexto:** Permitir que Akai (vía una herramienta o skill dedicada, equivalente a `akai-ltm-memory`) pueda agregar, editar o desactivar atajos y alias del Fast-Path cuando el usuario se lo pida verbalmente, recargando en caliente sin reiniciar la aplicación ni tocar código Python.
@@ -118,7 +118,7 @@ Cada nueva idea agregada por Akai seguirá esta estructura ligera:
 
 ### 10. Motor de Rutinas Dinámicas, Auto-Registro de Apps y Pre-Síntesis de Audio bajo Harness Determinista
 - **Fecha:** `2026-12-08`
-- **Estado:** `Pendiente de revisión`
+- **Estado:** `Migrada a Roadmap` (`docs/roadmap.md` — Sección 12.2)
 - **Resumen / Idea:** Evolucionar la **Idea #9** para que el usuario pueda pedirle a Akai por voz nuevas automatizaciones locales repetitivas (ej. *"crea una rutina 'entorno de trabajo' que abra VS Code, Chrome y estos 2 archivos"*) o el registro de aplicaciones nuevas que aún no estén en el Fast-Path, siguiendo un flujo **100% controlado por Harness y libre de código autogenerado**:
   1. **Motor de Rutinas (Secuencias Multi-Paso en `0 tokens`):** Permitir registrar macros declarativas asociadas a un comando disparador que ejecuten en secuencia segura una lista acotada de acciones permitidas (aplicaciones, archivos/carpetas locales, URLs o escenas de luces) en `< 150 ms` sin pasar por el LLM en ejecuciones futuras.
   2. **Auto-Descubrimiento y Registro Determinista de Apps:** Cuando el usuario mencione una app no registrada, Akai la busca en el sistema (`StartMenuAppIndexer`, rutas estándar o registro de Windows) y la incorpora con su ruta resuelta, alias fonéticos y frase de confirmación mediante una **Skill oficial dedicada** (ej. `akai-fastpath-manager` con script CLI único, análogo a `akai-ltm-memory`), nunca editando JSONs a mano ni creando scripts ad-hoc.

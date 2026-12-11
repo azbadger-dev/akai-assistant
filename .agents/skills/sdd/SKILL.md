@@ -54,7 +54,8 @@ medible.
 ## Plan (plan.md)
 Archivos y responsabilidades · Conexión Python-PyWebView · Manejo de procesos asíncronos y
 limites de consumo (0% CPU en reposo) · Decisiones justificadas con su alternativa descartada ·
-Estrategia de validación manual (Zero-bloatware). Indica qué RF cubre cada parte.
+Tres bloques obligatorios antes de aprobar implementación: **(1) Contrato exacto de entrada/salida de datos**,
+**(2) Modos de fallo y fallbacks cubiertos**, y **(3) Pruebas deterministas reproducibles** (`unittest` estándar para lógica pura + validación manual en PyWebView, Zero-Bloatware). Indica qué RF cubre cada parte.
 
 ## Tareas (tasks.md)
 ```

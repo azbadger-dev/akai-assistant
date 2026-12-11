@@ -18,7 +18,7 @@ Akai es un asistente virtual a nivel de sistema operativo diseñado para ser ult
 2. **Resource Monitor Lock (Candado de Procesos)**: Akai debe suspender sus procesos de escucha e interfaz visual automáticamente si detecta la ejecución de aplicaciones de alta exigencia (ej. Apex Legends, renderizados).
 3. **Memoria Espacial (Multi-Display)**: La interfaz visual debe recordar en qué monitor fue cerrada por última vez (guardado en `config.json`) para reaparecer exactamente allí en modo pantalla completa.
 4. **La Spec manda (SDD en 3 Niveles):** Ningún código se escribe sin una especificación formal activa en `specs/` (`/sdd-lite` o `/sdd-team`) o un registro atómico en `hotfixes/` (`/hotfix`, ≤ 2 archivos).
-5. **Estrategia de Testing:** Harness ligero `tools/qa_baseline.py --all` + pruebas reales verificando la UI directamente en PyWebView. Sin frameworks de testing automático (como pytest) para mantener la simplicidad y evitar dependencias innecesarias.
+5. **Estrategia de Testing:** Harness ligero `tools/qa_baseline.py --all` + pruebas unitarias deterministas con la librería estándar de Python (`unittest`, `0` dependencias externas) sobre módulos de lógica pura + pruebas reales verificando la UI directamente en PyWebView. Quedan prohibidos frameworks externos de testing (como `pytest`) para mantener la simplicidad y la política Zero-Bloatware.
 
 ## 4. Sistema de Diseño (UI/UX)
 La interfaz generada por PyWebView opera como un ecosistema visual minimalista y audio-reactivo (Dock Compacto + Panel Modular de Configuración + Mini-Widget + Ventana Expandida de Contenido/Consola/Tokens), sin campos de entrada de texto conversacionales (la interacción principal con el asistente es por voz).
