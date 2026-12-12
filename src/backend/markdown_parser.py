@@ -189,6 +189,85 @@ def _extract_code_blocks(text: str) -> Tuple[str, List[str]]:
     return text, code_blocks
 
 
+def _extract_inline_dollar_math(segment: str, math_segments: List[str]) -> str:
+    """Replace valid inline `$...$` expressions within `segment` with placeholders."""
+    if "$" not in segment:
+        return segment
+
+    def _store_math(raw_expr: str) -> str:
+        idx = len(math_segments)
+        math_segments.append(raw_expr)
+        return f"\x00MATH:{idx}\x00"
+
+    out_parts: List[str] = []
+    pos = 0
+    length = len(segment)
+    while pos < length:
+        dollar_idx = segment.find("$", pos)
+        if dollar_idx == -1:
+            out_parts.append(segment[pos:])
+            break
+        out_parts.append(segment[pos:dollar_idx])
+        before_char = segment[dollar_idx - 1] if dollar_idx > 0 else ""
+        if before_char == "\\":
+            out_parts.append("$")
+            pos = dollar_idx + 1
+            continue
+
+        line_end = segment.find("\n", dollar_idx + 1)
+        search_limit = length if line_end == -1 else line_end
+        close_idx = segment.find("$", dollar_idx + 1, search_limit)
+        if close_idx == -1:
+            out_parts.append("$")
+            pos = dollar_idx + 1
+            continue
+
+        inner = segment[dollar_idx + 1 : close_idx]
+        after_char = segment[close_idx + 1] if close_idx + 1 < length else ""
+        if is_valid_inline_math(inner, before_char=before_char, after_char=after_char):
+            out_parts.append(_store_math(segment[dollar_idx : close_idx + 1]))
+            pos = close_idx + 1
+        else:
+            out_parts.append("$")
+            pos = dollar_idx + 1
+
+    return "".join(out_parts)
+
+
+def _extract_math_in_segment(segment: str, math_segments: List[str]) -> str:
+    """Extract display/inline LaTeX delimiters safely within `segment`."""
+    def _store_math(raw_expr: str) -> str:
+        idx = len(math_segments)
+        math_segments.append(raw_expr)
+        return f"\x00MATH:{idx}\x00"
+
+    segment = _DISPLAY_DOLLAR_RE.sub(lambda m: _store_math(m.group(0)), segment)
+    segment = _DISPLAY_BRACKET_RE.sub(lambda m: _store_math(m.group(0)), segment)
+    segment = _INLINE_PAREN_RE.sub(lambda m: _store_math(m.group(0)), segment)
+    return _extract_inline_dollar_math(segment, math_segments)
+
+
+def _detect_gfm_table_line_indices(lines: List[str]) -> set[int]:
+    """Identify 0-based line indices belonging to valid GFM tables."""
+    table_lines: set[int] = set()
+    i = 0
+    total = len(lines)
+    while i < total:
+        if "|" in lines[i] and i + 1 < total:
+            alignments = _parse_table_alignments(lines[i + 1])
+            if alignments is not None and len(_split_table_row(lines[i])) == len(alignments):
+                table_lines.add(i)
+                table_lines.add(i + 1)
+                j = i + 2
+                while j < total and not _is_table_break_line(lines[j].strip()):
+                    table_lines.add(j)
+                    j += 1
+                i = j
+                continue
+        i += 1
+    return table_lines
+
+
 def _extract_inline_code_and_math(text: str) -> Tuple[str, List[str], List[str]]:
     """Protect inline code and valid LaTeX expressions from Markdown `*`/`_` formatting."""
     inline_codes: List[str] = []
@@ -201,48 +280,38 @@ def _extract_inline_code_and_math(text: str) -> Tuple[str, List[str], List[str]]
 
     text = _INLINE_CODE_RE.sub(_replace_inline_code, text)
 
-    def _store_math(raw_expr: str) -> str:
-        idx = len(math_segments)
-        math_segments.append(raw_expr)
-        return f"\x00MATH:{idx}\x00"
+    lines = text.split("\n")
+    gfm_table_lines = _detect_gfm_table_line_indices(lines)
+    if not gfm_table_lines:
+        return _extract_math_in_segment(text, math_segments), inline_codes, math_segments
 
-    text = _DISPLAY_DOLLAR_RE.sub(lambda m: _store_math(m.group(0)), text)
-    text = _DISPLAY_BRACKET_RE.sub(lambda m: _store_math(m.group(0)), text)
-    text = _INLINE_PAREN_RE.sub(lambda m: _store_math(m.group(0)), text)
+    processed_lines: List[str] = []
+    non_table_buf: List[str] = []
 
-    out_parts: List[str] = []
-    pos = 0
-    length = len(text)
-    while pos < length:
-        dollar_idx = text.find("$", pos)
-        if dollar_idx == -1:
-            out_parts.append(text[pos:])
-            break
-        out_parts.append(text[pos:dollar_idx])
-        before_char = text[dollar_idx - 1] if dollar_idx > 0 else ""
-        if before_char == "\\":
-            out_parts.append("$")
-            pos = dollar_idx + 1
-            continue
+    def _flush_non_table() -> None:
+        if non_table_buf:
+            chunk = _extract_math_in_segment("\n".join(non_table_buf), math_segments)
+            processed_lines.extend(chunk.split("\n"))
+            non_table_buf.clear()
 
-        line_end = text.find("\n", dollar_idx + 1)
-        search_limit = length if line_end == -1 else line_end
-        close_idx = text.find("$", dollar_idx + 1, search_limit)
-        if close_idx == -1:
-            out_parts.append("$")
-            pos = dollar_idx + 1
-            continue
-
-        inner = text[dollar_idx + 1 : close_idx]
-        after_char = text[close_idx + 1] if close_idx + 1 < length else ""
-        if is_valid_inline_math(inner, before_char=before_char, after_char=after_char):
-            out_parts.append(_store_math(text[dollar_idx : close_idx + 1]))
-            pos = close_idx + 1
+    for idx, line in enumerate(lines):
+        if idx in gfm_table_lines:
+            _flush_non_table()
+            protected = line.replace(r"\|", "\x00PIPE\x00")
+            math_start = len(math_segments)
+            cells = protected.split("|")
+            processed_cells = [
+                _extract_math_in_segment(cell, math_segments) for cell in cells
+            ]
+            for m_idx in range(math_start, len(math_segments)):
+                math_segments[m_idx] = math_segments[m_idx].replace("\x00PIPE\x00", "|")
+            rebuilt = "|".join(processed_cells).replace("\x00PIPE\x00", r"\|")
+            processed_lines.append(rebuilt)
         else:
-            out_parts.append("$")
-            pos = dollar_idx + 1
+            non_table_buf.append(line)
 
-    return "".join(out_parts), inline_codes, math_segments
+    _flush_non_table()
+    return "\n".join(processed_lines), inline_codes, math_segments
 
 
 def _format_inline(text: str) -> str:

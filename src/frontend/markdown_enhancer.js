@@ -139,11 +139,83 @@
     }
   }
 
+  function getInnerWidth(el) {
+    if (!el) {
+      return 0;
+    }
+    const cw = el.clientWidth || 0;
+    if (cw <= 0) {
+      return 0;
+    }
+    try {
+      const cs = window.getComputedStyle(el);
+      const padL = parseFloat(cs.paddingLeft) || 0;
+      const padR = parseFloat(cs.paddingRight) || 0;
+      return Math.max(0, cw - padL - padR);
+    } catch (_) {
+      return cw;
+    }
+  }
+
+  function updateScrollableInlineMath(containerEl) {
+    if (!containerEl) {
+      return;
+    }
+    const inlineSpans = containerEl.querySelectorAll('.akai-inline-math');
+    if (!inlineSpans.length) {
+      return;
+    }
+    for (let i = 0; i < inlineSpans.length; i++) {
+      const span = inlineSpans[i];
+      span.classList.remove('is-scrollable');
+    }
+    for (let i = 0; i < inlineSpans.length; i++) {
+      const span = inlineSpans[i];
+      if (span.closest('.akai-table')) {
+        continue;
+      }
+      const blockEl =
+        span.closest('p, li, blockquote, .callout-body, .card-content') || containerEl;
+      const availWidth = getInnerWidth(blockEl);
+      if (availWidth <= 0) {
+        continue;
+      }
+      const katexEl = span.querySelector('.katex') || span;
+      const mathWidth = Math.ceil(katexEl.getBoundingClientRect().width);
+      if (mathWidth > Math.floor(availWidth)) {
+        span.classList.add('is-scrollable');
+      }
+    }
+  }
+
+  function scheduleInlineMathOverflowCheck(containerEl) {
+    if (!containerEl) {
+      return;
+    }
+    if (containerEl._akaiMathRaf) {
+      cancelAnimationFrame(containerEl._akaiMathRaf);
+    }
+    containerEl._akaiMathRaf = requestAnimationFrame(function() {
+      containerEl._akaiMathRaf = null;
+      updateScrollableInlineMath(containerEl);
+    });
+  }
+
   function bindDelegatedEvents(containerEl) {
     if (!containerEl || containerEl.dataset.akaiEnhancerBound === '1') {
       return;
     }
     containerEl.dataset.akaiEnhancerBound = '1';
+
+    if (typeof window.ResizeObserver === 'function') {
+      try {
+        const ro = new window.ResizeObserver(function() {
+          scheduleInlineMathOverflowCheck(containerEl);
+        });
+        ro.observe(containerEl);
+        containerEl._akaiResizeObserver = ro;
+      } catch (_) {}
+    }
 
     containerEl.addEventListener('click', function(event) {
       const target = event.target;
@@ -345,11 +417,14 @@
     }
     bindDelegatedEvents(containerEl);
     renderMathSafe(containerEl);
+    updateScrollableInlineMath(containerEl);
+    scheduleInlineMathOverflowCheck(containerEl);
   }
 
   window.AkaiMarkdownEnhancer = {
     enhance: enhance,
     renderMathSafe: renderMathSafe,
+    updateScrollableInlineMath: updateScrollableInlineMath,
     isValidInlineMath: isValidInlineMath,
     copyTextWithFallback: copyTextWithFallback
   };

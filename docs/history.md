@@ -242,3 +242,23 @@
   - `src/akai_brain/AGENTS.md`: incluidas guías para `\(...\)`/`\[...\]` y `>` en `modulo_izquierdo`, retirada la referencia heredada a *Glassmorphism* en favor de tarjetas numeradas (*Flat Matte Dark*), unificados los ejemplos MCP (`light_set_power`, `light_save_scene`, `light_list_scenes`) y actualizado `#FF9696` en `modo_normal`.
   - `docs/akai_ideas.md`: Idea #11 marcada `Aplicada en Hotfix HF-023`.
 - **Verificación QA:** `tools/qa_baseline.py --all --strict-tray --strict-reqs` = `PASS`, `python -m unittest tests/test_markdown_parser.py` = `15/15 OK` (`0.002s`), `0` contradicciones residuales en `src/akai_brain/`, `logs/akai.log` limpio y `0` procesos zombi.
+
+
+---
+
+### Hotfix HF-024 — Aislamiento de Delimitadores `$...$` por Celda en Tablas GFM
+- **Fecha:** 2026-12-11 | **Estado:** VERIFICADO | **Documento:** `hotfixes/HF-024-isolate-gfm-table-math-delimiters/hotfix.md`
+- **Archivos Afectados:** `src/backend/markdown_parser.py`, `tests/test_markdown_parser.py` (y depuración de `docs/akai_ideas.md`).
+- **Diagnóstico (RCA):** Cuando una celda de tabla GFM contenía un `$` aislado o inválido (`$USD`, `$50`, o `\text` corrompido a `\t` por escape JSON) y otra columna de la misma fila contenía `$...$`, `_extract_inline_code_and_math()` emparejaba ambos `$` cruzando el separador de columna `|`, encapsulando `|` dentro de `\x00MATH:idx\x00`, rompiendo `len(headers) == len(alignments)` y colapsando toda la tabla en un párrafo.
+- **Intervención:** Añadido `_detect_gfm_table_line_indices` y helpers `_extract_inline_dollar_math` / `_extract_math_in_segment` en `src/backend/markdown_parser.py` para extraer matemáticas celda por celda en filas de tabla GFM (respetando `\|` como `|` en celdas y conservando `$|x|$` en prosa normal). Agregadas pruebas unitarias (`test_table_math_does_not_cross_unescaped_columns`, `test_prose_inline_math_with_pipe_still_protected`) en `tests/test_markdown_parser.py`.
+- **Verificación QA:** `tools/qa_baseline.py --all --strict-tray --strict-reqs` = `PASS`; `python -m unittest tests/test_markdown_parser.py` = `17/17 OK` (`0.002s`); PyWebView real Dock/Expanded `tables=1, ths=5`.
+
+
+---
+
+### Hotfix HF-025 — Eliminación de Scrollbars Horizontales Espurias en KaTeX En Línea (`.akai-inline-math`)
+- **Fecha:** 2026-12-11 | **Estado:** VERIFICADO | **Documento:** `hotfixes/HF-025-fix-inline-math-scrollbar-overflow/hotfix.md`
+- **Archivos Afectados:** `src/frontend/markdown_rich.css`, `src/frontend/markdown_enhancer.js`.
+- **Diagnóstico (RCA):** `.akai-inline-math` forzaba `display: inline-block; overflow-x: auto; overflow-y: hidden;` de forma incondicional. En Chromium/WebView2, glifos cursivos y subíndices/fracciones KaTeX sobresalen 1–2 px (`scrollWidth > clientWidth`, `scrollHeight > clientHeight`), generando barras horizontales grises debajo de fórmulas cortas (`$x_{A0}$`, `$N_{Az}$`, `$-2569.80\dot{m}_5$`).
+- **Intervención:** `.akai-inline-math` en `src/frontend/markdown_rich.css` pasó a `display: inline; vertical-align: baseline;` por defecto, acotando `overflow-x: auto` a `.akai-inline-math.is-scrollable` (`padding: 3px 3px 5px 1px`). En `src/frontend/markdown_enhancer.js`, `updateScrollableInlineMath` + `ResizeObserver` activan `.is-scrollable` únicamente cuando una fórmula fuera de `<table>` excede realmente el ancho útil de su bloque padre.
+- **Verificación QA:** PyWebView real (`edgechromium`): en Dock (`259 px`) 10 fórmulas cortas/medianas con `scrollable=false` y solo fórmula `348 px > 233 px` con `scrollable=true` (`pcSW=259 == pcW=259`); en Expanded (`760 px`) las 11 fórmulas con `scrollable=false` (`esaSW=760 == esaW=760`); `0` procesos zombi.

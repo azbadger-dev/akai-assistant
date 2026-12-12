@@ -456,11 +456,17 @@
 }
 
 .akai-inline-math {
+  display: inline;
+  vertical-align: baseline;
+}
+
+.akai-inline-math.is-scrollable {
   display: inline-block;
   max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
   vertical-align: middle;
+  padding: 3px 3px 5px 1px;
 }
 
 /* ==========================================================================
@@ -486,7 +492,7 @@
 #preview-content .code-content::-webkit-scrollbar,
 #expanded-content .code-content::-webkit-scrollbar,
 .katex-display::-webkit-scrollbar,
-.akai-inline-math::-webkit-scrollbar {
+.akai-inline-math.is-scrollable::-webkit-scrollbar {
   width: 4px;
   height: 4px;
 }
@@ -496,7 +502,7 @@
 #preview-content .code-content::-webkit-scrollbar-track,
 #expanded-content .code-content::-webkit-scrollbar-track,
 .katex-display::-webkit-scrollbar-track,
-.akai-inline-math::-webkit-scrollbar-track {
+.akai-inline-math.is-scrollable::-webkit-scrollbar-track {
   background: transparent;
 }
 
@@ -505,7 +511,7 @@
 #preview-content .code-content::-webkit-scrollbar-thumb,
 #expanded-content .code-content::-webkit-scrollbar-thumb,
 .katex-display::-webkit-scrollbar-thumb,
-.akai-inline-math::-webkit-scrollbar-thumb {
+.akai-inline-math.is-scrollable::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.16);
   border-radius: 4px;
 }
@@ -515,7 +521,7 @@
 #preview-content .code-content::-webkit-scrollbar-thumb:hover,
 #expanded-content .code-content::-webkit-scrollbar-thumb:hover,
 .katex-display::-webkit-scrollbar-thumb:hover,
-.akai-inline-math::-webkit-scrollbar-thumb:hover {
+.akai-inline-math.is-scrollable::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.28);
 }
 

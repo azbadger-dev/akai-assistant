@@ -54,6 +54,31 @@ class TestGfmTables(unittest.TestCase):
         self.assertNotIn("<table", out)
         self.assertIn("<p>Compara A | B | C Otra línea normal</p>", out)
 
+    def test_table_math_does_not_cross_unescaped_columns(self) -> None:
+        md = (
+            "| Total ($USD) | Flujo ($\\Delta H$) | Valor abs |\n"
+            "| :--- | :---: | ---: |\n"
+            "| Precio $50 | ($x^2$) | $a \\| b$ |\n"
+            "| Mezcla ($\\text{kJ/kg}$) | Corriente ($\\dot{m}\\Delta\\hat{H}$) | $c$ |"
+        )
+        # Simulate corrupted JSON `\t` tab after `$` in one cell + mixed cells
+        md_tabbed = md.replace(r"$\text{kJ/kg}$", "$\text{kJ/kg}$")
+        out = parse_markdown_to_html(md_tabbed)
+        self.assertIn('<div class="akai-table-wrap"><table class="akai-table">', out)
+        self.assertIn('<th class="akai-align-left">Total ($USD)</th>', out)
+        self.assertIn('<th class="akai-align-center">Flujo ($\\Delta H$)</th>', out)
+        self.assertIn('<td class="akai-align-left">Precio $50</td>', out)
+        self.assertIn('<td class="akai-align-center">($x^2$)</td>', out)
+        self.assertIn('<td class="akai-align-right">$a | b$</td>', out)
+        self.assertIn('<td class="akai-align-center">Corriente ($\\dot{m}\\Delta\\hat{H}$)</td>', out)
+
+    def test_prose_inline_math_with_pipe_still_protected(self) -> None:
+        md = "En prosa normal el valor absoluto $|x_1 * y_1|$ funciona."
+        out = parse_markdown_to_html(md)
+        self.assertNotIn("<table", out)
+        self.assertNotIn("<i>", out)
+        self.assertIn("$|x_1 * y_1|$", out)
+
 
 class TestCalloutsAndQuotes(unittest.TestCase):
     def test_all_five_callouts_case_insensitive(self) -> None:
