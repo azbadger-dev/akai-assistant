@@ -75,4 +75,5 @@ Cuentas con un equipo de **Custom Agents nativos** instalados en `.agents/agents
      2. **Arquitectura Implementada:** Diagrama `mermaid` y desglose conciso con enlaces clicables a los archivos modificados.
      3. **Tabla de Certificación QA:** Tabla resumen mostrando casos superados y métricas clave (CPU en reposo, VRAM, latencias).
    - **Higiene de Artifacts:** Elimina del directorio de artifacts cualquier borrador o plan antiguo para dejar únicamente el `walkthrough.md` vigente.
+   - **Ampliaciones Post-Validación (`> 300` líneas):** Si tras validar una spec el usuario solicita una mejora adicional superior a `~300` líneas, ejecuta una mini-auditoría (`git diff` + `tools/qa_baseline.py --check-modularity`) y regístrala en un commit separado al de la spec base.
    - Finalmente, entrega comandos de verificación en **Git Bash** (`ENVIRONMENT.md`) y espera visto bueno explícito antes de cualquier `git commit`.

@@ -13,9 +13,7 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass, field
-from datetime import datetime
 import json
-import logging
 import os
 import re
 import shutil
@@ -24,12 +22,11 @@ from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
 import unicodedata
 from urllib.parse import urlparse
 
+from akai_logger import log_akai_message
+from routine_catalog import build_routines_catalog
+
 
 _DEFAULT_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-_LOG_LOCK = threading.Lock()
-_CONFIG_LOGGER = logging.getLogger("FastPathConfig")
-_CONFIG_LOGGER.setLevel(logging.INFO)
-_CONFIG_LOGGER.propagate = False
 
 
 FASTPATH_MODULES: Tuple[str, ...] = (
@@ -325,36 +322,7 @@ def _default_empty_config() -> Dict[str, Any]:
 
 
 def _log_config_message(repo_root: str, level: str, message: str) -> None:
-    resolved = os.path.abspath(repo_root) if repo_root else _DEFAULT_REPO_ROOT
-    if resolved == _DEFAULT_REPO_ROOT:
-        try:
-            if not _CONFIG_LOGGER.handlers:
-                with _LOG_LOCK:
-                    if not _CONFIG_LOGGER.handlers:
-                        logs_dir = os.path.join(_DEFAULT_REPO_ROOT, "logs")
-                        os.makedirs(logs_dir, exist_ok=True)
-                        handler = logging.FileHandler(os.path.join(logs_dir, "akai.log"), encoding="utf-8")
-                        handler.setFormatter(logging.Formatter("[%(asctime)s] [%(name)s] [%(levelname)s] %(message)s"))
-                        _CONFIG_LOGGER.addHandler(handler)
-            if level == "ERROR":
-                _CONFIG_LOGGER.error(message)
-            elif level == "WARNING":
-                _CONFIG_LOGGER.warning(message)
-            else:
-                _CONFIG_LOGGER.info(message)
-        except Exception:
-            pass
-        return
-
-    try:
-        logs_dir = os.path.join(resolved, "logs")
-        os.makedirs(logs_dir, exist_ok=True)
-        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S,%f")[:-3]
-        with _LOG_LOCK:
-            with open(os.path.join(logs_dir, "akai.log"), "a", encoding="utf-8") as f:
-                f.write(f"[{ts}] [FastPathConfig] [{level}] {message}\n")
-    except Exception:
-        pass
+    log_akai_message("FastPathConfig", level, message, repo_root=repo_root)
 
 
 @dataclass(frozen=True)
@@ -659,102 +627,11 @@ class FastPathConfigManager:
         """Retorna el catálogo completo de rutinas con estado y diagnóstico de salud de pasos."""
         with self._lock:
             self.reload_if_changed()
-            snap = self.get_snapshot()
-
-            items: List[Dict[str, Any]] = []
-            active_count = 0
-            warnings_count = 0
-
-            for r_id, r_def in snap.routines.items():
-                is_enabled = bool(r_def.get("enabled", True))
-                if is_enabled:
-                    active_count += 1
-
-                cached_audio = r_def.get("cached_audio")
-                has_cached_audio = False
-                if (
-                    isinstance(cached_audio, str)
-                    and cached_audio.strip()
-                    and audio_cache_dir
-                    and os.path.basename(cached_audio) == cached_audio
-                    and not os.path.isabs(cached_audio)
-                ):
-                    mp3_path = os.path.join(audio_cache_dir, cached_audio)
-                    try:
-                        has_cached_audio = os.path.isfile(mp3_path) and os.path.getsize(mp3_path) > 100
-                    except OSError:
-                        has_cached_audio = False
-
-                enriched_steps: List[Dict[str, Any]] = []
-                routine_issues: List[str] = []
-                raw_steps = r_def.get("steps") or []
-                for idx, step in enumerate(raw_steps, 1):
-                    if not isinstance(step, dict):
-                        continue
-                    s_type = str(step.get("type") or "").strip().lower()
-                    s_target = str(step.get("target") or "").strip()
-                    step_entry: Dict[str, Any] = {
-                        "index": idx,
-                        "type": s_type,
-                        "target": s_target,
-                        "status": "ok",
-                        "issue": None,
-                    }
-
-                    if s_type == "file":
-                        if not s_target or not os.path.exists(s_target):
-                            step_entry["status"] = "warning"
-                            step_entry["issue"] = "Archivo o carpeta no encontrado"
-                    elif s_type == "scene":
-                        if known_scenes is not None and s_target not in known_scenes:
-                            step_entry["status"] = "warning"
-                            step_entry["issue"] = "Escena no encontrada en lighting_scenes.json"
-                    elif s_type == "url":
-                        if not s_target.lower().startswith(("http://", "https://")):
-                            step_entry["status"] = "warning"
-                            step_entry["issue"] = "URL con esquema no permitido"
-                    elif s_type == "wait":
-                        raw_ms = step.get("ms")
-                        ms_val = raw_ms if isinstance(raw_ms, int) and not isinstance(raw_ms, bool) else 0
-                        step_entry["ms"] = ms_val
-                        step_entry["target"] = f"{ms_val} ms"
-                        if ms_val < 100 or ms_val > 3000:
-                            step_entry["status"] = "warning"
-                            step_entry["issue"] = "Pausa fuera de rango (100-3000 ms)"
-                    elif s_type != "app":
-                        step_entry["status"] = "warning"
-                        step_entry["issue"] = f"Tipo de paso desconocido: {s_type or '?'}"
-
-                    if step_entry["issue"]:
-                        routine_issues.append(str(step_entry["issue"]))
-                    enriched_steps.append(step_entry)
-
-                health = "warning" if routine_issues else "ok"
-                if health == "warning":
-                    warnings_count += 1
-
-                items.append(
-                    {
-                        "id": str(r_id),
-                        "name": str(r_def.get("name") or r_id),
-                        "enabled": is_enabled,
-                        "triggers": [str(t) for t in (r_def.get("triggers") or []) if str(t).strip()],
-                        "voice_phrase": str(r_def.get("voice_phrase") or ""),
-                        "cached_audio": cached_audio if isinstance(cached_audio, str) else None,
-                        "has_cached_audio": has_cached_audio,
-                        "steps": enriched_steps,
-                        "health": health,
-                        "issues": routine_issues,
-                    }
-                )
-
-            return {
-                "module_enabled": bool(snap.enabled_modules.get("routines", True)),
-                "routines_total": len(items),
-                "routines_active": active_count,
-                "routines_warnings": warnings_count,
-                "routines": items,
-            }
+            return build_routines_catalog(
+                self.get_snapshot(),
+                known_scenes=known_scenes,
+                audio_cache_dir=audio_cache_dir,
+            )
 
     def toggle_routine(self, routine_id: str, enabled: bool) -> Dict[str, Any]:
         """Habilita o pausa una rutina individual, persiste atómicamente y retorna `get_ui_summary()`."""

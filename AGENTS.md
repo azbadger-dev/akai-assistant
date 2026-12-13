@@ -39,6 +39,10 @@ Para evitar el agotamiento innecesario de cuota y preservar el determinismo, tod
 *   **Comunicación IPC:** Utilizar exclusivamente la API expuesta por `pywebview.api` para el paso de mensajes y estados.
 *   **Motor de Audio:** **OpenWakeWord** (`models/oye_akai.onnx`) para la detección de "Oye Akai" con ~0% de CPU en reposo y **Edge-TTS** (`Catalina -> Dalia`, `xml:lang='es-ES'`).
 *   **LLM y Secretos:** Gemini (vía Antigravity CLI `agy.exe`) y Groq gestionados mediante API Keys en `.env` (ignorado en Git; plantilla `.env.example`) y preferencias en `config.json`.
+*   **Modularidad y Techo Anti-Monolito:**
+    *   `src/backend/core.py` actúa únicamente como fachada/pegamento IPC (`AkaiApi`); toda nueva funcionalidad (ej. Onboarding, Multi-Agente) DEBE implementarse en un módulo puro propio (`src/backend/<dominio>.py`, `<= 850` líneas) reutilizando `src/backend/akai_logger.py` para logging silencioso.
+    *   Frontend sin bundlers: toda nueva vista o subsistema DEBE separarse en archivos hermanos (`src/frontend/<modulo>.js` + `src/frontend/<modulo>.css`, patrón `markdown_enhancer.js`/`visualizer.js`) sin inflar `app.js`, `styles.css` ni `expanded.*`.
+    *   Cumplimiento validado vía `tools/qa_baseline.py --check-modularity` (incluido en `--all`), que aplica techo `850`L a módulos regulares y **Ratchet** estricto a archivos legacy. Ante ampliaciones post-validación `> 300` líneas, auditar `git diff` y registrarlas en un commit separado.
 
 ## 4. Tolerancia a Fallos Silenciosa
 *   El agente debe implementar un manejo de excepciones que nunca bloquee la pantalla del usuario. Si falla la red con la API del LLM, Edge-TTS o un subproceso nativo no responde, Akai debe registrar el error en `logs/akai.log` y volver a su estado de reposo en el tray icon, o mostrar un indicador sutil `#D60B0B` en la UI. Nunca emitir ventanas de error del sistema operativo.

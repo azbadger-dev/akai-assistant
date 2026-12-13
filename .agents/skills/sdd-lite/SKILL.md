@@ -58,4 +58,5 @@ Esta variante conserva el **100% del rigor determinista SDD** (`spec.md`, `plan.
      3. Verifica que no exista `scratch/` (`Test-Path scratch` = `False`) y que `./.venv/Scripts/python.exe tools/qa_baseline.py --all` retorne `PASS`.
    - Actualiza `docs/roadmap.md` (`[x]` sección completada), **`MEMORY.md`** (handoff + **1 línea ultra-resumida** en el índice) y **`docs/history.md`** (detalle técnico completo).
    - Crea/sobrescribe el artifact `walkthrough.md` (Resumen Ejecutivo con enlaces clicables + veredicto QA, diagrama `mermaid` + archivos modificados, Tabla de Certificación QA) y elimina artifacts antiguos.
+   - **Ampliaciones Post-Validación (`> 300` líneas):** Si tras validar una spec el usuario solicita una mejora adicional superior a `~300` líneas, ejecuta una mini-auditoría (`git diff` + `tools/qa_baseline.py --check-modularity`) y regístrala en un commit separado al de la spec base.
    - Entrega comandos de verificación en **Git Bash** (`ENVIRONMENT.md`) y espera aprobación explícita antes de cualquier `git commit`.

@@ -16,6 +16,7 @@ usando exclusivamente la librería estándar de Python:
 from __future__ import annotations
 
 import argparse
+import ast
 import glob
 import hashlib
 import json
@@ -101,6 +102,22 @@ def _run_cmd(args: List[str], timeout: float = 10.0) -> Tuple[int, str, str]:
 
 MEMORY_MAX_BYTES = 10240  # 10 KB (AGENTS.md §5)
 AGENTS_MAX_BYTES = 20480  # 20 KB (margen seguro bajo limite de 24 KB de Antigravity)
+
+MODULARITY_FILE_WARN_LINES = 700
+MODULARITY_FILE_HARD_CAP_LINES = 850
+MODULARITY_FUNC_WARN_LINES = 120
+LEGACY_FILE_LINE_CAPS: Dict[str, int] = {
+    "src/backend/core.py": 5020,
+    "src/backend/fast_path_router.py": 1920,
+    "src/backend/media_controller.py": 1250,
+    "src/backend/audio_engine.py": 1050,
+    "src/backend/antigravity_daemon.py": 1020,
+    "src/frontend/app.js": 2220,
+    "src/frontend/styles.css": 1900,
+    "src/frontend/expanded.css": 1900,
+    "src/frontend/expanded.js": 1640,
+    "src/frontend/visualizer.js": 1200,
+}
 
 
 def check_compile() -> Dict[str, Any]:
@@ -403,6 +420,94 @@ def check_governance() -> Dict[str, Any]:
     }
 
 
+def evaluate_modularity(
+    repo_root: Path,
+    file_warn: int = MODULARITY_FILE_WARN_LINES,
+    file_hard_cap: int = MODULARITY_FILE_HARD_CAP_LINES,
+    func_warn: int = MODULARITY_FUNC_WARN_LINES,
+    legacy_caps: Optional[Dict[str, int]] = None,
+) -> Dict[str, Any]:
+    """Evalúa techos de tamaño de archivo (Ratchet en legacy + cap regular) y funciones Python largas."""
+    t0 = time.perf_counter()
+    caps = LEGACY_FILE_LINE_CAPS if legacy_caps is None else legacy_caps
+    issues: List[str] = []
+    warnings: List[str] = []
+
+    candidates: List[Path] = []
+    backend_dir = repo_root / "src" / "backend"
+    if backend_dir.is_dir():
+        candidates.extend(sorted(p for p in backend_dir.glob("*.py") if p.is_file()))
+
+    frontend_dir = repo_root / "src" / "frontend"
+    if frontend_dir.is_dir():
+        for ext in (".js", ".css", ".html"):
+            candidates.extend(
+                sorted(p for p in frontend_dir.glob(f"*{ext}") if p.is_file())
+            )
+
+    skills_dir = repo_root / "src" / "akai_brain" / ".agents" / "skills"
+    if skills_dir.is_dir():
+        candidates.extend(
+            sorted(p for p in skills_dir.glob("*/scripts/*.py") if p.is_file())
+        )
+
+    for fpath in candidates:
+        rel_posix = fpath.relative_to(repo_root).as_posix()
+        try:
+            content = fpath.read_text(encoding="utf-8", errors="replace")
+        except Exception as exc:
+            issues.append(f"{rel_posix}: no se pudo leer ({exc})")
+            continue
+
+        line_count = len(content.splitlines())
+        if rel_posix in caps:
+            cap = caps[rel_posix]
+            if line_count > cap:
+                issues.append(
+                    f"{rel_posix}: {line_count} líneas supera el techo Ratchet ({cap}L); extraer lógica a módulo nuevo"
+                )
+            elif line_count > max(0, cap - 40):
+                warnings.append(
+                    f"{rel_posix}: {line_count}/{cap} líneas se acerca al techo Ratchet"
+                )
+            continue
+
+        if line_count > file_hard_cap:
+            issues.append(
+                f"{rel_posix}: {line_count} líneas supera el techo estándar ({file_hard_cap}L)"
+            )
+        elif line_count > file_warn:
+            warnings.append(
+                f"{rel_posix}: {line_count} líneas supera aviso ({file_warn}L), considerar modularizar"
+            )
+
+        if fpath.suffix == ".py":
+            try:
+                tree = ast.parse(content, filename=rel_posix)
+                for node in ast.walk(tree):
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        span = (node.end_lineno or node.lineno) - node.lineno + 1
+                        if span > func_warn:
+                            warnings.append(
+                                f"{rel_posix}:{node.lineno} función '{node.name}' ({span}L > {func_warn}L)"
+                            )
+            except SyntaxError:
+                pass
+
+    return {
+        "name": "modularity",
+        "passed": len(issues) == 0,
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+        "checked_files": len(candidates),
+        "issues": issues,
+        "warnings": warnings,
+    }
+
+
+def check_modularity() -> Dict[str, Any]:
+    return evaluate_modularity(REPO_ROOT)
+
+
 _UNIT_RUNNER_CODE = """
 import io, json, sys, time, unittest
 issues = []
@@ -542,6 +647,7 @@ def main() -> int:
     parser.add_argument("--check-static", action="store_true", help="Escaneo estático de privacidad/desacoplamiento")
     parser.add_argument("--check-git", action="store_true", help="Verifica higiene Git y temporales")
     parser.add_argument("--check-governance", action="store_true", help="Verifica presupuesto de MEMORY.md/AGENTS.md y hooks.json")
+    parser.add_argument("--check-modularity", action="store_true", help="Verifica techos de modularidad (Ratchet legacy + cap estándar)")
     parser.add_argument("--check-resources", action="store_true", help="Audita procesos Python y VRAM RTX 2060")
     parser.add_argument("--strict-tray", action="store_true", help="Exige git diff vacío en tray_manager.py")
     parser.add_argument("--strict-reqs", action="store_true", help="Exige git diff vacío en requirements.txt")
@@ -555,6 +661,7 @@ def main() -> int:
         or args.check_static
         or args.check_git
         or args.check_governance
+        or args.check_modularity
         or args.check_resources
     )
 
@@ -569,6 +676,8 @@ def main() -> int:
         results.append(check_git(strict_tray=args.strict_tray, strict_reqs=args.strict_reqs))
     if run_all or args.check_governance:
         results.append(check_governance())
+    if run_all or args.check_modularity:
+        results.append(check_modularity())
     if run_all or args.check_resources:
         results.append(check_resources(strict_zombies=args.strict_zombies))
 
@@ -591,6 +700,9 @@ def main() -> int:
                 print(f"[{status}] {r['name']:10s} ({r['elapsed_ms']:.2f} ms)")
             if r["name"] == "unit" and r.get("slow_warning"):
                 print(f"       - WARN: {r['slow_warning']}")
+            if isinstance(r.get("warnings"), list):
+                for warn_item in r["warnings"]:
+                    print(f"       - WARN: {warn_item}")
             for key in ("errors", "leaks", "issues"):
                 val = r.get(key)
                 if isinstance(val, list):

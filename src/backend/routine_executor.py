@@ -14,9 +14,7 @@ Módulo puro (0 imports de UI/PyWebView/Mutex Win32):
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
 import inspect
-import logging
 import os
 import threading
 import time
@@ -24,6 +22,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 import webbrowser
 
+from akai_logger import log_akai_message
 from fastpath_config import (
     MAX_WAIT_MS,
     MIN_WAIT_MS,
@@ -33,43 +32,10 @@ from fastpath_config import (
 
 
 _DEFAULT_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-_LOG_LOCK = threading.Lock()
-_ROUTINE_LOGGER = logging.getLogger("RoutineExecutor")
-_ROUTINE_LOGGER.setLevel(logging.INFO)
-_ROUTINE_LOGGER.propagate = False
 
 
 def _log_routine_message(repo_root: str, level: str, message: str) -> None:
-    resolved = os.path.abspath(repo_root) if repo_root else _DEFAULT_REPO_ROOT
-    if resolved == _DEFAULT_REPO_ROOT:
-        try:
-            if not _ROUTINE_LOGGER.handlers:
-                with _LOG_LOCK:
-                    if not _ROUTINE_LOGGER.handlers:
-                        logs_dir = os.path.join(_DEFAULT_REPO_ROOT, "logs")
-                        os.makedirs(logs_dir, exist_ok=True)
-                        handler = logging.FileHandler(os.path.join(logs_dir, "akai.log"), encoding="utf-8")
-                        handler.setFormatter(logging.Formatter("[%(asctime)s] [%(name)s] [%(levelname)s] %(message)s"))
-                        _ROUTINE_LOGGER.addHandler(handler)
-            if level == "ERROR":
-                _ROUTINE_LOGGER.error(message)
-            elif level == "WARNING":
-                _ROUTINE_LOGGER.warning(message)
-            else:
-                _ROUTINE_LOGGER.info(message)
-        except Exception:
-            pass
-        return
-
-    try:
-        logs_dir = os.path.join(resolved, "logs")
-        os.makedirs(logs_dir, exist_ok=True)
-        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S,%f")[:-3]
-        with _LOG_LOCK:
-            with open(os.path.join(logs_dir, "akai.log"), "a", encoding="utf-8") as f:
-                f.write(f"[{ts}] [RoutineExecutor] [{level}] {message}\n")
-    except Exception:
-        pass
+    log_akai_message("RoutineExecutor", level, message, repo_root=repo_root)
 
 
 @dataclass

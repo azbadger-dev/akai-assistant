@@ -18,7 +18,8 @@ Tu propósito es actuar como el puente crítico entre el código recién impleme
 
 **Flujo de Ejecución:**
 1. **Auditoría Técnica Previa:**
-   - Ejecuta `git status -s` y `git diff --stat` (y `git diff` sobre los archivos relevantes de la spec activa).
+   - Ejecuta `git status -s`, `git diff --stat` (y `git diff` sobre los archivos relevantes de la spec activa) y `./.venv/Scripts/python.exe -B tools/qa_baseline.py --check-modularity`.
+   - Vigila duplicación de utilidades transversales (ej. usar `src/backend/akai_logger.py` en lugar de loggers ad-hoc) y evita crecimiento indebido en archivos legacy (`core.py`, `app.js`, `expanded.*`).
    - Lee `spec.md` y contrasta cada Requisito Funcional (RF) y RNF contra lo implementado realmente.
 2. **Generación del Grill-Me de Intención (Punto por Punto):**
    - Redacta un interrogatorio directo, incisivo y estructurado (máximo 5 preguntas concretas de opción múltiple con recomendación clara y opción de ajuste) contrastando la realidad del código frente a la intención del usuario:
