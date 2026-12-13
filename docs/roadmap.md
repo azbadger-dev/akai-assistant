@@ -352,19 +352,19 @@ Para evitar latencias de síntesis Edge-TTS entre segmentos, los avisos vocales 
 
 ---
 
-## 11. `[ ]` Suite Base de Pruebas Unitarias Estándar (`unittest`) Integrada en `qa_baseline.py` (Blindaje Determinista Zero-Bloatware — Idea #3)
+## 11. `[x]` Suite Base de Pruebas Unitarias Estándar (`unittest`) Integrada en `qa_baseline.py` (Completado — Spec 031, `6/6 PASA`, `48/48 OK`)
 
 > **Visión y Objetivo:** Materializar la habilitación normativa de `unittest` (ya aprobada y aplicada en `docs/constitution.md` §3.5 y `AGENTS.md` §7 junto a la regla de los 3 bloques deterministas en `plan.md` — Ideas #3 y #5) mediante una suite base de pruebas unitarias de la librería estándar de Python (`0` dependencias externas, `0 MB` extra en `.venv`) que blinde la lógica pura crítica contra regresiones silenciosas antes de iniciar las specs de portabilidad.
 
 ### 11.1. Cobertura Inicial de Lógica Pura (`/sdd-lite`, 0 Dependencias Nuevas)
-* **Módulos Objetivo Iniciales:**
-  1. Parser Markdown/GFM (`parse_markdown_to_html` en `src/backend/core.py`).
-  2. Clasificador y resolución determinista en `src/backend/fast_path_router.py`.
-  3. Auto-bootstrap, migración no destructiva y recuperación `.corrupt.bak` en `src/backend/bootstrap.py`.
-  4. Parseo de ventanas y umbrales de cuota en `src/backend/quota_monitor.py`.
-  5. Filtros de intención deterministas como `is_standby_command()` y detección de idioma TTS.
-* **Integración en el Harness Oficial (`tools/qa_baseline.py --all`):**
-  * Ejecutar descubrimiento estándar `unittest discover` de forma automática dentro de `tools/qa_baseline.py --all` en `< 1s`, manteniendo las pruebas visuales y E2E reales en PyWebView como verificación obligatoria de UI.
+* **Módulos Cubiertos (`48 tests` totales):**
+  1. Parser Markdown/GFM (`src/backend/markdown_parser.py` -> `tests/test_markdown_parser.py`, `17` tests).
+  2. Clasificador y resolución determinista (`src/backend/fast_path_router.py` -> `tests/test_fast_path_router.py`, `10` tests offline con mocks y `TemporaryDirectory`).
+  3. Auto-bootstrap, migración no destructiva y recuperación `.corrupt.bak` (`src/backend/bootstrap.py` -> `tests/test_bootstrap.py`, `4` tests aislados).
+  4. Parseo de ventanas y umbrales de cuota (`src/backend/quota_monitor.py` -> `tests/test_quota_monitor.py`, `7` tests deterministas).
+  5. Filtros de intención deterministas (`src/backend/intent_filters.py` con `is_standby_command()` desacoplado y re-exportado en `core.py`) y detección de idioma TTS (`instant_ack.detect_speech_language` -> `tests/test_intent_and_tts.py`, `10` tests).
+* **Integración en el Harness Oficial (`tools/qa_baseline.py --all` y `--check-unit`):**
+  * Ejecución automática vía subproceso `-B` (`PYTHONDONTWRITEBYTECODE=1`, `0` residuos `__pycache__`) con reporte JSON/texto, guarda fail-closed ante `tests_run == 0`/fallos/timeouts y `suite_ms` en `~258–381 ms` (`< 1000 ms`, `tray_manager.py` y `requirements.txt` intactos).
 
 ---
 

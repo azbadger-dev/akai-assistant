@@ -262,3 +262,19 @@
 - **Diagnóstico (RCA):** `.akai-inline-math` forzaba `display: inline-block; overflow-x: auto; overflow-y: hidden;` de forma incondicional. En Chromium/WebView2, glifos cursivos y subíndices/fracciones KaTeX sobresalen 1–2 px (`scrollWidth > clientWidth`, `scrollHeight > clientHeight`), generando barras horizontales grises debajo de fórmulas cortas (`$x_{A0}$`, `$N_{Az}$`, `$-2569.80\dot{m}_5$`).
 - **Intervención:** `.akai-inline-math` en `src/frontend/markdown_rich.css` pasó a `display: inline; vertical-align: baseline;` por defecto, acotando `overflow-x: auto` a `.akai-inline-math.is-scrollable` (`padding: 3px 3px 5px 1px`). En `src/frontend/markdown_enhancer.js`, `updateScrollableInlineMath` + `ResizeObserver` activan `.is-scrollable` únicamente cuando una fórmula fuera de `<table>` excede realmente el ancho útil de su bloque padre.
 - **Verificación QA:** PyWebView real (`edgechromium`): en Dock (`259 px`) 10 fórmulas cortas/medianas con `scrollable=false` y solo fórmula `348 px > 233 px` con `scrollable=true` (`pcSW=259 == pcW=259`); en Expanded (`760 px`) las 11 fórmulas con `scrollable=false` (`esaSW=760 == esaW=760`); `0` procesos zombi.
+
+
+---
+
+### Spec 031 — Suite Base de Pruebas Unitarias Estándar (`unittest`) Integrada en `qa_baseline.py`
+- **Fecha:** 2026-12-12 | **Estado:** CERTIFICADO (`6/6 PASA`) | **Carpeta:** `specs/031-unittest-baseline-suite/`
+- **Archivos Creados:**
+  - `src/backend/intent_filters.py` (extracción pura de `is_standby_command()` sin Mutex Win32 ni PyWebView).
+  - `tests/test_intent_and_tts.py` (`10` tests: `is_standby_command()` + `detect_speech_language()`).
+  - `tests/test_fast_path_router.py` (`10` tests offline con `unittest.mock.patch` y `TemporaryDirectory`).
+  - `tests/test_bootstrap.py` (`4` tests aislados copiando `blueprints/` a `TemporaryDirectory`).
+  - `tests/test_quota_monitor.py` (`7` tests deterministas con reloj fijo `UTC-5` y sin `agy.exe`).
+- **Archivos Modificados:**
+  - `src/backend/core.py` (re-export `from intent_filters import is_standby_command` manteniendo 100% compatibilidad).
+  - `tools/qa_baseline.py` (añadido `check_unit()`, flag `--check-unit` integrado en `--all`, ejecución en subproceso `python -B` con `PYTHONDONTWRITEBYTECODE=1`, detección de `tests_run == 0`/fallos/timeouts y umbral `suite_ms > 1000.0 ms`).
+- **Métricas QA:** `48/48 unittest` (`test_markdown_parser`: 17, `test_fast_path_router`: 10, `test_intent_and_tts`: 10, `test_quota_monitor`: 7, `test_bootstrap`: 4) ejecutados en `257.93–380.60 ms` (`slow_warning: null`), pruebas negativas fail-closed (`tests_run == 0`, fallo, `TimeoutExpired`) -> exit code `1`, `0` `__pycache__`, `0` zombis, smoke real `--startup`/`--wake` en `logs/akai.log` limpio, y `tray_manager.py` / `requirements.txt` intactos.

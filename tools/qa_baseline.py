@@ -6,6 +6,7 @@ qa_baseline.py — Harness determinista reutilizable de no-regresión y auditor�
 Centraliza las verificaciones repetitivas de todas las specs y hotfixes de Akai OS Assistant
 usando exclusivamente la librería estándar de Python:
   - Compilación limpia (`--check-compile`) sin dejar residuos `__pycache__` en el repo.
+  - Suite unitaria determinista (`--check-unit`) con `unittest` (`-B`, cero residuos `__pycache__`).
   - Auditoría estática de desacoplamiento e integridad (`--check-static`).
   - Higiene Git y preservación opcional de archivos protegidos (`--check-git`, `--strict-tray`, `--strict-reqs`).
   - Presupuesto de gobernanza y hooks (`--check-governance`: `MEMORY.md <= 10 KB`, `AGENTS.md <= 20 KB`, `.agents/hooks.json` válido).
@@ -26,7 +27,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 
 CREATE_NO_WINDOW = 0x08000000
@@ -329,10 +330,142 @@ def check_governance() -> Dict[str, Any]:
     }
 
 
+_UNIT_RUNNER_CODE = """
+import io, json, sys, time, unittest
+issues = []
+tests_run = 0
+failures = 0
+errors = 0
+skipped = 0
+was_successful = False
+suite_ms = 0.0
+try:
+    loader = unittest.TestLoader()
+    suite = loader.discover(start_dir="tests", pattern="test_*.py")
+    stream = io.StringIO()
+    t_suite = time.perf_counter()
+    result = unittest.TextTestRunner(stream=stream, verbosity=1).run(suite)
+    suite_ms = round((time.perf_counter() - t_suite) * 1000.0, 2)
+    tests_run = result.testsRun
+    failures = len(result.failures)
+    errors = len(result.errors)
+    skipped = len(result.skipped)
+    was_successful = result.wasSuccessful()
+    for test, tb in result.failures:
+        last_line = tb.strip().splitlines()[-1] if tb.strip() else "AssertionError"
+        issues.append(f"FAIL {test.id()}: {last_line}")
+    for test, tb in result.errors:
+        last_line = tb.strip().splitlines()[-1] if tb.strip() else "Error"
+        issues.append(f"ERROR {test.id()}: {last_line}")
+except Exception as exc:
+    errors = 1
+    issues.append(f"Error ejecutando unittest discover: {exc}")
+
+payload = {
+    "tests_run": tests_run,
+    "failures": failures,
+    "errors": errors,
+    "skipped": skipped,
+    "suite_ms": suite_ms,
+    "was_successful": was_successful,
+    "issues": issues,
+}
+print("__AKAI_UNIT_JSON__" + json.dumps(payload, ensure_ascii=False))
+sys.exit(0 if (was_successful and tests_run > 0 and errors == 0 and failures == 0) else 1)
+""".strip()
+
+
+def check_unit(timeout_s: float = 15.0) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    tests_dir = REPO_ROOT / "tests"
+    if not tests_dir.is_dir():
+        return {
+            "name": "unit",
+            "passed": False,
+            "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+            "suite_ms": 0.0,
+            "tests_run": 0,
+            "failures": 0,
+            "errors": 0,
+            "skipped": 0,
+            "slow_warning": None,
+            "issues": ["No se descubrieron pruebas unitarias en tests/test_*.py"],
+        }
+
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+
+    tests_run = 0
+    failures = 0
+    errors = 0
+    skipped = 0
+    suite_ms = 0.0
+    issues: List[str] = []
+    timed_out = False
+    returncode = 1
+
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-B", "-c", _UNIT_RUNNER_CODE],
+            cwd=str(REPO_ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_s,
+            creationflags=CREATE_NO_WINDOW,
+        )
+        returncode = proc.returncode
+        parsed: Optional[Dict[str, Any]] = None
+        for line in reversed((proc.stdout or "").splitlines()):
+            if line.startswith("__AKAI_UNIT_JSON__"):
+                parsed = json.loads(line[len("__AKAI_UNIT_JSON__"):])
+                break
+
+        if parsed is not None:
+            tests_run = int(parsed.get("tests_run", 0))
+            failures = int(parsed.get("failures", 0))
+            errors = int(parsed.get("errors", 0))
+            skipped = int(parsed.get("skipped", 0))
+            suite_ms = float(parsed.get("suite_ms", 0.0))
+            issues.extend(str(item) for item in parsed.get("issues", []))
+            if tests_run == 0 and not issues:
+                issues.append("No se descubrieron pruebas unitarias en tests/test_*.py")
+        else:
+            err_tail = (proc.stderr or proc.stdout or f"código {returncode}").strip()
+            issues.append(f"Salida inesperada de unittest ({err_tail[:300]})")
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        issues.append(f"Timeout (> {timeout_s:.1f}s) ejecutando unittest discover")
+    except Exception as exc:
+        issues.append(f"Error lanzando subproceso unittest: {exc}")
+
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    passed = (returncode == 0) and (tests_run > 0) and not timed_out and failures == 0 and errors == 0
+    slow_warning: Optional[str] = None
+    if passed and suite_ms > 1000.0:
+        slow_warning = f"Ejecución lenta de suite unittest ({suite_ms:.2f} ms > 1000.0 ms)"
+
+    return {
+        "name": "unit",
+        "passed": passed,
+        "elapsed_ms": elapsed_ms,
+        "suite_ms": suite_ms,
+        "tests_run": tests_run,
+        "failures": failures,
+        "errors": errors,
+        "skipped": skipped,
+        "slow_warning": slow_warning,
+        "issues": issues,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Akai OS Assistant — QA Baseline Harness")
     parser.add_argument("--all", action="store_true", help="Ejecuta todas las auditorías base")
     parser.add_argument("--check-compile", action="store_true", help="Compila archivos .py sin dejar residuos")
+    parser.add_argument("--check-unit", action="store_true", help="Ejecuta pruebas unitarias unittest en tests/ sin residuos")
     parser.add_argument("--check-static", action="store_true", help="Escaneo estático de privacidad/desacoplamiento")
     parser.add_argument("--check-git", action="store_true", help="Verifica higiene Git y temporales")
     parser.add_argument("--check-governance", action="store_true", help="Verifica presupuesto de MEMORY.md/AGENTS.md y hooks.json")
@@ -345,6 +478,7 @@ def main() -> int:
 
     run_all = args.all or not (
         args.check_compile
+        or args.check_unit
         or args.check_static
         or args.check_git
         or args.check_governance
@@ -354,6 +488,8 @@ def main() -> int:
     results: List[Dict[str, Any]] = []
     if run_all or args.check_compile:
         results.append(check_compile())
+    if run_all or args.check_unit:
+        results.append(check_unit())
     if run_all or args.check_static:
         results.append(check_static())
     if run_all or args.check_git:
@@ -372,10 +508,21 @@ def main() -> int:
         print("=== AKAI QA BASELINE HARNESS ===")
         for r in results:
             status = "PASS" if r["passed"] else "FAIL"
-            print(f"[{status}] {r['name']:10s} ({r['elapsed_ms']:.2f} ms)")
+            if r["name"] == "unit" and r["passed"]:
+                suite_ms_val = float(r.get("suite_ms", 0.0))
+                print(
+                    f"[{status}] {r['name']:10s} ({r['elapsed_ms']:.2f} ms) — "
+                    f"{r['tests_run']} tests OK (suite {suite_ms_val:.2f} ms)"
+                )
+            else:
+                print(f"[{status}] {r['name']:10s} ({r['elapsed_ms']:.2f} ms)")
+            if r["name"] == "unit" and r.get("slow_warning"):
+                print(f"       - WARN: {r['slow_warning']}")
             for key in ("errors", "leaks", "issues"):
-                for item in r.get(key, []):
-                    print(f"       - {item}")
+                val = r.get(key)
+                if isinstance(val, list):
+                    for item in val:
+                        print(f"       - {item}")
             if r["name"] == "governance" and r.get("metrics"):
                 for fname in ("MEMORY.md", "AGENTS.md"):
                     info = r["metrics"].get(fname)
