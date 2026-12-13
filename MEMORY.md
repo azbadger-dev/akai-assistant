@@ -13,7 +13,7 @@
 *   **Procesamiento LLM:** Nube vía Antigravity (`agy.exe`: `LOW = gemini-4-hydrogen-high`, `HIGH = gemini-4-neon-high`) y Groq para acuses instantáneos. API Keys en `.env` (ignorado en Git; plantilla `.env.example`).
 *   **Framework de Interfaz:** **PyWebView** (HTML/CSS/JS nativo, *Flat Matte Dark Surface Elevation* `~88%` neutro / `94%` Deep Focus con acento rojo puro `#D60B0B` / `#E11D2E`, Boxicons). Prohibido migrar a Electron/Tauri/PyQt.
 *   **Búsqueda y Audio:** Búsqueda nativa PowerShell (Everything purgado en Spec 016), **OpenWakeWord** (`models/oye_akai.onnx`) y **Edge-TTS** (`Catalina -> Dalia`, `xml:lang='es-ES'`).
-*   **Persistencia y Blueprints:** Estado dinámico desacoplado de Git (`config.json`, `.env`, `long_term_memory.json`, `last_session_context.json`, `lighting_devices.json`, `lighting_scenes.json`) e inicializado por `blueprints/` + `src/backend/bootstrap.py` (`< 11 ms`).
+*   **Persistencia y Blueprints:** Estado dinámico desacoplado de Git (`config.json`, `.env`, `long_term_memory.json`, `last_session_context.json`, `lighting_devices.json`, `lighting_scenes.json`, `fast_path_config.json`, `assets/cached_fastpath/`) e inicializado por `blueprints/` + `src/backend/bootstrap.py` (`< 11 ms`).
 *   **Flujo SDD en 3 Niveles:** `/hotfix` (`<= 2` archivos), `/sdd-lite` (`3–6` archivos / 1 subsistema, 2 subagentes: Dev `pro` + QA `flash`), `/sdd-team` (`> 6` archivos / multi-subsistema, 5 subagentes con *Model Tiering*).
 *   **Memoria en 2 Niveles (`MEMORY.md` + `docs/history.md`):** Este archivo conserva solo contexto recurrente, estado activo y resúmenes de 1 línea (`<= 10 KB`). El detalle técnico completo de specs/hotfixes pasados vive en [docs/history.md](docs/history.md) (*On-Demand Only*).
 
@@ -25,14 +25,15 @@
 
 ## Estado Actual del Proyecto
 *   **Fase:** Desarrollo activo en rama pública `develop` (`azbadger-dev/akai-assistant`); rama `main` pública en modo "Próximamente" (solo `README.md`) hasta primera release estable.
-*   **Punto Actual:** **Spec 031 (`Suite Base unittest en qa_baseline.py`)** completada y certificada **`6/6 PASA`** (`48/48 unittest` en `~258–381 ms` sin deps externas ni `__pycache__`, `is_standby_command` extraído a `intent_filters.py` con re-export en `core.py`, `tray_manager.py` y `requirements.txt` intactos). Historial previo archivado localmente en `.git-archive-log.md`.
+*   **Punto Actual:** **Spec 032 (`Fast-Path Modular, Saneamiento Personal y Rutinas 0 Tokens`)** completada y certificada **`19/19 PASA`** (`71/71 unittest`, `0` datos personales en Git, paridad 100% AzDesktop en `fast_path_config.json`, `akai-fastpath-manager` + MP3 LRU, Página 3 `#settings-module` + sub-pestaña Consola `Rutinas` con salud y toggles individuales/globales, `tray_manager.py` y `requirements.txt` intactos). Historial previo archivado localmente en `.git-archive-log.md`.
 *   **Qué estamos haciendo:** Avanzamos **secuencialmente spec por spec** en `docs/roadmap.md` con `tray_manager.py` intacto.
 *   **Cola de Próximas Specs (orden de ejecución):**
-    1. **Secciones 12, 13 y 14 (Siguiente bloque prioritario — Portabilidad/Comercial):** Saneamiento/deshardcodeo personal + Fast-Path modular & Rutinas `0 tokens` (`12`), Onboarding Portable + Presets de Consumo + *Fail Gracefully* (`13`), y Framework Multi-Agente con Selector de Motor (`14`).
+    1. **Secciones 13 y 14 (Siguiente bloque prioritario — Portabilidad/Comercial):** Onboarding Portable + Presets de Consumo + *Fail Gracefully* (`13`), y Framework Multi-Agente con Selector de Motor (`14`).
     2. **Alto impacto y largo plazo (`15`, `16`, `20.4`, `21`):** Voz Full-Duplex (`15`), `AKAI Swarm & Station` (`16`), Conexión Móvil (`20.4`) y Apps de Terceros + Controles puntuales de Hardware/SO (`21`).
 *   **Estrategia de Cuota:** Abrir un **chat nuevo por cada spec**, usar `/sdd-lite` en specs de 3–6 archivos, `Model: "flash"` en `sdd-spec-writer`/`sdd-reviewer`/`sdd-qa`, y `/compact` en sesiones largas.
 
 ## Índice Resumido de Hitos (Detalle técnico en `docs/history.md` — On-Demand Only)
+*   **Spec 032 (`19/19 PASA`):** Deshardcodeo total + `fastpath_config.py` (`0.17 ms` `mtime`, `device_phrases`, salud/toggles de rutinas), `routine_executor.py` (`{app,file,url,scene,wait}`, `0` `shell=True`), `fastpath_audio_cache.py` (LRU `50`/`10 MB`), `akai-fastpath-manager`, Pág. 3 + Consola `Rutinas` y `71/71 unittest`.
 *   **Spec 031 (`6/6 PASA`):** `unittest` stdlib (`48/48 OK` en `~258–381 ms`, `0` deps): `intent_filters.py` + `test_intent_and_tts.py`, `test_fast_path_router.py`, `test_bootstrap.py`, `test_quota_monitor.py`, `test_markdown_parser.py` y `qa_baseline.py --check-unit`/`--all` (`-B`, fail-closed).
 *   **Spec 030 (`16/16 PASA`):** Parser puro `markdown_parser.py` + `tests/test_markdown_parser.py` (`15/15` `0.002s`), `KaTeX 0.16.11` offline (`.woff2`), `markdown_enhancer.js`/`markdown_rich.css` (*Flat Matte Dark* + Rojo Puro + Deep Focus), tablas GFM, callouts/SVG inline, código con **Copiar** (`CF_UNICODETEXT`), checklists efímeros, fade dinámico Dock y `src/akai_brain/AGENTS.md`.
 *   **Spec 029 (`21/21 PASA`):** *Flat Matte Dark* (`88%` neutro / `94%` Deep Focus + riel `2px` + `NEON`), Orbe rojo puro, `#status-module` `102 px` centrado (3 líneas), enlaces carmesí, `SetWindowRgn` lienzo constante `514×580` cero-parpadeo + coreografía 2 tiempos GPU (`~320–380 ms`).

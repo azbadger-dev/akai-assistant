@@ -139,6 +139,45 @@ class TestBootstrapIsolated(unittest.TestCase):
         self.assertTrue(reloaded["onboarding_completed"])
         self.assertEqual(reloaded["ui"]["spatial_memory"]["expanded_window"]["width"], 920)
 
+    def test_fastpath_config_non_destructive_migration_and_corrupt_recovery(self) -> None:
+        run_bootstrap(repo_root=self.tmp_root)
+        mark_onboarding_completed(repo_root=self.tmp_root)
+
+        fp_path = os.path.join(self.tmp_root, "src", "akai_brain", "fast_path_config.json")
+        with open(fp_path, "r", encoding="utf-8") as f:
+            fp_data = json.load(f)
+
+        # Usuario elimina deliberadamente una app estándar y desactiva un módulo
+        fp_data["apps"]["homophones"].pop("chrome", None)
+        fp_data["enabled_modules"]["lighting"] = False
+        with open(fp_path, "w", encoding="utf-8") as f:
+            json.dump(fp_data, f, indent=2)
+
+        # Simular nuevo módulo estructural añadido en blueprint futuro
+        bp_fp_path = os.path.join(self.tmp_root, "blueprints", "fast_path_config.blueprint.json")
+        with open(bp_fp_path, "r", encoding="utf-8") as f:
+            bp_fp = json.load(f)
+        bp_fp["enabled_modules"]["future_domain"] = True
+        with open(bp_fp_path, "w", encoding="utf-8") as f:
+            json.dump(bp_fp, f, indent=2)
+
+        res = run_bootstrap(repo_root=self.tmp_root)
+        self.assertIn("src/akai_brain/fast_path_config.json", res.migrated_files)
+
+        with open(fp_path, "r", encoding="utf-8") as f:
+            migrated_fp = json.load(f)
+        # No re-inyecta apps borradas ni pisa módulos apagados, pero sí migra clave nueva
+        self.assertNotIn("chrome", migrated_fp["apps"]["homophones"])
+        self.assertFalse(migrated_fp["enabled_modules"]["lighting"])
+        self.assertTrue(migrated_fp["enabled_modules"]["future_domain"])
+
+        # Recuperación .corrupt.bak ante JSON corrupto
+        with open(fp_path, "w", encoding="utf-8") as f:
+            f.write("{corrupt fastpath json")
+        res_rec = run_bootstrap(repo_root=self.tmp_root)
+        self.assertIn("src/akai_brain/fast_path_config.json", res_rec.recovered_files)
+        self.assertTrue(os.path.exists(f"{fp_path}.corrupt.bak"))
+
 
 if __name__ == "__main__":
     unittest.main()

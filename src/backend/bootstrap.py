@@ -89,6 +89,13 @@ BLUEPRINT_MANIFEST: Tuple[BlueprintEntry, ...] = (
         is_state_indicator=False,
         required_dict_keys=("scenes",),
     ),
+    BlueprintEntry(
+        key="fast_path_config",
+        blueprint_rel="blueprints/fast_path_config.blueprint.json",
+        target_rel="src/akai_brain/fast_path_config.json",
+        is_state_indicator=False,
+        required_dict_keys=("enabled_modules", "apps", "lighting", "routines"),
+    ),
 )
 
 _MANIFEST_BY_KEY: Dict[str, BlueprintEntry] = {entry.key: entry for entry in BLUEPRINT_MANIFEST}
@@ -206,6 +213,12 @@ def _validate_payload_structure(data: Any, entry: BlueprintEntry) -> bool:
             return False
     if entry.key == "config" and "ui" in data and not isinstance(data["ui"], dict):
         return False
+    if entry.key == "fast_path_config":
+        version = data.get("version")
+        if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+            return False
+        if not any(k in data for k in ("enabled_modules", "apps", "lighting", "routines")):
+            return False
     return True
 
 
@@ -248,6 +261,31 @@ def _deep_merge_missing(target: Dict[str, Any], blueprint: Dict[str, Any]) -> bo
         elif isinstance(bp_value, dict) and isinstance(target[key], dict):
             if _deep_merge_missing(target[key], bp_value):
                 changed = True
+    return changed
+
+
+def _merge_fastpath_config_missing(target: Dict[str, Any], blueprint: Dict[str, Any]) -> bool:
+    """
+    Migración estructural no destructiva exclusiva para `fast_path_config.json` (Spec 032):
+    Inyecta claves estructurales de 1er/2do nivel y nuevas claves de `enabled_modules`,
+    sin re-inyectar aplicaciones estándar que el usuario haya eliminado de `apps`.
+    """
+    changed = False
+    for key, bp_value in blueprint.items():
+        if key not in target:
+            target[key] = copy.deepcopy(bp_value)
+            changed = True
+            continue
+        if key == "enabled_modules" and isinstance(bp_value, dict) and isinstance(target[key], dict):
+            for mod_key, mod_default in bp_value.items():
+                if mod_key not in target[key]:
+                    target[key][mod_key] = copy.deepcopy(mod_default)
+                    changed = True
+        elif key in ("apps", "lighting") and isinstance(bp_value, dict) and isinstance(target[key], dict):
+            for sub_key, sub_default in bp_value.items():
+                if sub_key not in target[key]:
+                    target[key][sub_key] = copy.deepcopy(sub_default)
+                    changed = True
     return changed
 
 
@@ -475,7 +513,8 @@ def _process_bootstrap_entry(
                 )
             return None, entry.target_rel
 
-    if _deep_merge_missing(existing_data, blueprint_payload):
+    merge_fn = _merge_fastpath_config_missing if entry.key == "fast_path_config" else _deep_merge_missing
+    if merge_fn(existing_data, blueprint_payload):
         try:
             _write_json_atomic(target_path, existing_data)
             return "migrated", entry.target_rel

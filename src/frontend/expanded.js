@@ -31,6 +31,7 @@
   const btnFilterAll = document.getElementById('btn-filter-all');
   const btnFilterWarn = document.getElementById('btn-filter-warn');
   const btnFilterTokens = document.getElementById('btn-filter-tokens');
+  const btnFilterRoutines = document.getElementById('btn-filter-routines');
   const btnConsoleCopy = document.getElementById('btn-console-copy');
   const btnConsoleCopyLabel = document.getElementById('btn-console-copy-label');
   const btnConsoleRefresh = document.getElementById('btn-console-refresh');
@@ -55,6 +56,25 @@
   const tokensLastUpdated = document.getElementById('tokens-last-updated');
   const tokensCostNote = document.getElementById('tokens-cost-note');
 
+  const consoleRoutinesView = document.getElementById('console-routines-view');
+  const routinesSubtitle = document.getElementById('routines-subtitle');
+  const routinesModulePill = document.getElementById('routines-module-pill');
+  const btnRoutinesEnableAll = document.getElementById('btn-routines-enable-all');
+  const btnRoutinesDisableAll = document.getElementById('btn-routines-disable-all');
+  const routinesPausedBanner = document.getElementById('routines-paused-banner');
+  const btnRoutinesEnableModule = document.getElementById('btn-routines-enable-module');
+  const routinesEmptyState = document.getElementById('routines-empty-state');
+  const routinesList = document.getElementById('routines-list');
+  const routinesFooterSummary = document.getElementById('routines-footer-summary');
+
+  const STEP_TYPE_LABELS = {
+    app: 'App',
+    file: 'Archivo',
+    url: 'URL',
+    scene: 'Escena',
+    wait: 'Pausa'
+  };
+
   const tokenBayRefs = {
     'gemini-5h': {
       bay: document.getElementById('tokens-bay-5h'),
@@ -77,7 +97,7 @@
   let currentViewMode = 'content'; // 'content' | 'console'
   let hasContentAvailable = false;
   let hasUnreadContent = false;
-  let currentConsoleTab = 'all'; // 'all' | 'warn' | 'tokens'
+  let currentConsoleTab = 'all'; // 'all' | 'warn' | 'tokens' | 'routines'
   let isAutoScrollEnabled = true;
   let consoleEntries = []; // Array de { data: { id, ts, level, text }, el: HTMLElement | null }
 
@@ -88,6 +108,9 @@
   let tokensCountdownTimer = null;
   let lastTokensSnapshot = null;
   let isTokensRequestPending = false;
+  let lastRoutinesCatalog = null;
+  let isRoutinesRequestPending = false;
+  let isRoutinesMutationPending = false;
   const activeBucketsState = {
     'gemini-5h': null,
     'gemini-weekly': null
@@ -185,7 +208,7 @@
 
   function updateJumpToBottomButton() {
     if (!btnConsoleJumpBottom || !consoleScrollArea) return;
-    if (currentConsoleTab === 'tokens') {
+    if (currentConsoleTab === 'tokens' || currentConsoleTab === 'routines') {
       btnConsoleJumpBottom.hidden = true;
       return;
     }
@@ -251,6 +274,8 @@
     const isAll = currentConsoleTab === 'all';
     const isWarn = currentConsoleTab === 'warn';
     const isTokens = currentConsoleTab === 'tokens';
+    const isRoutines = currentConsoleTab === 'routines';
+    const isSpecialTab = isTokens || isRoutines;
 
     if (btnFilterAll) {
       btnFilterAll.classList.toggle('is-active', isAll);
@@ -264,20 +289,31 @@
       btnFilterTokens.classList.toggle('is-active', isTokens);
       btnFilterTokens.setAttribute('aria-pressed', isTokens ? 'true' : 'false');
     }
+    if (btnFilterRoutines) {
+      btnFilterRoutines.classList.toggle('is-active', isRoutines);
+      btnFilterRoutines.setAttribute('aria-pressed', isRoutines ? 'true' : 'false');
+    }
     if (expandedWindow) {
       expandedWindow.classList.toggle('is-tokens-tab', isTokens);
+      expandedWindow.classList.toggle('is-routines-tab', isRoutines);
     }
     if (btnConsoleCopy) {
-      btnConsoleCopy.hidden = isTokens;
+      btnConsoleCopy.hidden = isSpecialTab;
     }
     if (btnConsoleRefresh) {
-      btnConsoleRefresh.hidden = !isTokens;
+      btnConsoleRefresh.hidden = !isSpecialTab;
+      btnConsoleRefresh.title = isRoutines
+        ? 'Actualizar estado de rutinas (0 tokens)'
+        : 'Actualizar lectura de cuota (0 tokens)';
     }
     if (consoleScrollArea) {
-      consoleScrollArea.hidden = isTokens;
+      consoleScrollArea.hidden = isSpecialTab;
     }
     if (consoleTokensView) {
       consoleTokensView.hidden = !isTokens;
+    }
+    if (consoleRoutinesView) {
+      consoleRoutinesView.hidden = !isRoutines;
     }
     updateJumpToBottomButton();
   }
@@ -601,6 +637,344 @@
     startTokensTimer();
   };
 
+  function setRoutinesLoading(loading) {
+    isRoutinesRequestPending = Boolean(loading);
+    if (btnConsoleRefresh && currentConsoleTab === 'routines') {
+      btnConsoleRefresh.classList.toggle('is-loading', isRoutinesRequestPending);
+      btnConsoleRefresh.disabled = isRoutinesRequestPending;
+    }
+  }
+
+  function renderRoutinesCatalog(catalog) {
+    if (!catalog || typeof catalog !== 'object') {
+      return;
+    }
+    lastRoutinesCatalog = catalog;
+
+    const moduleEnabled = catalog.module_enabled !== false;
+    const routines = Array.isArray(catalog.routines) ? catalog.routines : [];
+    const total = routines.length;
+    const activeCount = routines.filter(function(r) { return Boolean(r && r.enabled !== false); }).length;
+    const warningsCount = routines.filter(function(r) { return r && r.health === 'warning'; }).length;
+
+    if (routinesSubtitle) {
+      routinesSubtitle.textContent = warningsCount > 0
+        ? ('Automatizaciones locales en 0 tokens · ' + warningsCount + ' con pasos por revisar')
+        : 'Automatizaciones locales en 0 tokens';
+    }
+
+    if (routinesModulePill) {
+      routinesModulePill.classList.toggle('is-enabled', moduleEnabled);
+      routinesModulePill.classList.toggle('is-paused', !moduleEnabled);
+      routinesModulePill.textContent = moduleEnabled ? 'Módulo activo' : 'Módulo en pausa';
+    }
+
+    if (routinesPausedBanner) {
+      routinesPausedBanner.hidden = moduleEnabled;
+    }
+
+    if (btnRoutinesEnableAll) {
+      btnRoutinesEnableAll.disabled = total === 0 || activeCount === total || isRoutinesMutationPending;
+    }
+    if (btnRoutinesDisableAll) {
+      btnRoutinesDisableAll.disabled = total === 0 || activeCount === 0 || isRoutinesMutationPending;
+    }
+
+    if (routinesFooterSummary) {
+      routinesFooterSummary.textContent = activeCount + ' activas de ' + total + ' registradas';
+    }
+
+    if (routinesEmptyState) {
+      routinesEmptyState.hidden = total > 0;
+    }
+
+    if (!routinesList) {
+      return;
+    }
+
+    routinesList.textContent = '';
+    if (total === 0) {
+      return;
+    }
+
+    const fragment = document.createDocumentFragment();
+    for (let i = 0; i < routines.length; i++) {
+      const r = routines[i] || {};
+      const rId = String(r.id || '');
+      const rName = String(r.name || rId || 'Rutina');
+      const isEnabled = r.enabled !== false;
+      const isWarning = r.health === 'warning';
+
+      const card = document.createElement('article');
+      card.className = 'routine-card' + (isEnabled ? '' : ' is-paused');
+      card.setAttribute('role', 'listitem');
+      card.dataset.routineId = rId;
+
+      // Cabecera de rutina: nombre + estado + salud + interruptor
+      const header = document.createElement('div');
+      header.className = 'routine-card-header';
+
+      const titleRow = document.createElement('div');
+      titleRow.className = 'routine-card-title-row';
+
+      const titleEl = document.createElement('h3');
+      titleEl.className = 'routine-card-title';
+      titleEl.textContent = rName;
+      titleRow.appendChild(titleEl);
+
+      const statusPill = document.createElement('span');
+      statusPill.className = 'routine-status-pill ' + (isEnabled ? 'is-active' : 'is-paused');
+      statusPill.textContent = isEnabled ? 'Activa' : 'Pausada';
+      titleRow.appendChild(statusPill);
+
+      const healthPill = document.createElement('span');
+      healthPill.className = 'routine-health-pill ' + (isWarning ? 'is-warning' : 'is-ok');
+      healthPill.textContent = isWarning ? 'Revisar pasos' : 'Lista';
+      titleRow.appendChild(healthPill);
+
+      const toggleWrap = document.createElement('div');
+      toggleWrap.className = 'routine-toggle-wrap';
+
+      const switchBtn = document.createElement('button');
+      switchBtn.type = 'button';
+      switchBtn.className = 'routine-switch' + (isEnabled ? ' is-active' : '');
+      switchBtn.setAttribute('role', 'switch');
+      switchBtn.setAttribute('aria-checked', isEnabled ? 'true' : 'false');
+      switchBtn.setAttribute('aria-label', (isEnabled ? 'Pausar rutina ' : 'Activar rutina ') + rName);
+      switchBtn.title = isEnabled ? 'Clic para pausar esta rutina' : 'Clic para activar esta rutina';
+      switchBtn.dataset.routineId = rId;
+      switchBtn.disabled = isRoutinesMutationPending;
+
+      const thumb = document.createElement('span');
+      thumb.className = 'routine-switch-thumb';
+      thumb.setAttribute('aria-hidden', 'true');
+      switchBtn.appendChild(thumb);
+
+      switchBtn.addEventListener('click', function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        requestToggleRoutine(rId, !isEnabled);
+      });
+
+      toggleWrap.appendChild(switchBtn);
+      header.appendChild(titleRow);
+      header.appendChild(toggleWrap);
+      card.appendChild(header);
+
+      // Metadatos: triggers + badge de audio pre-cacheado
+      const metaRow = document.createElement('div');
+      metaRow.className = 'routine-meta-row';
+
+      const triggersGroup = document.createElement('div');
+      triggersGroup.className = 'routine-triggers-group';
+      const triggersLabel = document.createElement('span');
+      triggersLabel.className = 'routine-meta-label';
+      triggersLabel.textContent = 'Disparadores:';
+      triggersGroup.appendChild(triggersLabel);
+
+      const triggers = Array.isArray(r.triggers) ? r.triggers : [];
+      if (triggers.length === 0) {
+        const emptyChip = document.createElement('span');
+        emptyChip.className = 'routine-trigger-chip';
+        emptyChip.textContent = 'Sin disparadores';
+        triggersGroup.appendChild(emptyChip);
+      } else {
+        for (let tIdx = 0; tIdx < triggers.length; tIdx++) {
+          const chip = document.createElement('span');
+          chip.className = 'routine-trigger-chip';
+          chip.textContent = '«' + String(triggers[tIdx]) + '»';
+          triggersGroup.appendChild(chip);
+        }
+      }
+      metaRow.appendChild(triggersGroup);
+
+      const audioPill = document.createElement('span');
+      const hasAudio = Boolean(r.has_cached_audio);
+      audioPill.className = 'routine-audio-pill ' + (hasAudio ? 'is-cached' : 'is-tts');
+      audioPill.textContent = hasAudio ? 'MP3 cacheado' : 'TTS dinámico';
+      metaRow.appendChild(audioPill);
+
+      card.appendChild(metaRow);
+
+      if (r.voice_phrase) {
+        const voiceLine = document.createElement('p');
+        voiceLine.className = 'routine-voice-line';
+        voiceLine.textContent = 'Confirmación vocal: «' + String(r.voice_phrase) + '»';
+        card.appendChild(voiceLine);
+      }
+
+      // Tabla de ancho completo con pasos en orden
+      const stepsWrap = document.createElement('div');
+      stepsWrap.className = 'routine-steps-wrap';
+
+      const table = document.createElement('table');
+      table.className = 'routine-steps-table';
+
+      const thead = document.createElement('thead');
+      const headRow = document.createElement('tr');
+
+      const thStep = document.createElement('th');
+      thStep.className = 'routine-col-step';
+      thStep.scope = 'col';
+      thStep.textContent = 'Paso';
+
+      const thType = document.createElement('th');
+      thType.className = 'routine-col-type';
+      thType.scope = 'col';
+      thType.textContent = 'Tipo';
+
+      const thTarget = document.createElement('th');
+      thTarget.scope = 'col';
+      thTarget.textContent = 'Qué abre / ejecuta';
+
+      headRow.appendChild(thStep);
+      headRow.appendChild(thType);
+      headRow.appendChild(thTarget);
+      thead.appendChild(headRow);
+      table.appendChild(thead);
+
+      const tbody = document.createElement('tbody');
+      const steps = Array.isArray(r.steps) ? r.steps : [];
+      for (let sIdx = 0; sIdx < steps.length; sIdx++) {
+        const st = steps[sIdx] || {};
+        const tr = document.createElement('tr');
+        const stepWarning = st.status === 'warning';
+        tr.className = 'routine-step-row' + (stepWarning ? ' is-warning' : '');
+
+        const tdIdx = document.createElement('td');
+        tdIdx.className = 'routine-step-index';
+        tdIdx.textContent = String(st.index || (sIdx + 1));
+
+        const tdType = document.createElement('td');
+        const typeBadge = document.createElement('span');
+        typeBadge.className = 'routine-type-badge';
+        const rawType = String(st.type || '').toLowerCase();
+        typeBadge.textContent = STEP_TYPE_LABELS[rawType] || rawType || '?';
+        tdType.appendChild(typeBadge);
+
+        const tdTarget = document.createElement('td');
+        tdTarget.className = 'routine-step-target';
+        tdTarget.textContent = String(st.target || '');
+        if (st.issue) {
+          const issueSpan = document.createElement('span');
+          issueSpan.className = 'routine-step-issue';
+          issueSpan.textContent = 'Aviso: ' + String(st.issue);
+          tdTarget.appendChild(issueSpan);
+        }
+
+        tr.appendChild(tdIdx);
+        tr.appendChild(tdType);
+        tr.appendChild(tdTarget);
+        tbody.appendChild(tr);
+      }
+
+      table.appendChild(tbody);
+      stepsWrap.appendChild(table);
+      card.appendChild(stepsWrap);
+      fragment.appendChild(card);
+    }
+
+    routinesList.appendChild(fragment);
+  }
+
+  window.setRoutinesCatalog = function(catalog) {
+    setRoutinesLoading(false);
+    renderRoutinesCatalog(catalog);
+  };
+
+  async function requestRoutinesCatalog() {
+    if (isRoutinesRequestPending) {
+      return;
+    }
+    if (!(window.pywebview && window.pywebview.api && window.pywebview.api.get_routines_catalog)) {
+      return;
+    }
+    setRoutinesLoading(true);
+    try {
+      const catalog = await window.pywebview.api.get_routines_catalog();
+      window.setRoutinesCatalog(catalog);
+    } catch (_) {
+      setRoutinesLoading(false);
+    }
+  }
+
+  async function requestToggleRoutine(routineId, enabled) {
+    if (isRoutinesMutationPending || !routineId) {
+      return;
+    }
+    if (!(window.pywebview && window.pywebview.api && window.pywebview.api.toggle_routine_enabled)) {
+      return;
+    }
+    isRoutinesMutationPending = true;
+    if (lastRoutinesCatalog) {
+      renderRoutinesCatalog(lastRoutinesCatalog);
+    }
+    try {
+      const res = await window.pywebview.api.toggle_routine_enabled(routineId, Boolean(enabled));
+      if (res && res.catalog) {
+        renderRoutinesCatalog(res.catalog);
+      } else {
+        await requestRoutinesCatalog();
+      }
+    } catch (_) {
+      // Ignorar fallo transitorio y refrescar estado actual
+    } finally {
+      isRoutinesMutationPending = false;
+      if (lastRoutinesCatalog) {
+        renderRoutinesCatalog(lastRoutinesCatalog);
+      }
+    }
+  }
+
+  async function requestBulkRoutinesEnabled(enabled) {
+    if (isRoutinesMutationPending) {
+      return;
+    }
+    if (!(window.pywebview && window.pywebview.api && window.pywebview.api.set_all_routines_enabled)) {
+      return;
+    }
+    isRoutinesMutationPending = true;
+    if (lastRoutinesCatalog) {
+      renderRoutinesCatalog(lastRoutinesCatalog);
+    }
+    try {
+      const res = await window.pywebview.api.set_all_routines_enabled(Boolean(enabled));
+      if (res && res.catalog) {
+        renderRoutinesCatalog(res.catalog);
+      } else {
+        await requestRoutinesCatalog();
+      }
+    } catch (_) {
+      // Ignorar fallo transitorio
+    } finally {
+      isRoutinesMutationPending = false;
+      if (lastRoutinesCatalog) {
+        renderRoutinesCatalog(lastRoutinesCatalog);
+      }
+    }
+  }
+
+  async function requestEnableRoutinesModule() {
+    if (isRoutinesMutationPending) {
+      return;
+    }
+    if (!(window.pywebview && window.pywebview.api && window.pywebview.api.toggle_fastpath_module)) {
+      return;
+    }
+    isRoutinesMutationPending = true;
+    try {
+      await window.pywebview.api.toggle_fastpath_module('routines', true);
+      await requestRoutinesCatalog();
+    } catch (_) {
+      // Ignorar fallo transitorio
+    } finally {
+      isRoutinesMutationPending = false;
+      if (lastRoutinesCatalog) {
+        renderRoutinesCatalog(lastRoutinesCatalog);
+      }
+    }
+  }
+
   async function requestTokensUsage(force) {
     if (isTokensRequestPending && !force) {
       return;
@@ -662,12 +1036,12 @@
     }
   }
 
-  // Modo Consola en vivo (Spec 022 + Spec 023)
+  // Modo Consola en vivo (Spec 022 + Spec 023 + Spec 032)
   window.enterConsoleMode = function(entries, hasContent, activeTab) {
     currentViewMode = 'console';
     hasContentAvailable = Boolean(hasContent);
     hasUnreadContent = false;
-    if (activeTab === 'all' || activeTab === 'warn' || activeTab === 'tokens') {
+    if (activeTab === 'all' || activeTab === 'warn' || activeTab === 'tokens' || activeTab === 'routines') {
       currentConsoleTab = activeTab;
     }
     resetRestartConfirmation();
@@ -685,11 +1059,15 @@
     if (currentConsoleTab === 'tokens') {
       renderConsoleList();
       requestTokensUsage(false);
+    } else if (currentConsoleTab === 'routines') {
+      pauseTokensTimer();
+      renderConsoleList();
+      requestRoutinesCatalog();
     } else {
       pauseTokensTimer();
       renderConsoleList();
       requestAnimationFrame(function() {
-        if (currentViewMode === 'console' && currentConsoleTab !== 'tokens' && isAutoScrollEnabled) {
+        if (currentViewMode === 'console' && currentConsoleTab !== 'tokens' && currentConsoleTab !== 'routines' && isAutoScrollEnabled) {
           scrollToConsoleBottom();
         }
       });
@@ -729,8 +1107,8 @@
     if (currentViewMode !== 'console' || !Array.isArray(entries) || entries.length === 0) {
       return;
     }
-    const isTokensTab = currentConsoleTab === 'tokens';
-    const shouldAutoScroll = !isTokensTab && isAutoScrollEnabled;
+    const isSpecialTab = currentConsoleTab === 'tokens' || currentConsoleTab === 'routines';
+    const shouldAutoScroll = !isSpecialTab && isAutoScrollEnabled;
     const fragment = document.createDocumentFragment();
 
     for (let i = 0; i < entries.length; i++) {
@@ -748,14 +1126,14 @@
         }
       }
 
-      if (!isTokensTab && matchesFilter(entryData)) {
+      if (!isSpecialTab && matchesFilter(entryData)) {
         const el = createEntryElement(entryData);
         item.el = el;
         fragment.appendChild(el);
       }
     }
 
-    if (!isTokensTab && consoleLogList) {
+    if (!isSpecialTab && consoleLogList) {
       if (fragment.childNodes.length > 0) {
         consoleLogList.appendChild(fragment);
       }
@@ -764,7 +1142,7 @@
       }
     }
 
-    if (isTokensTab) {
+    if (isSpecialTab) {
       return;
     }
 
@@ -960,6 +1338,9 @@
 
     if (nextTab === 'tokens') {
       requestTokensUsage(false);
+    } else if (nextTab === 'routines') {
+      pauseTokensTimer();
+      requestRoutinesCatalog();
     } else {
       pauseTokensTimer();
       isAutoScrollEnabled = true;
@@ -967,7 +1348,7 @@
     }
   }
 
-  // 4. Controles de la Consola en vivo (Todos, Avisos, Tokens, Copiar, Actualizar, Reiniciar)
+  // 4. Controles de la Consola en vivo (Todos, Avisos, Tokens, Rutinas, Copiar, Actualizar, Reiniciar)
   if (btnFilterAll) {
     btnFilterAll.addEventListener('click', function(e) {
       e.preventDefault();
@@ -989,10 +1370,42 @@
     });
   }
 
+  if (btnFilterRoutines) {
+    btnFilterRoutines.addEventListener('click', function(e) {
+      e.preventDefault();
+      selectConsoleTab('routines');
+    });
+  }
+
+  if (btnRoutinesEnableAll) {
+    btnRoutinesEnableAll.addEventListener('click', function(e) {
+      e.preventDefault();
+      requestBulkRoutinesEnabled(true);
+    });
+  }
+
+  if (btnRoutinesDisableAll) {
+    btnRoutinesDisableAll.addEventListener('click', function(e) {
+      e.preventDefault();
+      requestBulkRoutinesEnabled(false);
+    });
+  }
+
+  if (btnRoutinesEnableModule) {
+    btnRoutinesEnableModule.addEventListener('click', function(e) {
+      e.preventDefault();
+      requestEnableRoutinesModule();
+    });
+  }
+
   if (btnConsoleRefresh) {
     btnConsoleRefresh.addEventListener('click', function(e) {
       e.preventDefault();
-      requestTokensUsage(true);
+      if (currentConsoleTab === 'routines') {
+        requestRoutinesCatalog();
+      } else {
+        requestTokensUsage(true);
+      }
     });
   }
 
@@ -1121,7 +1534,7 @@
   }
   window.addEventListener('resize', function() {
     updateScrollMask();
-    if (currentViewMode === 'console' && currentConsoleTab !== 'tokens') {
+    if (currentViewMode === 'console' && currentConsoleTab !== 'tokens' && currentConsoleTab !== 'routines') {
       if (isAutoScrollEnabled) {
         scrollToConsoleBottom();
       } else if (consoleScrollArea) {

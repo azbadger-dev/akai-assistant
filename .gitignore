@@ -32,6 +32,11 @@ src/akai_brain/lighting_scenes.json
 *.corrupt.bak
 scratch/
 
+# Spec 032: Fast-Path Config modular, respaldos y caché MP3 local
+src/akai_brain/fast_path_config.json
+src/akai_brain/fast_path_config.json.bak
+assets/cached_fastpath/
+
 # Perfil personal del desarrollador y mapa de historial archivado (solo locales)
 USER.md
 .git-archive-log.md

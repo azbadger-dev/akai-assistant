@@ -18,4 +18,5 @@ Cada nueva idea agregada por Akai seguirá esta estructura ligera:
 
 ## Ideas Pendientes
 
-*(Sin ideas pendientes por procesar. Todas las propuestas anteriores fueron migradas a `docs/roadmap.md` o aplicadas mediante los hotfixes `HF-023` y `HF-024`.)*
+*(Sin ideas pendientes por ahora — la propuesta de sub-pestaña `Rutinas` en Consola quedó integrada directamente en Spec 032).*
+

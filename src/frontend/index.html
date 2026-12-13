@@ -138,6 +138,72 @@
                 </div>
               </div>
             </div>
+            <div class="settings-slots-page" data-page="2" aria-hidden="true">
+              <div id="fastpath-domains-row-1" class="settings-auto-pause-row" role="group" aria-label="Módulos Fast-Path de usuario">
+                <span class="settings-slot-left">
+                  <span class="settings-slot-title">Fast-Path</span>
+                </span>
+                <div class="auto-pause-switches">
+                  <button id="btn-fp-apps" class="auto-pause-switch fastpath-module-switch is-active" type="button" data-module="apps" aria-pressed="true" aria-label="Módulo de aplicaciones" title="Apps activo">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+                      <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+                      <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+                      <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+                    </svg>
+                  </button>
+                  <button id="btn-fp-datetime" class="auto-pause-switch fastpath-module-switch is-active" type="button" data-module="datetime" aria-pressed="true" aria-label="Módulo de fecha y hora" title="Fecha y hora activo">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9"></circle>
+                      <polyline points="12 7 12 12 15.5 14"></polyline>
+                    </svg>
+                  </button>
+                  <button id="btn-fp-weather" class="auto-pause-switch fastpath-module-switch is-active" type="button" data-module="weather" aria-pressed="true" aria-label="Módulo de clima local" title="Clima activo">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div id="fastpath-domains-row-2" class="settings-auto-pause-row" role="group" aria-label="Módulos Fast-Path de sistema y rutinas">
+                <span class="settings-slot-left">
+                  <span class="settings-slot-title">Sistema</span>
+                </span>
+                <div class="auto-pause-switches">
+                  <button id="btn-fp-telemetry" class="auto-pause-switch fastpath-module-switch is-active" type="button" data-module="telemetry" aria-pressed="true" aria-label="Módulo de telemetría PC" title="Telemetría activo">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+                    </svg>
+                  </button>
+                  <button id="btn-fp-lighting" class="auto-pause-switch fastpath-module-switch is-active" type="button" data-module="lighting" aria-pressed="true" aria-label="Módulo de iluminación" title="Luces activo">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M9 18h6"></path>
+                      <path d="M10 22h4"></path>
+                      <path d="M12 2a7 7 0 0 0-4 12.74V16h8v-1.26A7 7 0 0 0 12 2z"></path>
+                    </svg>
+                  </button>
+                  <button id="btn-fp-routines" class="auto-pause-switch fastpath-module-switch is-active" type="button" data-module="routines" aria-pressed="true" aria-label="Módulo de rutinas" title="Rutinas activo">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <button id="fastpath-routines-summary" class="settings-slot-btn fastpath-routines-summary" type="button" title="Abrir gestor de rutinas en Consola">
+                <span class="settings-slot-left">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="8" y1="6" x2="21" y2="6"></line>
+                    <line x1="8" y1="12" x2="21" y2="12"></line>
+                    <line x1="8" y1="18" x2="21" y2="18"></line>
+                    <line x1="3" y1="6" x2="3.01" y2="6"></line>
+                    <line x1="3" y1="12" x2="3.01" y2="12"></line>
+                    <line x1="3" y1="18" x2="3.01" y2="18"></line>
+                  </svg>
+                  <span class="settings-slot-title">Rutinas</span>
+                </span>
+                <span id="fastpath-routines-badge" class="settings-slot-action">0 activas</span>
+              </button>
+            </div>
           </div>
           <div id="settings-pagination-bar" role="navigation" aria-label="Páginas de utilidades">
             <button id="btn-settings-prev-page" class="settings-page-arrow is-hidden" type="button" aria-label="Página anterior" title="Página anterior" aria-hidden="true" tabindex="-1">
@@ -146,8 +212,9 @@
               </svg>
             </button>
             <div id="settings-pagination-dots" class="settings-pagination-dots">
-              <button class="settings-page-dot is-active" type="button" data-page="0" aria-label="Página 1 de 2" aria-current="page" title="Página 1"></button>
-              <button class="settings-page-dot" type="button" data-page="1" aria-label="Página 2 de 2" title="Página 2"></button>
+              <button class="settings-page-dot is-active" type="button" data-page="0" aria-label="Página 1 de 3" aria-current="page" title="Página 1"></button>
+              <button class="settings-page-dot" type="button" data-page="1" aria-label="Página 2 de 3" title="Página 2"></button>
+              <button class="settings-page-dot" type="button" data-page="2" aria-label="Página 3 de 3" title="Página 3"></button>
             </div>
             <button id="btn-settings-next-page" class="settings-page-arrow" type="button" aria-label="Página siguiente" title="Página siguiente" aria-hidden="false" tabindex="0">
               <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

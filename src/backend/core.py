@@ -1396,6 +1396,83 @@ def _push_media_lock_state_to_ui() -> None:
         logging.debug(f"[MediaLock] Error sincronizando UI del Dock: {exc}")
 
 
+def _parse_ipc_bool(value: Any) -> bool:
+    """Convierte valores booleanos/texto/numéricos provenientes de JS IPC de forma segura."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return bool(value)
+    if isinstance(value, str):
+        return value.strip().lower() not in ("false", "0", "no", "off", "")
+    return bool(value)
+
+
+def _build_routines_catalog_payload() -> Dict[str, Any]:
+    """Construye el payload en vivo del catálogo de rutinas y salud de sus pasos (0 tokens)."""
+    if not fast_path_router:
+        return {
+            "ok": False,
+            "module_enabled": True,
+            "routines_total": 0,
+            "routines_active": 0,
+            "routines_warnings": 0,
+            "routines": [],
+        }
+    try:
+        fast_path_router.scene_manager.reload_if_changed()
+        known_scenes = set(fast_path_router.scene_manager.get_scenes().keys())
+        audio_cache_dir = fast_path_router.audio_cache.cache_dir
+        catalog = fast_path_router.config_manager.get_routines_catalog(
+            known_scenes=known_scenes,
+            audio_cache_dir=audio_cache_dir,
+        )
+        return {"ok": True, **catalog}
+    except Exception as exc:
+        logging.warning(f"[FastPath] Error construyendo catálogo de rutinas: {exc}")
+        return {
+            "ok": False,
+            "module_enabled": True,
+            "routines_total": 0,
+            "routines_active": 0,
+            "routines_warnings": 0,
+            "routines": [],
+        }
+
+
+def _push_routines_catalog_to_expanded() -> None:
+    """Sincroniza el catálogo de rutinas en expanded_window si la Consola está abierta."""
+    if _akai_shutting_down or not expanded_window or not is_expanded_open or expanded_window_mode != "console":
+        return
+    try:
+        payload = _build_routines_catalog_payload()
+        js = (
+            "if(typeof window.setRoutinesCatalog === 'function') "
+            f"window.setRoutinesCatalog({json.dumps(payload, ensure_ascii=False)});"
+        )
+        expanded_window.evaluate_js(js)
+    except Exception as exc:
+        logging.debug(f"[FastPath] Error sincronizando catálogo de rutinas en UI expandida: {exc}")
+
+
+def _push_fastpath_state_to_ui() -> None:
+    """Sincroniza el estado de módulos Fast-Path y rutinas con Dock y Ventana Expandida."""
+    if _akai_shutting_down or not fast_path_router:
+        return
+    if dock_window:
+        try:
+            fast_path_router.config_manager.reload_if_changed()
+            summary = fast_path_router.config_manager.get_ui_summary()
+            payload = {"ok": True, **summary}
+            js = (
+                "if(typeof window.setFastPathState === 'function') "
+                f"window.setFastPathState({json.dumps(payload, ensure_ascii=False)});"
+            )
+            dock_window.evaluate_js(js)
+        except Exception as exc:
+            logging.debug(f"[FastPath] Error sincronizando UI del Dock: {exc}")
+    _push_routines_catalog_to_expanded()
+
+
 def _on_media_hold_changed(enabled: bool, active: bool, mode: str, app_name: str) -> None:
     """Callback invocado por MediaController cuando cambia el estado de retención multimedia."""
     global current_media_lock_enabled, is_media_locked, media_lock_mode, media_lock_app_name
@@ -2207,7 +2284,154 @@ class AkaiApi:
             "media_lock_active": bool(media_snapshot["active"]),
             "media_lock_mode": str(media_snapshot["mode"]),
             "media_lock_app": str(media_snapshot["app"]),
+            "fastpath": self.get_fastpath_state(),
         }
+
+    def get_fastpath_state(self) -> Dict[str, Any]:
+        """Retorna el estado actual de los módulos Fast-Path y resumen de rutinas activas."""
+        if not fast_path_router:
+            return {
+                "ok": False,
+                "enabled_modules": {
+                    "apps": True,
+                    "datetime": True,
+                    "weather": True,
+                    "telemetry": True,
+                    "lighting": True,
+                    "routines": True,
+                },
+                "routines_total": 0,
+                "routines_active": 0,
+                "routine_names": [],
+                "custom_apps_count": 0,
+            }
+        try:
+            fast_path_router.config_manager.reload_if_changed()
+            summary = fast_path_router.config_manager.get_ui_summary()
+            return {"ok": True, **summary}
+        except Exception as exc:
+            logging.warning(f"[FastPath] Error obteniendo estado modular: {exc}")
+            return {
+                "ok": False,
+                "enabled_modules": {
+                    "apps": True,
+                    "datetime": True,
+                    "weather": True,
+                    "telemetry": True,
+                    "lighting": True,
+                    "routines": True,
+                },
+                "routines_total": 0,
+                "routines_active": 0,
+                "routine_names": [],
+                "custom_apps_count": 0,
+            }
+
+    def toggle_fastpath_module(self, module_name: str, enabled: Any) -> Dict[str, Any]:
+        """Conmuta en caliente un módulo Fast-Path y persiste atómicamente en fast_path_config.json."""
+        sanitized = _parse_ipc_bool(enabled)
+        clean_name = str(module_name or "").strip().lower()
+        if not fast_path_router:
+            return {
+                "ok": False,
+                "error": "Fast-Path Router no inicializado",
+                "fastpath": self.get_fastpath_state(),
+            }
+
+        try:
+            summary = fast_path_router.config_manager.toggle_module(clean_name, sanitized)
+            _push_fastpath_state_to_ui()
+            logging.info(f"[FastPath] Módulo '{clean_name}' {'activado' if sanitized else 'desactivado'} desde UI.")
+            snapshot = self.get_settings_panel_state()
+            snapshot["ok"] = True
+            snapshot["persisted"] = True
+            snapshot["fastpath"] = {"ok": True, **summary}
+            return snapshot
+        except ValueError:
+            logging.warning(f"[FastPath] Intento de conmutar módulo desconocido: '{module_name}'")
+            return {
+                "ok": False,
+                "error": "Módulo desconocido",
+                "fastpath": self.get_fastpath_state(),
+            }
+        except Exception as exc:
+            logging.warning(f"[FastPath] Error conmutando módulo '{clean_name}': {exc}")
+            return {
+                "ok": False,
+                "error": str(exc),
+                "fastpath": self.get_fastpath_state(),
+            }
+
+    def get_routines_catalog(self) -> Dict[str, Any]:
+        """Retorna el catálogo en vivo de rutinas locales y diagnóstico de salud (0 tokens)."""
+        return _build_routines_catalog_payload()
+
+    def toggle_routine_enabled(self, routine_id: str, enabled: Any) -> Dict[str, Any]:
+        """Habilita o pausa una rutina individual, persiste atómicamente y sincroniza UI."""
+        clean_id = str(routine_id or "").strip()
+        sanitized = _parse_ipc_bool(enabled)
+        if not fast_path_router:
+            return {
+                "ok": False,
+                "error": "Fast-Path Router no inicializado",
+                "catalog": _build_routines_catalog_payload(),
+                "fastpath": self.get_fastpath_state(),
+            }
+        try:
+            summary = fast_path_router.config_manager.toggle_routine(clean_id, sanitized)
+            _push_fastpath_state_to_ui()
+            logging.info(f"[FastPath] Rutina '{clean_id}' {'activada' if sanitized else 'pausada'} desde UI.")
+            return {
+                "ok": True,
+                "persisted": True,
+                "catalog": _build_routines_catalog_payload(),
+                "fastpath": {"ok": True, **summary},
+            }
+        except KeyError:
+            logging.warning(f"[FastPath] Intento de conmutar rutina inexistente: '{routine_id}'")
+            return {
+                "ok": False,
+                "error": "Rutina no encontrada",
+                "catalog": _build_routines_catalog_payload(),
+                "fastpath": self.get_fastpath_state(),
+            }
+        except Exception as exc:
+            logging.warning(f"[FastPath] Error conmutando rutina '{clean_id}': {exc}")
+            return {
+                "ok": False,
+                "error": str(exc),
+                "catalog": _build_routines_catalog_payload(),
+                "fastpath": self.get_fastpath_state(),
+            }
+
+    def set_all_routines_enabled(self, enabled: Any) -> Dict[str, Any]:
+        """Habilita o pausa todas las rutinas registradas en una operación atómica."""
+        sanitized = _parse_ipc_bool(enabled)
+        if not fast_path_router:
+            return {
+                "ok": False,
+                "error": "Fast-Path Router no inicializado",
+                "catalog": _build_routines_catalog_payload(),
+                "fastpath": self.get_fastpath_state(),
+            }
+        try:
+            summary = fast_path_router.config_manager.set_all_routines_enabled(sanitized)
+            _push_fastpath_state_to_ui()
+            logging.info(f"[FastPath] Todas las rutinas {'activadas' if sanitized else 'pausadas'} desde UI.")
+            return {
+                "ok": True,
+                "persisted": True,
+                "catalog": _build_routines_catalog_payload(),
+                "fastpath": {"ok": True, **summary},
+            }
+        except Exception as exc:
+            logging.warning(f"[FastPath] Error en operación masiva de rutinas: {exc}")
+            return {
+                "ok": False,
+                "error": str(exc),
+                "catalog": _build_routines_catalog_payload(),
+                "fastpath": self.get_fastpath_state(),
+            }
 
     def set_mic_in_use_lock_enabled(self, enabled: Any) -> Dict[str, Any]:
         """Activa o desactiva en caliente la auto-pausa del micrófono y persiste atómicamente en config.json."""
@@ -2393,11 +2617,14 @@ class AkaiApi:
             logging.error(f"[Settings] Error abriendo carpeta de configuración '{repo_root}': {e}")
             return False
 
-    def open_live_console(self) -> bool:
-        """Abre la Consola en vivo reutilizando expanded_window sin crear ventanas extra (Spec 022)."""
-        global is_expanded_open, is_settings_open, expanded_window_mode
+    def _open_console_internal(self, target_tab: Optional[str] = None) -> bool:
+        """Abre la Consola reutilizando expanded_window, con sub-pestaña opcional."""
+        global is_expanded_open, is_settings_open, expanded_window_mode, console_active_tab
         if is_minimized or is_standby or not expanded_window:
             return False
+
+        if target_tab in ("all", "warn", "tokens", "routines"):
+            console_active_tab = target_tab
 
         was_open = is_expanded_open
         is_settings_open = False
@@ -2417,12 +2644,22 @@ class AkaiApi:
             expanded_window.evaluate_js(
                 f"if(typeof window.enterConsoleMode === 'function') window.enterConsoleMode({json.dumps(entries)}, {json.dumps(has_content)}, {json.dumps(console_active_tab)});"
             )
+            if console_active_tab == "routines":
+                _push_routines_catalog_to_expanded()
         except Exception:
             pass
 
         if not was_open:
             _show_expanded_window()
         return True
+
+    def open_live_console(self) -> bool:
+        """Abre la Consola en vivo reutilizando expanded_window sin crear ventanas extra (Spec 022)."""
+        return self._open_console_internal()
+
+    def open_routines_console(self) -> bool:
+        """Abre expanded_window en modo Consola directamente en la sub-pestaña 'routines' (Spec 032)."""
+        return self._open_console_internal(target_tab="routines")
 
     def switch_expanded_mode(self, mode: str) -> bool:
         """Alterna expanded_window entre modo 'console' y modo 'content' (Spec 022 RF-9)."""
@@ -2456,10 +2693,10 @@ class AkaiApi:
         return False
 
     def set_console_tab(self, tab: str) -> bool:
-        """Recuerda en sesión la sub-pestaña activa de la Consola ('all' | 'warn' | 'tokens') (Spec 023)."""
+        """Recuerda en sesión la sub-pestaña activa de la Consola ('all' | 'warn' | 'tokens' | 'routines')."""
         global console_active_tab
         norm = str(tab or "all").strip().lower()
-        if norm not in ("all", "warn", "tokens"):
+        if norm not in ("all", "warn", "tokens", "routines"):
             return False
         console_active_tab = norm
         return True
@@ -3006,8 +3243,23 @@ def _dispatch_fast_path_result(
     async def execute_fast_path() -> None:
         global pending_fast_path_intent, current_engine_status
         try:
-            # Síntesis local in-memory con Catalina (< 100 ms)
-            audio_bytes = await synthesize_speech_bytes(fp_result.voz, rate="+0%")
+            # Priorizar MP3 pre-cacheado local (~0 ms síntesis, actualizando LRU) con fallback transparente TTS
+            audio_bytes: Optional[bytes] = None
+            cached_path = getattr(fp_result, "cached_audio_path", None)
+            if cached_path and os.path.isfile(cached_path) and os.path.getsize(cached_path) > 100:
+                try:
+                    with open(cached_path, "rb") as f_mp3:
+                        raw_mp3 = f_mp3.read()
+                    if len(raw_mp3) > 100:
+                        audio_bytes = raw_mp3
+                        if fast_path_router and hasattr(fast_path_router, "audio_cache"):
+                            fast_path_router.audio_cache.touch_cached_audio(cached_path)
+                except Exception as cache_err:
+                    logging.warning(f"[FastPath] Error leyendo audio cacheado '{cached_path}': {cache_err}")
+                    audio_bytes = None
+
+            if not audio_bytes:
+                audio_bytes = await synthesize_speech_bytes(fp_result.voz, rate="+0%")
             b64_audio = base64.b64encode(audio_bytes).decode("utf-8") if audio_bytes else ""
 
             if global_interaction_id != current_id:
@@ -3587,6 +3839,14 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
             )
             if not dock_window and global_interaction_id == current_id:
                 release_media_hold("final_no_dock")
+
+            # Sincronización en caliente de Fast-Path si el cerebro mutó fast_path_config.json durante el turno
+            if fast_path_router and hasattr(fast_path_router, "config_manager"):
+                try:
+                    if fast_path_router.config_manager.reload_if_changed():
+                        _push_fastpath_state_to_ui()
+                except Exception as fp_sync_err:
+                    logging.debug(f"[FastPath] Error en recarga post-turno: {fp_sync_err}")
 
             # Refresco post-turno condicional (0 tokens extra en reposo) solo si Tokens es visible (Spec 023 RF-2)
             if (
@@ -4530,6 +4790,7 @@ def main():
                 dock_window.evaluate_js(vol_js)
                 _push_mic_lock_state_to_ui()
                 _push_media_lock_state_to_ui()
+                _push_fastpath_state_to_ui()
             if is_standby:
                 set_window_visible(dock_window, False)
             if is_audio_fallback and dock_window:

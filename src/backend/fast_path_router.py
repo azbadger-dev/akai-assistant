@@ -1,10 +1,11 @@
 """
-Fast-Path Router Local Determinista (< 150 ms) — Spec 018.
+Fast-Path Router Local Determinista Modular (< 150 ms) — Spec 018 / Spec 032.
 
 Clasificador léxico de alta velocidad (< 5 ms de CPU) que intercepta órdenes mecánicas
-(lanzamiento de apps del Menú Inicio con búsqueda difusa y homófonos fonéticos,
-domótica TCP 5577 directa y métricas inmediatas de fecha, hora, clima y hardware)
-y genera directamente el contrato JSON oficial en < 150 ms percibidos, sin tocar la nube.
+(rutinas declarativas multi-paso, lanzamiento de apps con homófonos y búsqueda difusa,
+domótica TCP 5577 dinámica y métricas inmediatas de fecha, hora, clima y hardware)
+consumiendo exclusivamente configuración externa desde `FastPathConfigManager`
+(`src/akai_brain/fast_path_config.json`) sin datos personales hardcodeados.
 """
 
 from dataclasses import dataclass
@@ -15,31 +16,34 @@ import os
 import re
 import socket
 import subprocess
-import sys
 import threading
 import time
 import unicodedata
-import urllib.request
 from datetime import datetime
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import psutil
 
 from bootstrap import resolve_repo_root
+from fastpath_audio_cache import FastPathAudioCache
+from fastpath_config import FastPathCompiledConfig, FastPathConfigManager
+from routine_executor import RoutineExecutor
 from user_profile import fetch_local_weather, get_user_profile
 
-# Configuración de Logging
+# Configuración de Logging silenciosa
 project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-logs_dir = os.path.join(project_root, "logs")
-os.makedirs(logs_dir, exist_ok=True)
-log_file = os.path.join(logs_dir, "akai.log")
-
 logger = logging.getLogger("FastPathRouter")
 if not logger.handlers:
-    file_handler = logging.FileHandler(log_file, encoding="utf-8")
-    formatter = logging.Formatter("[%(asctime)s] [%(name)s] [%(levelname)s] %(message)s")
-    file_handler.setFormatter(formatter)
-    logger.addHandler(file_handler)
+    try:
+        logs_dir = os.path.join(project_root, "logs")
+        os.makedirs(logs_dir, exist_ok=True)
+        log_file = os.path.join(logs_dir, "akai.log")
+        file_handler = logging.FileHandler(log_file, encoding="utf-8")
+        formatter = logging.Formatter("[%(asctime)s] [%(name)s] [%(levelname)s] %(message)s")
+        file_handler.setFormatter(formatter)
+        logger.addHandler(file_handler)
+    except Exception:
+        pass
     logger.setLevel(logging.INFO)
 
 
@@ -50,6 +54,7 @@ class FastPathResult:
     modulo_izquierdo: Optional[str] = None
     espera_respuesta: bool = False
     action: Optional[str] = None
+    cached_audio_path: Optional[str] = None
 
 
 # ==============================================================================
@@ -139,9 +144,12 @@ _LIGHT_OFF_VERB_RE = re.compile(r"\b(?:apaga|apagar|apagame)\b")
 _LIGHT_ON_VERB_RE = re.compile(r"\b(?:enciende|encender|enciendeme|prende|prender)\b")
 _LIGHT_OFF_PLURAL_EXACT_RE = re.compile(r"\b(?:apagalas|apagarlas)\b")
 _LIGHT_ON_PLURAL_EXACT_RE = re.compile(r"\b(?:enciendelas|encenderlas|prendelas)\b")
-_MONITOR_TARGET_RE = re.compile(r"\b(?:monitor|barra)\b")
-_CAMA_TARGET_RE = re.compile(r"\b(?:cama|cabecera)\b")
 _COLLECTIVE_TARGET_RE = re.compile(r"\b(?:luces|luz|todo|todas|ambas)\b")
+
+_ROUTINE_VERB_PREFIX_RE = re.compile(
+    r"^(?:ejecuta|ejecutar|inicia|iniciar|activa|activar|activame|pon|poner|ponme|abre|abrir|abreme|lanza|lanzar)\s+"
+    r"(?:(?:la\s+)?rutina\s+(?:de\s+)?|el\s+|la\s+|mi\s+)?(.+)$"
+)
 
 _APP_LAUNCH_RE = re.compile(
     r"^(abre|abrir|abreme|pon|poner|ponme|inicia|iniciar|lanza|lanzar|ejecuta|ejecutar|a ver|muestrame|muestra|quiero ver)\s+(?:el\s+|la\s+|los\s+|las\s+|mi\s+)?(.+)$"
@@ -165,7 +173,7 @@ _TRUNCATED_AMBIGUOUS_PON_RE = re.compile(
 
 _AUTONOMOUS_LIGHTING_RE = re.compile(
     r"\b(?:apaga|apagar|apagame|apagalas|apagarlas|enciende|encender|enciendeme|enciendelas|encenderlas|prende|prender|prendelas|pon|poner|ponme|activa|activar|activame|cambia|cambiar)\b"
-    r"|\bmodo\s+\w+|\blas\s+luces\b|\bla\s+luz\b|\bmonitor\b|\bcama\b"
+    r"|\bmodo\s+\w+|\blas\s+luces\b|\bla\s+luz\b"
 )
 _TOPIC_INTERROGATIVE_START_RE = re.compile(
     r"^(?:que|como|cual|cuales|quien|quienes|donde|cuando|por\s+que|cuanto|cuanta|cuantos|cuantas|hay\s+)\b"
@@ -315,124 +323,10 @@ def number_to_spanish_words(n: int, apocope: bool = False) -> str:
 
 
 # ==============================================================================
-# DOMINIO 1: MOTOR DE APERTURA DE APPS EN 3 CAPAS
+# DOMINIO 1: MOTOR DE APERTURA DE APPS EN 3 CAPAS (CONFIGURACIÓN DINÁMICA)
 # ==============================================================================
 
-# Capa 1: Diccionario canónico de homófonos y alias STT -> Nombre canónico
-HOMOPHONES_DICT: Dict[str, str] = {
-    # Spotify
-    "espotifai": "Spotify",
-    "spotifai": "Spotify",
-    "espotifay": "Spotify",
-    "spotifay": "Spotify",
-    "musica": "Spotify",
-    "spotify": "Spotify",
-    # Discord
-    "discor": "Discord",
-    "diskor": "Discord",
-    "discordia": "Discord",
-    "discord": "Discord",
-    # VS Code
-    "visual studio code": "Code",
-    "visual code": "Code",
-    "vs code": "Code",
-    "vscode": "Code",
-    "codigo": "Code",
-    "el codigo": "Code",
-    # Bloc de Notas
-    "blog de notas": "Notepad",
-    "bloc de notas": "Notepad",
-    "block de notas": "Notepad",
-    "notas": "Notepad",
-    "notepad": "Notepad",
-    # Chrome
-    "crom": "Chrome",
-    "gugul crom": "Chrome",
-    "google crom": "Chrome",
-    "navegador": "Chrome",
-    "chrome": "Chrome",
-    "google chrome": "Chrome",
-    # Terminal / Warp / Consola
-    "consola": "Warp",
-    "terminal": "Warp",
-    "warp": "Warp",
-    "warp terminal": "Warp",
-    "la terminal": "Warp",
-    "la consola": "Warp",
-    "powershell": "PowerShell",
-    "cmd": "PowerShell",
-    "simbolo del sistema": "PowerShell",
-    "git bash": "Git Bash",
-    "bash": "Git Bash",
-    # Samsung Notes y Notas
-    "samsung note": "Samsung Notes",
-    "samsung notes": "Samsung Notes",
-    "samsung note app": "Samsung Notes",
-    "note": "Samsung Notes",
-    "notes": "Samsung Notes",
-    # Epic Games
-    "epic games": "Epic Games",
-    "epic": "Epic Games",
-    "epic games launcher": "Epic Games",
-    "epic launcher": "Epic Games",
-    # Calculadora
-    "calculadora": "Calculator",
-    "cuenta": "Calculator",
-    "calc": "Calculator",
-    # Paint
-    "paint": "Paint",
-    "dibujo": "Paint",
-    "mspaint": "Paint",
-    # Administrador de tareas
-    "administrador de tareas": "Task Manager",
-    "procesos": "Task Manager",
-    "taskmgr": "Task Manager",
-    "task manager": "Task Manager",
-    # Explorador de archivos
-    "explorador": "Explorer",
-    "explorador de archivos": "Explorer",
-    "archivos": "Explorer",
-    "explorer": "Explorer",
-}
-
-# Frases de voz cálidas y fluidas para Vivienne en español nativo
-APP_VOICE_PHRASES: Dict[str, str] = {
-    "Warp": "Listo, abriendo tu terminal Warp.",
-    "Spotify": "De acuerdo, abriendo Spotify para poner música.",
-    "Code": "Enseguida, abriendo Visual Studio Code para ti.",
-    "Notepad": "Listo, abriendo el Bloc de notas para tus apuntes.",
-    "Chrome": "Listo, ya te abro el navegador Chrome.",
-    "Discord": "De acuerdo, iniciando Discord enseguida.",
-    "PowerShell": "Listo, abriendo la consola PowerShell para ti.",
-    "Git Bash": "Listo, abriendo la terminal Git Bash para ti.",
-    "Samsung Notes": "Enseguida, abriendo tus notas de Samsung.",
-    "Epic Games": "Listo, abriendo la tienda de Epic Games.",
-    "Calculator": "Listo, abriendo la calculadora para ti.",
-    "Paint": "De acuerdo, abriendo Paint para ti.",
-    "Task Manager": "Listo, abriendo el Administrador de tareas.",
-    "Explorer": "Listo, abriendo el Explorador de archivos.",
-}
-
-# Nombres amigables para locución vocal de Vivienne
-APP_DISPLAY_NAMES: Dict[str, str] = {
-    "Spotify": "Spotify",
-    "Discord": "Discord",
-    "Code": "Visual Studio Code",
-    "Notepad": "el Bloc de notas",
-    "Chrome": "Google Chrome",
-    "Warp": "la terminal Warp",
-    "PowerShell": "la consola PowerShell",
-    "Git Bash": "Git Bash",
-    "Samsung Notes": "Samsung Notes",
-    "Epic Games": "Epic Games",
-    "Calculator": "la calculadora",
-    "Paint": "Paint",
-    "Task Manager": "el Administrador de tareas",
-    "Explorer": "el Explorador de archivos",
-}
-
-# Mapeo directo a ejecutables nativos de Windows
-NATIVE_SYSTEM_APPS: Dict[str, str] = {
+_UNIVERSAL_SYSTEM_APPS: Dict[str, str] = {
     "Notepad": "notepad.exe",
     "Calculator": "calc.exe",
     "Paint": "mspaint.exe",
@@ -489,42 +383,50 @@ class StartMenuAppIndexer:
             self.refresh_index()
         return self._cache
 
-    def find_target_for_canonical(self, canonical_name: str) -> Optional[str]:
-        """Resuelve la ruta física del ejecutable o acceso directo para una app canónica."""
-        if canonical_name in NATIVE_SYSTEM_APPS:
-            return NATIVE_SYSTEM_APPS[canonical_name]
+    def find_target_for_canonical(
+        self,
+        canonical_name: str,
+        config_snapshot: Optional[FastPathCompiledConfig] = None,
+    ) -> Optional[str]:
+        """Resuelve la ruta física o AppID para una app canónica usando config externa + Menú Inicio."""
+        native_apps = (
+            config_snapshot.native_system_apps
+            if config_snapshot is not None
+            else _UNIVERSAL_SYSTEM_APPS
+        )
+        if canonical_name in native_apps:
+            return native_apps[canonical_name]
+
+        custom_apps = config_snapshot.custom_apps if config_snapshot is not None else {}
+        custom_fallback_target: Optional[str] = None
+        if canonical_name in custom_apps:
+            c_def = custom_apps[canonical_name]
+            raw_target = str(c_def.get("target", "") or "").strip()
+            launch_type = str(c_def.get("launch_type", "path") or "path").strip()
+            expanded_target = os.path.expandvars(raw_target)
+            if launch_type in ("uwp", "uri") and expanded_target:
+                return expanded_target
+            if expanded_target and os.path.exists(expanded_target):
+                return expanded_target
+            if expanded_target:
+                custom_fallback_target = expanded_target
 
         shortcuts = self.get_shortcuts()
 
-        # Búsqueda directa por nombre normalizado
+        # Búsqueda directa por nombre normalizado en accesos directos del Menú Inicio
         norm_canonical = normalize_text(canonical_name)
         if norm_canonical in shortcuts:
             return shortcuts[norm_canonical]
 
         for s_name, s_path in shortcuts.items():
-            if norm_canonical in s_name or s_name in norm_canonical:
+            if norm_canonical and (norm_canonical in s_name or s_name in norm_canonical):
                 return s_path
 
-        # Rutas de reserva conocidas en AppData y Accesos Directos
-        if canonical_name == "Warp":
-            warp_exe = os.path.expandvars(r"%LOCALAPPDATA%\Programs\Warp\warp.exe")
-            if os.path.exists(warp_exe):
-                return warp_exe
-            return r"shell:AppsFolder\dev.warp.Warp"
-        elif canonical_name == "Samsung Notes":
-            return r"shell:AppsFolder\SAMSUNGELECTRONICSCoLtd.SamsungNotes_wyx1vj98g3asy!App"
-        elif canonical_name == "Epic Games":
-            epic_lnk = os.path.expandvars(r"%PROGRAMDATA%\Microsoft\Windows\Start Menu\Programs\Epic Games Launcher.lnk")
-            if os.path.exists(epic_lnk):
-                return epic_lnk
-        elif canonical_name == "Git Bash":
-            git_lnk = os.path.expandvars(r"%PROGRAMDATA%\Microsoft\Windows\Start Menu\Programs\Git\Git Bash.lnk")
-            if os.path.exists(git_lnk):
-                return git_lnk
-            git_exe = r"C:\Program Files\Git\git-bash.exe"
-            if os.path.exists(git_exe):
-                return git_exe
-        elif canonical_name == "PowerShell":
+        if custom_fallback_target:
+            return custom_fallback_target
+
+        # Rutas de reserva universales para aplicaciones estándar de Windows
+        if canonical_name == "PowerShell":
             ps_lnk = os.path.expandvars(r"%APPDATA%\Microsoft\Windows\Start Menu\Programs\Windows PowerShell\Windows PowerShell.lnk")
             if os.path.exists(ps_lnk):
                 return ps_lnk
@@ -533,7 +435,7 @@ class StartMenuAppIndexer:
             spotify_exe = os.path.expandvars(r"%APPDATA%\Spotify\Spotify.exe")
             if os.path.exists(spotify_exe):
                 return spotify_exe
-            return "spotify:"  # Protocol URI
+            return "spotify:"
         elif canonical_name == "Discord":
             discord_lnk = os.path.expandvars(r"%APPDATA%\Microsoft\Windows\Start Menu\Programs\Discord Inc\Discord.lnk")
             if os.path.exists(discord_lnk):
@@ -544,14 +446,14 @@ class StartMenuAppIndexer:
         elif canonical_name == "Code":
             for code_path in [
                 os.path.expandvars(r"%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe"),
-                r"C:\Program Files\Microsoft VS Code\Code.exe"
+                r"C:\Program Files\Microsoft VS Code\Code.exe",
             ]:
                 if os.path.exists(code_path):
                     return code_path
         elif canonical_name == "Chrome":
             for chrome_path in [
                 r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-                r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"
+                r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
             ]:
                 if os.path.exists(chrome_path):
                     return chrome_path
@@ -576,7 +478,7 @@ class StartMenuAppIndexer:
                 return True
             os.startfile(target_path)
             return True
-        except Exception as e:
+        except Exception:
             try:
                 subprocess.Popen(
                     ["explorer.exe", target_path],
@@ -591,14 +493,6 @@ class StartMenuAppIndexer:
 # ==============================================================================
 # DOMINIO 2: DOMÓTICA LOCAL DIRECTA MAGIC HOME (TCP 5577)
 # ==============================================================================
-
-LIGHTING_SCENE_VOICE_PHRASES: Dict[str, str] = {
-    "modo_normal": "Listo, activando el modo normal en la habitación.",
-    "modo_cine": "Listo, activando el modo cine en la habitación.",
-    "modo_akai": "Listo, activando el modo Akai en la habitación.",
-    "modo_calido": "Listo, activando el modo cálido en la habitación.",
-    "modo_2022": "Listo, activando el modo dos mil veintidós en la habitación.",
-}
 
 CMD_POWER_ON = bytes([0x71, 0x23, 0x0F, 0xA3])
 CMD_POWER_OFF = bytes([0x71, 0x24, 0x0F, 0xA4])
@@ -670,7 +564,7 @@ def build_warm_white_packet(brightness: int) -> bytes:
 
 
 def send_raw_magic_home_packet(ip: str, port: int, packet: bytes, timeout: float = 1.0) -> bool:
-    """Envía un paquete binario TCP crudo con cierre limpio (< 25 ms), idéntico a control_luces.py."""
+    """Envía un paquete binario TCP crudo con cierre limpio (< 25 ms)."""
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.settimeout(timeout)
@@ -711,37 +605,6 @@ def send_magic_home_async(
 # DOMINIO 2 (EXT): RECARGA EN CALIENTE DE ESCENAS (lighting_scenes.json)
 # ==============================================================================
 
-DEFAULT_BASE_SCENES = {
-    "modo_normal": {
-        "name": "Modo normal",
-        "actions": {
-            "cama": {"power": True, "mode": "colour", "rgb": [255, 150, 150]},
-            "monitor": {"power": True, "mode": "colour", "rgb": [255, 0, 0]}
-        }
-    },
-    "modo_akai": {
-        "name": "Modo Akai",
-        "actions": {
-            "monitor": {"power": True, "mode": "colour", "rgb": [214, 11, 11]},
-            "cama": {"power": True, "mode": "colour", "rgb": [214, 11, 11]}
-        }
-    },
-    "modo_calido": {
-        "name": "Modo cálido",
-        "actions": {
-            "monitor": {"power": True, "mode": "white", "brightness": 15},
-            "cama": {"power": True, "mode": "white", "brightness": 30}
-        }
-    },
-    "modo_2022": {
-        "name": "Modo 2022",
-        "actions": {
-            "monitor": {"power": True, "mode": "colour", "rgb": [0, 0, 255]},
-            "cama": {"power": True, "mode": "colour", "rgb": [255, 0, 0]}
-        }
-    }
-}
-
 class SceneManager:
     """Gestor de escenas de iluminación con recarga automática en caliente monitoreando mtime (< 0.05 ms)."""
 
@@ -750,13 +613,16 @@ class SceneManager:
             self.scenes_path = os.path.join(project_root, "src", "akai_brain", "lighting_scenes.json")
         else:
             self.scenes_path = scenes_file_path
-        self._last_mtime: float = 0.0
-        self._scenes: Dict[str, dict] = dict(DEFAULT_BASE_SCENES)
+        self._last_mtime: float = -1.0
+        self._scenes: Dict[str, dict] = {}
         self._lock = threading.Lock()
         self.reload_if_changed()
 
     def reload_if_changed(self) -> bool:
         if not os.path.exists(self.scenes_path):
+            with self._lock:
+                self._scenes = {}
+                self._last_mtime = -1.0
             return False
         try:
             mtime = os.path.getmtime(self.scenes_path)
@@ -764,7 +630,8 @@ class SceneManager:
                 with self._lock:
                     with open(self.scenes_path, "r", encoding="utf-8") as f:
                         data = json.load(f)
-                    self._scenes = data.get("scenes", {})
+                    raw_scenes = data.get("scenes", {}) if isinstance(data, dict) else {}
+                    self._scenes = dict(raw_scenes) if isinstance(raw_scenes, dict) else {}
                     self._last_mtime = mtime
                     logger.info(f"[SceneManager] Recargadas {len(self._scenes)} escenas en caliente desde {self.scenes_path}")
                 return True
@@ -774,18 +641,20 @@ class SceneManager:
 
     def get_scenes(self) -> Dict[str, dict]:
         self.reload_if_changed()
-        return self._scenes
+        with self._lock:
+            return dict(self._scenes)
 
     def apply_scene_async(self, scene_key: str, device_manager: Optional[DeviceManager] = None) -> bool:
         self.reload_if_changed()
-        if scene_key not in self._scenes:
-            return False
+        with self._lock:
+            if scene_key not in self._scenes:
+                return False
+            scene_data = dict(self._scenes[scene_key])
 
         devices_map = device_manager.get_devices() if device_manager else {}
         if not devices_map:
             return False
 
-        scene_data = self._scenes[scene_key]
         actions = scene_data.get("actions", {})
         if not isinstance(actions, dict) or not any(
             isinstance(devices_map.get(dev_key), dict) and devices_map[dev_key].get("ip")
@@ -813,7 +682,6 @@ class SceneManager:
                     r = int(round(rgb[0] * factor))
                     g = int(round(rgb[1] * factor))
                     b = int(round(rgb[2] * factor))
-                    # Protocolo LEDENET 8-byte 0x41 enciende y ajusta color con brillo en una sola conexión limpia
                     send_raw_magic_home_packet(ip, port, build_rgb_packet(r, g, b))
                 elif mode == "white":
                     brightness = dev_action.get("brightness", 100)
@@ -913,7 +781,6 @@ def get_current_time_natural() -> FastPathResult:
         min_words = number_to_spanish_words(minute)
         voz = f"{prefix} {hour_words[hour_12]} y {min_words} {period}."
 
-    # Corrección ortográfica sutil para voz Vivienne
     voz = voz.replace("manana", "mañana").replace("mediodia", "mediodía")
     texto_orbe = now.strftime("%I:%M %p").lstrip("0")
 
@@ -967,25 +834,44 @@ def get_weather_fast(repo_root: Optional[str] = None) -> FastPathResult:
     return FastPathResult(voz=voz, texto_orbe=texto_orbe)
 
 
+_LAST_DETECTED_GPU_NAME: Optional[str] = None
+
+
+def _simplify_gpu_name(raw_name: str) -> Optional[str]:
+    clean = " ".join((raw_name or "").strip().split())
+    if not clean:
+        return None
+    for prefix in ("NVIDIA GeForce ", "NVIDIA ", "AMD Radeon ", "Intel "):
+        if clean.lower().startswith(prefix.lower()):
+            clean = clean[len(prefix):].strip()
+            break
+    return clean or None
+
+
 def _fetch_gpu_telemetry() -> Tuple[Optional[int], Optional[int]]:
-    """Consulta de forma ligera y no bloqueante la GPU NVIDIA (< 80 ms). Retorna (utilizacion_pct, temp_c) o (None, None)."""
+    """Consulta dinámica de GPU NVIDIA (< 80 ms). Retorna (utilizacion_pct, temp_c) o (None, None)."""
+    global _LAST_DETECTED_GPU_NAME
     try:
         flags = 0x08000000  # CREATE_NO_WINDOW
         res = subprocess.run(
-            ["nvidia-smi", "--query-gpu=utilization.gpu,temperature.gpu", "--format=csv,noheader,nounits"],
+            ["nvidia-smi", "--query-gpu=utilization.gpu,temperature.gpu,name", "--format=csv,noheader,nounits"],
             capture_output=True,
             text=True,
             timeout=0.35,
             creationflags=flags
         )
-        if res.returncode == 0:
-            parts = [p.strip() for p in res.stdout.strip().split(",")]
+        if res.returncode == 0 and res.stdout.strip():
+            first_line = res.stdout.strip().splitlines()[0]
+            parts = [p.strip() for p in first_line.split(",")]
             if len(parts) >= 2:
                 gpu_util = int(float(parts[0]))
                 gpu_temp = int(float(parts[1]))
+                if len(parts) >= 3:
+                    _LAST_DETECTED_GPU_NAME = _simplify_gpu_name(parts[2])
                 return gpu_util, gpu_temp
     except Exception as e:
         logger.debug(f"[FastPath] GPU telemetry no disponible: {e}")
+    _LAST_DETECTED_GPU_NAME = None
     return None, None
 
 
@@ -1028,16 +914,17 @@ def get_pc_telemetry_fast() -> FastPathResult:
         ram_gb_words = f"{number_to_spanish_words(whole_gb)} punto {number_to_spanish_words(dec_gb)}"
     ram_pct_words = number_to_spanish_words(ram_pct)
 
-    # 3. Tarjeta Gráfica (GPU NVIDIA GeForce RTX 2060)
+    # 3. Tarjeta Gráfica (dinámica vía nvidia-smi si hay GPU)
     gpu_util, gpu_temp = _fetch_gpu_telemetry()
     gpu_clause: Optional[str] = None
     if gpu_util is not None:
         gpu_u_words = number_to_spanish_words(gpu_util)
+        gpu_label = f"gráfica {_LAST_DETECTED_GPU_NAME}" if _LAST_DETECTED_GPU_NAME else "tarjeta gráfica"
         if gpu_temp is not None:
             gpu_t_words = number_to_spanish_words(gpu_temp)
-            gpu_clause = f"gráfica RTX 2060 al {gpu_u_words} por ciento y {gpu_t_words} grados"
+            gpu_clause = f"{gpu_label} al {gpu_u_words} por ciento y {gpu_t_words} grados"
         else:
-            gpu_clause = f"gráfica RTX 2060 al {gpu_u_words} por ciento"
+            gpu_clause = f"{gpu_label} al {gpu_u_words} por ciento"
 
     # 4. Almacenamiento (SSD / Discos)
     disks = _fetch_disks_telemetry()
@@ -1105,10 +992,13 @@ class FastPathRouter:
         self.repo_root = resolve_repo_root(repo_root)
         scenes_path = os.path.join(self.repo_root, "src", "akai_brain", "lighting_scenes.json")
         devices_path = os.path.join(self.repo_root, "src", "akai_brain", "lighting_devices.json")
+        self.config_manager = FastPathConfigManager(repo_root=self.repo_root)
+        self.audio_cache = FastPathAudioCache(repo_root=self.repo_root)
+        self.routine_executor = RoutineExecutor(repo_root=self.repo_root)
         self.app_indexer = StartMenuAppIndexer()
         self.scene_manager = SceneManager(scenes_file_path=scenes_path)
         self.device_manager = DeviceManager(devices_file_path=devices_path)
-        logger.info("[FastPathRouter] Inicializado correctamente con motor de 3 capas y domótica TCP.")
+        logger.info("[FastPathRouter] Inicializado con configuración externa modular y motor de rutinas.")
 
     def _get_name_suffix(self) -> str:
         name = get_user_profile(repo_root=self.repo_root).name
@@ -1129,6 +1019,8 @@ class FastPathRouter:
 
     def evaluate_and_execute(self, text: str, allow_truncated: bool = True) -> Optional[FastPathResult]:
         t0 = time.perf_counter()
+        self.config_manager.reload_if_changed()
+        snap = self.config_manager.get_snapshot()
         clean = normalize_text(text)
 
         # Regla RF-13: Exclusión estricta de 'silencio'
@@ -1136,7 +1028,19 @@ class FastPathRouter:
             return None
 
         # ----------------------------------------------------------------------
-        # 0. EVALUAR APAGADO SEGURO DEL EQUIPO (Shutdown con Doble Confirmación)
+        # 0. EVALUAR RUTINAS DINÁMICAS (Precedencia Absoluta sobre Apps y Luces)
+        # ----------------------------------------------------------------------
+        if snap.enabled_modules.get("routines", True):
+            routine_result = self._evaluate_routines(clean, snap)
+            if routine_result:
+                latency_ms = (time.perf_counter() - t0) * 1000.0
+                logger.info(
+                    f"[FastPathRouter] Coincidencia en Rutina ({latency_ms:.2f} ms): {routine_result.texto_orbe}"
+                )
+                return routine_result
+
+        # ----------------------------------------------------------------------
+        # 1. EVALUAR APAGADO SEGURO DEL EQUIPO (Shutdown con Doble Confirmación)
         # ----------------------------------------------------------------------
         shutdown_result = self._evaluate_shutdown(clean)
         if shutdown_result:
@@ -1145,37 +1049,39 @@ class FastPathRouter:
             return shutdown_result
 
         # ----------------------------------------------------------------------
-        # 1. EVALUAR CONSULTAS RÁPIDAS (Hora, Fecha, Clima, Telemetría)
+        # 2. EVALUAR CONSULTAS RÁPIDAS (Hora, Fecha, Clima, Telemetría)
         # ----------------------------------------------------------------------
-        quick_query_result = self._evaluate_quick_queries(clean)
+        quick_query_result = self._evaluate_quick_queries(clean, snap)
         if quick_query_result:
             latency_ms = (time.perf_counter() - t0) * 1000.0
             logger.info(f"[FastPathRouter] Coincidencia en Consulta Rápida ({latency_ms:.2f} ms): {quick_query_result.texto_orbe}")
             return quick_query_result
 
         # ----------------------------------------------------------------------
-        # 2. EVALUAR DOMÓTICA DIRECTA MAGIC HOME Y ESCENAS
+        # 3. EVALUAR DOMÓTICA DIRECTA MAGIC HOME Y ESCENAS
         # ----------------------------------------------------------------------
-        lighting_result = self._evaluate_lighting(clean)
-        if lighting_result:
-            latency_ms = (time.perf_counter() - t0) * 1000.0
-            logger.info(f"[FastPathRouter] Coincidencia en Domótica ({latency_ms:.2f} ms): {lighting_result.texto_orbe}")
-            return lighting_result
+        if snap.enabled_modules.get("lighting", True):
+            lighting_result = self._evaluate_lighting(clean, snap)
+            if lighting_result:
+                latency_ms = (time.perf_counter() - t0) * 1000.0
+                logger.info(f"[FastPathRouter] Coincidencia en Domótica ({latency_ms:.2f} ms): {lighting_result.texto_orbe}")
+                return lighting_result
 
         # ----------------------------------------------------------------------
-        # 3. EVALUAR APERTURA DE APLICACIONES (Motor de 3 Capas)
+        # 4. EVALUAR APERTURA DE APLICACIONES (Motor de 3 Capas)
         # ----------------------------------------------------------------------
-        app_result = self._evaluate_app_launch(clean)
-        if app_result:
-            latency_ms = (time.perf_counter() - t0) * 1000.0
-            logger.info(f"[FastPathRouter] Coincidencia en App Launch ({latency_ms:.2f} ms): {app_result.texto_orbe}")
-            return app_result
+        if snap.enabled_modules.get("apps", True):
+            app_result = self._evaluate_app_launch(clean, snap=snap)
+            if app_result:
+                latency_ms = (time.perf_counter() - t0) * 1000.0
+                logger.info(f"[FastPathRouter] Coincidencia en App Launch ({latency_ms:.2f} ms): {app_result.texto_orbe}")
+                return app_result
 
         # ----------------------------------------------------------------------
-        # 4. EVALUAR COMANDOS MECÁNICOS TRUNCADOS (Spec 019 HF-016)
+        # 5. EVALUAR COMANDOS MECÁNICOS TRUNCADOS (Spec 019 HF-016)
         # ----------------------------------------------------------------------
         if allow_truncated:
-            truncated_result = self._evaluate_truncated_command(clean)
+            truncated_result = self._evaluate_truncated_command(clean, snap=snap)
             if truncated_result:
                 latency_ms = (time.perf_counter() - t0) * 1000.0
                 logger.info(
@@ -1184,8 +1090,76 @@ class FastPathRouter:
                 )
                 return truncated_result
 
-        # Fallback transparente a Deep Brain (< 2 ms de CPU transcurridos)
+        # Fallback transparente a Deep Brain (< 5 ms de CPU transcurridos)
         return None
+
+    def _evaluate_routines(
+        self,
+        clean: str,
+        snap: FastPathCompiledConfig,
+    ) -> Optional[FastPathResult]:
+        """Evalúa disparadores declarativos de rutinas con precedencia absoluta."""
+        if not clean or not snap.routine_trigger_map or _CONVERSATIONAL_GUARD_RE.search(clean):
+            return None
+
+        stripped = _strip_edge_fillers(clean)
+        if not stripped:
+            return None
+
+        candidates = [stripped]
+        m = _ROUTINE_VERB_PREFIX_RE.match(stripped)
+        if m:
+            tail = _strip_edge_fillers(m.group(1).strip())
+            if tail:
+                candidates.append(tail)
+
+        matched_routine_id: Optional[str] = None
+        for cand in candidates:
+            if cand in snap.routine_trigger_map:
+                matched_routine_id = snap.routine_trigger_map[cand]
+                break
+
+        if not matched_routine_id:
+            return None
+
+        routine_def = snap.routines.get(matched_routine_id)
+        if not isinstance(routine_def, dict) or not routine_def.get("enabled", True):
+            return None
+
+        summary = self.routine_executor.execute_routine(
+            routine_id=matched_routine_id,
+            routine_def=routine_def,
+            app_indexer=self.app_indexer,
+            scene_manager=self.scene_manager,
+            device_manager=self.device_manager,
+            config_snapshot=snap,
+        )
+
+        base_voice = str(routine_def.get("voice_phrase") or f"Listo, ejecutando {summary.name}.").strip()
+        if summary.immediate_failed == 0:
+            texto_orbe = f"Rutina: {summary.name}"[:60]
+            cached_path = self.audio_cache.resolve_valid_audio_path(routine_def.get("cached_audio"))
+            return FastPathResult(
+                voz=base_voice,
+                texto_orbe=texto_orbe,
+                action=f"routine:{matched_routine_id}",
+                cached_audio_path=cached_path,
+            )
+
+        # Fallo parcial o total: nunca usar MP3 cacheado estático y reflejar en voz/orbe
+        if summary.immediate_ok > 0 or summary.has_async_tail:
+            voz = f"{base_voice} Algunos pasos no estuvieron disponibles y se omitieron."
+            texto_orbe = f"Rutina parcial: {summary.name}"[:60]
+        else:
+            voz = f"No pude completar los pasos de {summary.name}; revisa el registro para más detalles."
+            texto_orbe = f"Fallo rutina: {summary.name}"[:60]
+
+        return FastPathResult(
+            voz=voz,
+            texto_orbe=texto_orbe,
+            action=f"routine:{matched_routine_id}:partial",
+            cached_audio_path=None,
+        )
 
     def _evaluate_shutdown(self, clean: str) -> Optional[FastPathResult]:
         """Detecta intenciones verbales claras para apagar el equipo y solicita confirmación."""
@@ -1214,42 +1188,125 @@ class FastPathRouter:
             )
         return None
 
-    def _evaluate_quick_queries(self, clean: str) -> Optional[FastPathResult]:
+    def _evaluate_quick_queries(
+        self,
+        clean: str,
+        snap: Optional[FastPathCompiledConfig] = None,
+    ) -> Optional[FastPathResult]:
+        if snap is None:
+            snap = self.config_manager.get_snapshot()
         clean_strip = clean.strip()
         local_location = get_user_profile(repo_root=self.repo_root).location_text
 
-        # 1. Hora local (excluye consultas de agendamiento como 'a qué hora...' y destinos foráneos 'en Rumania')
-        if not is_scheduling_query(clean_strip):
-            time_patterns = ["que hora es", "dime la hora", "que hora tienes", "hora actual", "me dices la hora"]
-            if any(p in clean_strip for p in time_patterns) or clean_strip in ["la hora", "la hora por favor"]:
-                if not has_foreign_location_or_target(clean_strip, local_location_text=local_location):
-                    return get_current_time_natural()
+        if snap.enabled_modules.get("datetime", True):
+            # 1. Hora local (excluye consultas de agendamiento como 'a qué hora...' y destinos foráneos 'en Rumania')
+            if not is_scheduling_query(clean_strip):
+                time_patterns = ["que hora es", "dime la hora", "que hora tienes", "hora actual", "me dices la hora"]
+                if any(p in clean_strip for p in time_patterns) or clean_strip in ["la hora", "la hora por favor"]:
+                    if not has_foreign_location_or_target(clean_strip, local_location_text=local_location):
+                        return get_current_time_natural()
 
-        # 2. Fecha local (excluye eventos futuros/históricos 'qué día cae Navidad', 'qué fecha fue...')
-        if not any(w in clean_strip for w in ["cae", "fue", "sera", "nacio", "cumpleanos", "navidad"]):
-            if not has_foreign_location_or_target(clean_strip, local_location_text=local_location):
-                date_patterns = ["que dia es hoy", "que fecha es hoy", "dime la fecha", "la fecha actual", "fecha de hoy", "en que dia estamos"]
-                if any(p in clean_strip for p in date_patterns) or clean_strip in ["la fecha", "que dia es", "cual es la fecha", "dime la fecha por favor", "que dia es por favor"]:
-                    return get_current_date_natural()
+            # 2. Fecha local (excluye eventos futuros/históricos 'qué día cae Navidad', 'qué fecha fue...')
+            if not any(w in clean_strip for w in ["cae", "fue", "sera", "nacio", "cumpleanos", "navidad"]):
+                if not has_foreign_location_or_target(clean_strip, local_location_text=local_location):
+                    date_patterns = ["que dia es hoy", "que fecha es hoy", "dime la fecha", "la fecha actual", "fecha de hoy", "en que dia estamos"]
+                    if any(p in clean_strip for p in date_patterns) or clean_strip in ["la fecha", "que dia es", "cual es la fecha", "dime la fecha por favor", "que dia es por favor"]:
+                        return get_current_date_natural()
 
         # 3. Clima local (excluye ciudades foráneas 'el clima en Tokio', 'clima de Bogotá')
-        weather_patterns = ["como esta el clima", "cual es el clima actual", "como esta el tiempo", "clima actual", "dime el clima"]
-        if any(p in clean_strip for p in weather_patterns) or clean_strip in ["el clima", "el tiempo", "el clima por favor"]:
-            if not has_foreign_location_or_target(clean_strip, local_location_text=local_location):
-                return get_weather_fast(repo_root=self.repo_root)
+        if snap.enabled_modules.get("weather", True):
+            weather_patterns = ["como esta el clima", "cual es el clima actual", "como esta el tiempo", "clima actual", "dime el clima"]
+            if any(p in clean_strip for p in weather_patterns) or clean_strip in ["el clima", "el tiempo", "el clima por favor"]:
+                if not has_foreign_location_or_target(clean_strip, local_location_text=local_location):
+                    return get_weather_fast(repo_root=self.repo_root)
 
         # 4. Telemetría PC
-        if any(p in clean_strip for p in [
-            "telemetria", "como esta el sistema", "uso de ram", "estado del pc", "estado de la pc", "recursos del pc",
-            "recursos de la pc", "recursos del sistema", "uso de cpu", "uso de la cpu", "uso de gpu",
-            "como estan los recursos", "estado del sistema", "rendimiento del sistema", "rendimiento del pc",
-            "rendimiento de la pc", "como esta la pc", "como esta el pc", "espacio en disco", "espacio de disco"
-        ]):
-            return get_pc_telemetry_fast()
+        if snap.enabled_modules.get("telemetry", True):
+            if any(p in clean_strip for p in [
+                "telemetria", "como esta el sistema", "uso de ram", "estado del pc", "estado de la pc", "recursos del pc",
+                "recursos de la pc", "recursos del sistema", "uso de cpu", "uso de la cpu", "uso de gpu",
+                "como estan los recursos", "estado del sistema", "rendimiento del sistema", "rendimiento del pc",
+                "rendimiento de la pc", "como esta la pc", "como esta el pc", "espacio en disco", "espacio de disco"
+            ]):
+                return get_pc_telemetry_fast()
 
         return None
 
-    def _evaluate_lighting_scenes(self, clean: str) -> Optional[FastPathResult]:
+    def _build_lighting_alias_map(
+        self,
+        snap: FastPathCompiledConfig,
+        devices_map: Dict[str, dict],
+    ) -> Dict[str, Set[str]]:
+        """Combina llaves/nombres reales de `lighting_devices.json` con `lighting.device_aliases`."""
+        alias_map: Dict[str, Set[str]] = {}
+        for dev_key, dev_conf in devices_map.items():
+            aliases: Set[str] = set()
+            norm_k = normalize_text(dev_key)
+            if norm_k:
+                aliases.add(norm_k)
+            if isinstance(dev_conf, dict) and dev_conf.get("name"):
+                norm_name = normalize_text(str(dev_conf["name"]))
+                if norm_name:
+                    aliases.add(norm_name)
+            alias_map[dev_key] = aliases
+
+        for dev_key, cfg_aliases in snap.device_aliases.items():
+            target_set = alias_map.setdefault(dev_key, set())
+            norm_k = normalize_text(dev_key)
+            if norm_k:
+                target_set.add(norm_k)
+            for a in cfg_aliases:
+                na = normalize_text(a)
+                if na:
+                    target_set.add(na)
+
+        return alias_map
+
+    def _match_lighting_targets(
+        self,
+        stripped: str,
+        snap: FastPathCompiledConfig,
+        devices_map: Dict[str, dict],
+    ) -> List[str]:
+        alias_map = self._build_lighting_alias_map(snap, devices_map)
+        matches: List[Tuple[int, str]] = []
+        seen_keys: Set[str] = set()
+
+        for dev_key, aliases in alias_map.items():
+            best_len = 0
+            for alias in aliases:
+                if alias and re.search(rf"\b{re.escape(alias)}\b", stripped):
+                    if len(alias) > best_len:
+                        best_len = len(alias)
+            if best_len > 0 and dev_key not in seen_keys:
+                seen_keys.add(dev_key)
+                matches.append((best_len, dev_key))
+
+        matches.sort(key=lambda item: (-item[0], item[1]))
+        return [dev_key for _, dev_key in matches]
+
+    def _is_autonomous_lighting_command(
+        self,
+        probe: str,
+        snap: FastPathCompiledConfig,
+    ) -> bool:
+        if _AUTONOMOUS_LIGHTING_RE.search(probe):
+            return True
+        devices_map = self.device_manager.get_devices()
+        alias_map = self._build_lighting_alias_map(snap, devices_map)
+        for aliases in alias_map.values():
+            for alias in aliases:
+                if alias and re.search(rf"\b{re.escape(alias)}\b", probe):
+                    return True
+        return False
+
+    def _evaluate_lighting_scenes(
+        self,
+        clean: str,
+        snap: Optional[FastPathCompiledConfig] = None,
+    ) -> Optional[FastPathResult]:
+        if snap is None:
+            snap = self.config_manager.get_snapshot()
         if not clean or _CONVERSATIONAL_GUARD_RE.search(clean):
             return None
         scenes = self.scene_manager.get_scenes()
@@ -1272,11 +1329,20 @@ class FastPathRouter:
                         espera_respuesta=False,
                         action="no_matching_lighting_devices",
                     )
-                voz = LIGHTING_SCENE_VOICE_PHRASES.get(s_key, f"Listo, activando el {s_name.lower()} en la habitación.")
+                voz = snap.scene_voice_phrases.get(
+                    s_key,
+                    f"Listo, activando el {s_name.lower()} en la habitación.",
+                )
                 return FastPathResult(voz=voz, texto_orbe=s_name)
         return None
 
-    def _evaluate_lighting_power(self, clean: str) -> Optional[FastPathResult]:
+    def _evaluate_lighting_power(
+        self,
+        clean: str,
+        snap: Optional[FastPathCompiledConfig] = None,
+    ) -> Optional[FastPathResult]:
+        if snap is None:
+            snap = self.config_manager.get_snapshot()
         if not clean or _CONVERSATIONAL_GUARD_RE.search(clean):
             return None
 
@@ -1296,85 +1362,134 @@ class FastPathRouter:
         if not (is_off or is_on or is_off_plural or is_on_plural):
             return None
 
-        has_monitor = bool(_MONITOR_TARGET_RE.search(stripped))
-        has_cama = bool(_CAMA_TARGET_RE.search(stripped))
+        devices_map = self.device_manager.get_devices()
+        matched_targets = self._match_lighting_targets(stripped, snap, devices_map)
         has_collective = bool(_COLLECTIVE_TARGET_RE.search(stripped))
 
-        # 2.2. Dispositivos individuales primero (evita sombreado por palabra 'luz' en "apaga la luz del monitor")
-        if has_monitor and not has_cama and (is_off or is_on):
-            if not self.device_manager.has_devices():
+        # 2.2. Dispositivo(s) específico(s) resuelto(s) dinámicamente
+        if matched_targets and (is_off or is_on):
+            if not devices_map:
                 return self._build_no_lighting_devices_result()
-            devices_map = self.device_manager.get_devices()
-            if "monitor" not in devices_map:
-                return FastPathResult(
-                    voz="No encontré la luz del monitor en tu archivo de dispositivos.",
-                    texto_orbe="Luz no configurada",
-                    modulo_izquierdo=None,
-                    espera_respuesta=False,
-                    action="lighting_device_missing",
-                )
-            if is_off:
-                send_magic_home_async(devices_map, ["monitor"], CMD_POWER_OFF)
-                return FastPathResult(voz="Listo, apagando la luz del monitor.", texto_orbe="Monitor apagado")
-            send_magic_home_async(devices_map, ["monitor"], CMD_POWER_ON)
-            return FastPathResult(voz="Listo, encendiendo la luz del monitor.", texto_orbe="Monitor encendido")
 
-        if has_cama and not has_monitor and (is_off or is_on):
-            if not self.device_manager.has_devices():
-                return self._build_no_lighting_devices_result()
-            devices_map = self.device_manager.get_devices()
-            if "cama" not in devices_map:
+            if len(matched_targets) == 1:
+                dev_key = matched_targets[0]
+                phrase_cfg = snap.device_phrases.get(dev_key, {})
+                prep_custom = phrase_cfg.get("prep", "")
+                if dev_key not in devices_map:
+                    missing_voz = phrase_cfg.get("missing") or (
+                        f"No encontré la luz {prep_custom} en tu archivo de dispositivos."
+                        if prep_custom
+                        else f"No encontré la luz {dev_key} en tu archivo de dispositivos."
+                    )
+                    return FastPathResult(
+                        voz=missing_voz,
+                        texto_orbe="Luz no configurada",
+                        modulo_izquierdo=None,
+                        espera_respuesta=False,
+                        action="lighting_device_missing",
+                    )
+                dev_name = str(devices_map[dev_key].get("name") or dev_key).strip()
+                label_lower = dev_name.lower()
+                label_title = dev_name[:1].upper() + dev_name[1:] if dev_name else dev_key.capitalize()
+                prep_phrase = prep_custom or f"de {label_lower}"
+                if is_off:
+                    orbe_off = phrase_cfg.get("off") or f"{label_title} apagada"
+                    send_magic_home_async(devices_map, [dev_key], CMD_POWER_OFF)
+                    return FastPathResult(
+                        voz=f"Listo, apagando la luz {prep_phrase}.",
+                        texto_orbe=orbe_off,
+                    )
+                orbe_on = phrase_cfg.get("on") or f"{label_title} encendida"
+                send_magic_home_async(devices_map, [dev_key], CMD_POWER_ON)
                 return FastPathResult(
-                    voz="No encontré la luz de la cama en tu archivo de dispositivos.",
+                    voz=f"Listo, encendiendo la luz {prep_phrase}.",
+                    texto_orbe=orbe_on,
+                )
+
+            valid_keys = [k for k in matched_targets if k in devices_map]
+            if not valid_keys:
+                return FastPathResult(
+                    voz="No encontré esas luces en tu archivo de dispositivos.",
                     texto_orbe="Luz no configurada",
                     modulo_izquierdo=None,
                     espera_respuesta=False,
                     action="lighting_device_missing",
                 )
             if is_off:
-                send_magic_home_async(devices_map, ["cama"], CMD_POWER_OFF)
-                return FastPathResult(voz="Listo, apagando la luz de la cama.", texto_orbe="Cama apagada")
-            send_magic_home_async(devices_map, ["cama"], CMD_POWER_ON)
-            return FastPathResult(voz="Listo, encendiendo la luz de la cama.", texto_orbe="Cama encendida")
+                send_magic_home_async(devices_map, valid_keys, CMD_POWER_OFF)
+                return FastPathResult(voz="Listo, apagando las luces indicadas.", texto_orbe="Luces apagadas")
+            send_magic_home_async(devices_map, valid_keys, CMD_POWER_ON)
+            return FastPathResult(voz="Listo, encendiendo las luces indicadas.", texto_orbe="Luces encendidas")
 
         # 2.3. Órdenes colectivas de iluminación
         if (is_off and has_collective) or is_off_plural:
-            if not self.device_manager.has_devices():
+            if not devices_map:
                 return self._build_no_lighting_devices_result()
-            devices_map = self.device_manager.get_devices()
             send_magic_home_async(devices_map, list(devices_map.keys()), CMD_POWER_OFF)
             return FastPathResult(voz="Listo, apagando todas las luces de la habitación.", texto_orbe="Luces apagadas")
 
         if (is_on and has_collective) or is_on_plural:
-            if not self.device_manager.has_devices():
+            if not devices_map:
                 return self._build_no_lighting_devices_result()
-            devices_map = self.device_manager.get_devices()
             send_magic_home_async(devices_map, list(devices_map.keys()), CMD_POWER_ON)
             return FastPathResult(voz="Listo, encendiendo las luces de la habitación.", texto_orbe="Luces encendidas")
 
         return None
 
-    def _evaluate_lighting(self, clean: str) -> Optional[FastPathResult]:
+    def _evaluate_lighting(
+        self,
+        clean: str,
+        snap: Optional[FastPathCompiledConfig] = None,
+    ) -> Optional[FastPathResult]:
+        if snap is None:
+            snap = self.config_manager.get_snapshot()
         if _CONVERSATIONAL_GUARD_RE.search(clean):
             return None
-        scene_res = self._evaluate_lighting_scenes(clean)
+        scene_res = self._evaluate_lighting_scenes(clean, snap=snap)
         if scene_res:
             return scene_res
-        return self._evaluate_lighting_power(clean)
+        return self._evaluate_lighting_power(clean, snap=snap)
 
-    def _evaluate_app_launch(self, clean: str, require_verb: bool = False) -> Optional[FastPathResult]:
+    def _build_app_launch_result(
+        self,
+        canonical: str,
+        snap: FastPathCompiledConfig,
+    ) -> FastPathResult:
+        voz = snap.voice_phrases.get(canonical, f"Listo, abriendo {canonical} para ti.")
+        cached_path: Optional[str] = None
+        custom_entry = snap.custom_apps.get(canonical)
+        if isinstance(custom_entry, dict):
+            custom_voz = str(custom_entry.get("voice_phrase", "") or "").strip()
+            if custom_voz:
+                voz = custom_voz
+            cached_path = self.audio_cache.resolve_valid_audio_path(custom_entry.get("cached_audio"))
+        return FastPathResult(
+            voz=voz,
+            texto_orbe=f"Abriendo {canonical}",
+            cached_audio_path=cached_path,
+        )
+
+    def _evaluate_app_launch(
+        self,
+        clean: str,
+        require_verb: bool = False,
+        snap: Optional[FastPathCompiledConfig] = None,
+    ) -> Optional[FastPathResult]:
+        if snap is None:
+            snap = self.config_manager.get_snapshot()
         stripped = _strip_edge_fillers(clean)
         if not stripped:
             return None
 
+        homophones = snap.homophones
+
         # 3.1. Coincidencia directa si la frase entera es el nombre o alias de una app
-        if not require_verb and stripped in HOMOPHONES_DICT:
-            canonical = HOMOPHONES_DICT[stripped]
-            target = self.app_indexer.find_target_for_canonical(canonical)
+        if not require_verb and stripped in homophones:
+            canonical = homophones[stripped]
+            target = self.app_indexer.find_target_for_canonical(canonical, config_snapshot=snap)
             if target:
                 self.app_indexer.launch_app(target)
-                voz = APP_VOICE_PHRASES.get(canonical, f"Listo, abriendo {canonical} para ti.")
-                return FastPathResult(voz=voz, texto_orbe=f"Abriendo {canonical}")
+                return self._build_app_launch_result(canonical, snap)
 
         # 3.2. Patrón verbal flexible de lanzamiento
         m = _APP_LAUNCH_RE.match(stripped)
@@ -1391,31 +1506,29 @@ class FastPathRouter:
             return None
 
         # Capa 1: Diccionario canónico de homófonos y alias STT
-        if app_query in HOMOPHONES_DICT:
-            canonical = HOMOPHONES_DICT[app_query]
-            target = self.app_indexer.find_target_for_canonical(canonical)
+        if app_query in homophones:
+            canonical = homophones[app_query]
+            target = self.app_indexer.find_target_for_canonical(canonical, config_snapshot=snap)
             if target:
                 self.app_indexer.launch_app(target)
-                voz = APP_VOICE_PHRASES.get(canonical, f"Listo, abriendo {canonical} para ti.")
-                return FastPathResult(voz=voz, texto_orbe=f"Abriendo {canonical}")
+                return self._build_app_launch_result(canonical, snap)
 
         # Capa 2: Búsqueda difusa ligera (difflib >= 0.82)
         # 2a. Comparar contra homófonos canónicos conocidos
         best_homophone: Optional[str] = None
         best_homophone_ratio: float = 0.0
-        for h_key in HOMOPHONES_DICT.keys():
+        for h_key in homophones.keys():
             ratio = difflib.SequenceMatcher(None, app_query, h_key).ratio()
             if ratio > best_homophone_ratio:
                 best_homophone_ratio = ratio
                 best_homophone = h_key
 
         if best_homophone_ratio >= 0.82 and best_homophone:
-            canonical = HOMOPHONES_DICT[best_homophone]
-            target = self.app_indexer.find_target_for_canonical(canonical)
+            canonical = homophones[best_homophone]
+            target = self.app_indexer.find_target_for_canonical(canonical, config_snapshot=snap)
             if target:
                 self.app_indexer.launch_app(target)
-                voz = APP_VOICE_PHRASES.get(canonical, f"Listo, abriendo {canonical} para ti.")
-                return FastPathResult(voz=voz, texto_orbe=f"Abriendo {canonical}")
+                return self._build_app_launch_result(canonical, snap)
 
         # 2b. Comparar contra accesos directos indexados del Menú Inicio
         shortcuts = self.app_indexer.get_shortcuts()
@@ -1432,24 +1545,32 @@ class FastPathRouter:
             target_path = shortcuts[best_match_name]
             self.app_indexer.launch_app(target_path)
             display_title = os.path.splitext(os.path.basename(target_path))[0]
-            voz = APP_VOICE_PHRASES.get(display_title, f"Listo, abriendo {display_title} para ti.")
+            voz = snap.voice_phrases.get(display_title, f"Listo, abriendo {display_title} para ti.")
             return FastPathResult(voz=voz, texto_orbe=f"Abriendo {display_title}")
 
         # Capa 3: Fallback transparente a Deep Brain si ratio < 0.82
         return None
 
-    def _evaluate_truncated_command(self, clean: str) -> Optional[FastPathResult]:
-        """Detecta determinísticamente (< 0.5 ms CPU) las 4 familias de órdenes mecánicas truncadas."""
+    def _evaluate_truncated_command(
+        self,
+        clean: str,
+        snap: Optional[FastPathCompiledConfig] = None,
+    ) -> Optional[FastPathResult]:
+        """Detecta determinísticamente (< 0.5 ms CPU) las familias de órdenes mecánicas truncadas."""
         if not clean or "silencio" in clean:
             return None
+        if snap is None:
+            snap = self.config_manager.get_snapshot()
 
         core_phrase = _strip_edge_fillers(clean)
         if not core_phrase:
             return None
 
         suffix = self._get_name_suffix()
+        apps_enabled = snap.enabled_modules.get("apps", True)
+        lighting_enabled = snap.enabled_modules.get("lighting", True)
 
-        if _TRUNCATED_APP_RE.match(core_phrase):
+        if apps_enabled and _TRUNCATED_APP_RE.match(core_phrase):
             return FastPathResult(
                 voz=f"¿Qué aplicación quieres que abra{suffix}?",
                 texto_orbe="¿Qué app abro?",
@@ -1458,7 +1579,7 @@ class FastPathRouter:
                 action="clarify_app",
             )
 
-        if _TRUNCATED_SCENE_RE.match(core_phrase):
+        if lighting_enabled and _TRUNCATED_SCENE_RE.match(core_phrase):
             return FastPathResult(
                 voz=f"¿Qué modo de luz quieres poner{suffix}?",
                 texto_orbe="¿Qué modo pongo?",
@@ -1467,7 +1588,7 @@ class FastPathRouter:
                 action="clarify_scene",
             )
 
-        if _TRUNCATED_POWER_ON_RE.match(core_phrase):
+        if lighting_enabled and _TRUNCATED_POWER_ON_RE.match(core_phrase):
             return FastPathResult(
                 voz=f"¿Qué luz quieres que encienda{suffix}?",
                 texto_orbe="¿Qué enciendo?",
@@ -1476,7 +1597,7 @@ class FastPathRouter:
                 action="clarify_power_on",
             )
 
-        if _TRUNCATED_POWER_OFF_RE.match(core_phrase):
+        if lighting_enabled and _TRUNCATED_POWER_OFF_RE.match(core_phrase):
             return FastPathResult(
                 voz=f"¿Qué quieres que apague{suffix}?",
                 texto_orbe="¿Qué apago?",
@@ -1485,7 +1606,7 @@ class FastPathRouter:
                 action="clarify_power_off",
             )
 
-        if _TRUNCATED_AMBIGUOUS_PON_RE.match(core_phrase):
+        if (apps_enabled or lighting_enabled) and _TRUNCATED_AMBIGUOUS_PON_RE.match(core_phrase):
             return FastPathResult(
                 voz=f"¿Qué modo o aplicación quieres que ponga{suffix}?",
                 texto_orbe="¿Qué modo o app?",
@@ -1551,7 +1672,13 @@ class FastPathRouter:
             return True
         return False
 
-    def _resolve_scene_from_reply(self, target_clean: str) -> Optional[FastPathResult]:
+    def _resolve_scene_from_reply(
+        self,
+        target_clean: str,
+        snap: Optional[FastPathCompiledConfig] = None,
+    ) -> Optional[FastPathResult]:
+        if snap is None:
+            snap = self.config_manager.get_snapshot()
         probes: List[str] = []
         if target_clean.startswith("el modo "):
             probes.append(f"pon {target_clean}")
@@ -1566,7 +1693,7 @@ class FastPathRouter:
         probes.append(target_clean)
 
         for probe in probes:
-            res = self._evaluate_lighting_scenes(probe)
+            res = self._evaluate_lighting_scenes(probe, snap=snap)
             if res:
                 return res
         return None
@@ -1581,6 +1708,8 @@ class FastPathRouter:
         la jerarquía: Cancelación -> Orden autónoma/Cambio de tema -> Guarda anti-bucle ->
         Evaluación acotada al dominio -> Escalado contextual a Deep Brain.
         """
+        self.config_manager.reload_if_changed()
+        snap = self.config_manager.get_snapshot()
         clean_reply = normalize_text(reply_text)
 
         # Paso 1: Cancelación verbal explícita
@@ -1590,31 +1719,36 @@ class FastPathRouter:
         # Paso 2: Orden autónoma completa o cambio de tema conversacional
         candidate = _strip_leading_discourse_prefix(clean_reply)
         if candidate:
-            # 2a. Fast-Path autónomo con verbo o consulta explícita (incluye envoltorios corteses "quiero abrir...", "puedes...")
             autonomous_probes: List[str] = [candidate]
             modal_stripped = _strip_autonomous_modal_prefix(candidate)
             if modal_stripped and modal_stripped != candidate:
                 autonomous_probes.append(modal_stripped)
 
             for probe in autonomous_probes:
+                if snap.enabled_modules.get("routines", True):
+                    routine_res = self._evaluate_routines(probe, snap)
+                    if routine_res:
+                        return routine_res, None
+
                 shutdown_res = self._evaluate_shutdown(probe)
                 if shutdown_res:
                     return shutdown_res, None
 
-                quick_res = self._evaluate_quick_queries(probe)
+                quick_res = self._evaluate_quick_queries(probe, snap=snap)
                 if quick_res:
                     return quick_res, None
 
-                if _AUTONOMOUS_LIGHTING_RE.search(probe):
-                    light_res = self._evaluate_lighting(probe)
+                if snap.enabled_modules.get("lighting", True) and self._is_autonomous_lighting_command(probe, snap):
+                    light_res = self._evaluate_lighting(probe, snap=snap)
                     if light_res:
                         return light_res, None
 
-                app_res = self._evaluate_app_launch(probe, require_verb=True)
-                if app_res:
-                    return app_res, None
+                if snap.enabled_modules.get("apps", True):
+                    app_res = self._evaluate_app_launch(probe, require_verb=True, snap=snap)
+                    if app_res:
+                        return app_res, None
 
-            # 2b. Cambio de tema conversacional hacia Deep Brain (sin prefijo anterior)
+            # 2b. Cambio de tema conversacional hacia Deep Brain
             if self._is_independent_topic_change(candidate, reply_text):
                 return None, reply_text.strip()
 
@@ -1628,9 +1762,9 @@ class FastPathRouter:
             return self._build_aborted_clarification_result(), None
 
         if (
-            self._evaluate_truncated_command(clean_reply) is not None
-            or (candidate and self._evaluate_truncated_command(candidate) is not None)
-            or self._evaluate_truncated_command(target_for_check) is not None
+            self._evaluate_truncated_command(clean_reply, snap=snap) is not None
+            or (candidate and self._evaluate_truncated_command(candidate, snap=snap) is not None)
+            or self._evaluate_truncated_command(target_for_check, snap=snap) is not None
         ):
             return self._build_aborted_clarification_result(), None
 
@@ -1639,15 +1773,17 @@ class FastPathRouter:
         raw_target = _strip_discourse_and_courtesies_preserve_case(reply_text) or target_clean
 
         if pending_intent == "clarify_app":
-            res = self._evaluate_app_launch(f"abre {target_clean}", require_verb=False)
-            if res:
-                return res, None
+            if snap.enabled_modules.get("apps", True):
+                res = self._evaluate_app_launch(f"abre {target_clean}", require_verb=False, snap=snap)
+                if res:
+                    return res, None
             return None, f"abre {raw_target}"
 
         if pending_intent == "clarify_scene":
-            res = self._resolve_scene_from_reply(target_clean)
-            if res:
-                return res, None
+            if snap.enabled_modules.get("lighting", True):
+                res = self._resolve_scene_from_reply(target_clean, snap=snap)
+                if res:
+                    return res, None
             raw_lower = raw_target.lower()
             if raw_lower.startswith("el modo "):
                 return None, f"pon {raw_target}"
@@ -1656,15 +1792,16 @@ class FastPathRouter:
             return None, f"pon el modo {raw_target}"
 
         if pending_intent == "clarify_power_on":
-            if target_clean in _COLLECTIVE_LIGHT_REPLIES:
-                if not self.device_manager.has_devices():
-                    return self._build_no_lighting_devices_result(), None
-                devices_map = self.device_manager.get_devices()
-                send_magic_home_async(devices_map, list(devices_map.keys()), CMD_POWER_ON)
-                return FastPathResult(voz="Listo, encendiendo las luces de la habitación.", texto_orbe="Luces encendidas"), None
-            res = self._evaluate_lighting_power(f"enciende {target_clean}")
-            if res:
-                return res, None
+            if snap.enabled_modules.get("lighting", True):
+                if target_clean in _COLLECTIVE_LIGHT_REPLIES:
+                    if not self.device_manager.has_devices():
+                        return self._build_no_lighting_devices_result(), None
+                    devices_map = self.device_manager.get_devices()
+                    send_magic_home_async(devices_map, list(devices_map.keys()), CMD_POWER_ON)
+                    return FastPathResult(voz="Listo, encendiendo las luces de la habitación.", texto_orbe="Luces encendidas"), None
+                res = self._evaluate_lighting_power(f"enciende {target_clean}", snap=snap)
+                if res:
+                    return res, None
             return None, f"enciende {raw_target}"
 
         if pending_intent == "clarify_power_off":
@@ -1672,23 +1809,25 @@ class FastPathRouter:
                 shutdown_res = self._evaluate_shutdown("apaga la computadora")
                 if shutdown_res:
                     return shutdown_res, None
-            if target_clean in _COLLECTIVE_LIGHT_REPLIES:
-                if not self.device_manager.has_devices():
-                    return self._build_no_lighting_devices_result(), None
-                devices_map = self.device_manager.get_devices()
-                send_magic_home_async(devices_map, list(devices_map.keys()), CMD_POWER_OFF)
-                return FastPathResult(voz="Listo, apagando todas las luces de la habitación.", texto_orbe="Luces apagadas"), None
-            res = self._evaluate_lighting_power(f"apaga {target_clean}")
-            if res:
-                return res, None
+            if snap.enabled_modules.get("lighting", True):
+                if target_clean in _COLLECTIVE_LIGHT_REPLIES:
+                    if not self.device_manager.has_devices():
+                        return self._build_no_lighting_devices_result(), None
+                    devices_map = self.device_manager.get_devices()
+                    send_magic_home_async(devices_map, list(devices_map.keys()), CMD_POWER_OFF)
+                    return FastPathResult(voz="Listo, apagando todas las luces de la habitación.", texto_orbe="Luces apagadas"), None
+                res = self._evaluate_lighting_power(f"apaga {target_clean}", snap=snap)
+                if res:
+                    return res, None
             return None, f"apaga {raw_target}"
 
         if pending_intent == "clarify_ambiguous_pon":
-            scene_res = self._resolve_scene_from_reply(target_clean)
-            if scene_res:
-                return scene_res, None
-            if not target_clean.startswith(("modo ", "el modo ")):
-                app_res = self._evaluate_app_launch(f"abre {target_clean}", require_verb=False)
+            if snap.enabled_modules.get("lighting", True):
+                scene_res = self._resolve_scene_from_reply(target_clean, snap=snap)
+                if scene_res:
+                    return scene_res, None
+            if snap.enabled_modules.get("apps", True) and not target_clean.startswith(("modo ", "el modo ")):
+                app_res = self._evaluate_app_launch(f"abre {target_clean}", require_verb=False, snap=snap)
                 if app_res:
                     return app_res, None
             return None, f"pon {raw_target}"

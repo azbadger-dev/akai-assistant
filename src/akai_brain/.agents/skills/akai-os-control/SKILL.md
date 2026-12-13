@@ -8,7 +8,7 @@ description: Localización y ejecución desacoplada de aplicaciones oficiales y 
 Esta habilidad permite abrir programas instalados, abrir cualquier archivo/documento/carpeta en su aplicación predeterminada de Windows y consultar métricas de recursos locales (RAM, disco, batería).
 
 ## 1. Lanzamiento de Aplicaciones y Apertura de Archivos/Documentos
-Para abrir un programa por su nombre común (ej. "Abre Steam", "Inicia Spotify", "Abre la calculadora") O para abrir cualquier archivo, documento, PDF o carpeta (ej. "Abre el reporte.pdf", "Abre la guía PAA", "Abre D:\Documents"):
+Para abrir un programa por su nombre común (ej. "Abre Steam", "Inicia Spotify", "Abre la calculadora") O para abrir cualquier archivo, documento, PDF o carpeta (ej. "Abre el reporte.pdf", "Abre la guía PAA", "Abre %USERPROFILE%\Documents"):
 Ejecuta:
 ```powershell
 ..\..\.venv\Scripts\python.exe .agents\skills\akai-os-control\scripts\launch_app.py "<nombre_app_o_archivo_o_ruta>"

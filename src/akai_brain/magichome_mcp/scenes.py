@@ -35,11 +35,12 @@ class ScenesManager:
         self.reload_scenes()
 
     def reload_scenes(self) -> bool:
-        """Carga las escenas desde el archivo JSON con respaldo seguro."""
+        """Carga las escenas desde lighting_scenes.json sin fallbacks personales hardcodeados."""
         resolved = os.path.abspath(self.file_path)
         if not os.path.exists(resolved):
-            logger.warning("Archivo de escenas no encontrado en %s, usando escenas predeterminadas", resolved)
-            self._load_fallback_scenes()
+            logger.warning("Archivo de escenas no encontrado en %s; catálogo vacío.", resolved)
+            self.default_scene = "modo_normal"
+            self.scenes = {}
             return False
 
         try:
@@ -47,50 +48,15 @@ class ScenesManager:
                 data: ScenesDatabase = json.load(f)
 
             self.default_scene = data.get("default_scene", "modo_normal")
-            self.scenes = data.get("scenes", {})
+            raw_scenes = data.get("scenes", {})
+            self.scenes = raw_scenes if isinstance(raw_scenes, dict) else {}
             logger.info("Cargadas %d escenas desde %s", len(self.scenes), resolved)
             return True
         except Exception as e:
             logger.error("Error al cargar escenas desde %s: %s", resolved, e)
-            self._load_fallback_scenes()
+            self.default_scene = "modo_normal"
+            self.scenes = {}
             return False
-
-    def _load_fallback_scenes(self) -> None:
-        self.default_scene = "modo_normal"
-        self.scenes = {
-            "modo_normal": {
-                "name": "Modo normal",
-                "description": "Modo predeterminado: Monitor en rojo y cama en salmón suave",
-                "actions": {
-                    "cama": {"power": True, "mode": "colour", "brightness": 100, "rgb": [255, 150, 150], "color_hex": "#FF9696"},
-                    "monitor": {"power": True, "mode": "colour", "brightness": 100, "rgb": [255, 0, 0], "color_hex": "#FF0000"},
-                },
-            },
-            "modo_akai": {
-                "name": "Modo Akai",
-                "description": "Ambiente inmersivo con ambas luces en rojo carmesí distintivo de Akai (#D60B0B)",
-                "actions": {
-                    "monitor": {"power": True, "mode": "colour", "brightness": 100, "rgb": [214, 11, 11], "color_hex": "#D60B0B"},
-                    "cama": {"power": True, "mode": "colour", "brightness": 100, "rgb": [214, 11, 11], "color_hex": "#D60B0B"},
-                },
-            },
-            "modo_calido": {
-                "name": "Modo cálido",
-                "description": "Luz cálida relajante activando diodos de blanco nativos (Monitor 15%, Cama 30%)",
-                "actions": {
-                    "monitor": {"power": True, "mode": "white", "brightness": 15, "temperature": 0},
-                    "cama": {"power": True, "mode": "white", "brightness": 30, "temperature": 0},
-                },
-            },
-            "modo_2022": {
-                "name": "Modo 2022",
-                "description": "Contraste temático con monitor en azul puro y cama en rojo vibrante",
-                "actions": {
-                    "monitor": {"power": True, "mode": "colour", "brightness": 100, "rgb": [0, 0, 255], "color_hex": "#0000FF"},
-                    "cama": {"power": True, "mode": "colour", "brightness": 100, "rgb": [255, 0, 0], "color_hex": "#FF0000"},
-                },
-            },
-        }
 
     def find_scene_key(self, query: str) -> Optional[str]:
         """Localiza la clave de una escena por coincidencia exacta o normalizada."""

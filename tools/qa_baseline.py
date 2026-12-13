@@ -57,6 +57,20 @@ DYNAMIC_GIT_EXCLUSIONS: Tuple[str, ...] = (
     "src/akai_brain/long_term_memory.json.bak",
     "src/akai_brain/lighting_devices.json",
     "src/akai_brain/lighting_scenes.json",
+    "src/akai_brain/fast_path_config.json",
+    "src/akai_brain/fast_path_config.json.bak",
+    "assets/cached_fastpath",
+)
+
+CA01_PERSONAL_REGEXES: Tuple[Tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"d:\\proyectos", re.I), "ruta personal D:\\Proyectos"),
+    (re.compile(r"d:\\documents", re.I), "ruta personal D:\\Documents"),
+    (re.compile(r"samsung\s+notes|samsungnotes", re.I), "app personal Samsung Notes"),
+    (re.compile(r"epic\s+games", re.I), "app personal Epic Games"),
+    (re.compile(r"\bgit\s+bash\b", re.I), "app personal Git Bash"),
+    (re.compile(r"\bwarp\b", re.I), "app personal Warp"),
+    (re.compile(r"rtx\s*2060", re.I), "GPU personal hardcodeada"),
+    (re.compile(r"\b(?:_MONITOR_TARGET_RE|_CAMA_TARGET_RE|DEFAULT_BASE_SCENES|_load_fallback_scenes)\b"), "símbolo legado hardcodeado"),
 )
 
 
@@ -170,6 +184,61 @@ def check_static() -> Dict[str, Any]:
     if not app_id_ok:
         leaks.append("src/backend/core.py: AppUserModelID 'azbadger.akai.assistant.v1' ausente")
 
+    # Spec 032 (CA-01): Escaneo anti-datos-personales en router, cerebro, MCP, skills y blueprint fast_path
+    ca01_patterns = [
+        "src/backend/fast_path_router.py",
+        "src/backend/fastpath_config.py",
+        "src/backend/routine_executor.py",
+        "src/backend/fastpath_audio_cache.py",
+        "src/akai_brain/AGENTS.md",
+        "src/akai_brain/magichome_mcp/*.py",
+        "src/akai_brain/.agents/skills/*/*.md",
+        "src/akai_brain/.agents/skills/*/scripts/*.py",
+        "blueprints/fast_path_config.blueprint.json",
+    ]
+    for pattern in ca01_patterns:
+        for match in sorted(glob.glob(str(REPO_ROOT / pattern))):
+            p = Path(match)
+            if not p.is_file():
+                continue
+            try:
+                content = p.read_text(encoding="utf-8", errors="replace")
+            except Exception:
+                continue
+            rel_str = str(p.relative_to(REPO_ROOT))
+            for rx, label in CA01_PERSONAL_REGEXES:
+                if rx.search(content):
+                    leaks.append(f"{rel_str}: dato personal/hardcodeado CA-01 ({label})")
+
+    # Validar estructura neutra de blueprints/fast_path_config.blueprint.json
+    fp_bp = REPO_ROOT / "blueprints" / "fast_path_config.blueprint.json"
+    if not fp_bp.is_file():
+        leaks.append("blueprints/fast_path_config.blueprint.json: archivo faltante")
+    else:
+        try:
+            bp_data = json.loads(fp_bp.read_text(encoding="utf-8"))
+            req_mods = ("apps", "datetime", "weather", "telemetry", "lighting", "routines")
+            if not isinstance(bp_data, dict) or bp_data.get("version") != 1:
+                leaks.append("blueprints/fast_path_config.blueprint.json: 'version' debe ser 1")
+            em = bp_data.get("enabled_modules") if isinstance(bp_data, dict) else None
+            if not isinstance(em, dict) or not all(isinstance(em.get(m), bool) for m in req_mods):
+                leaks.append("blueprints/fast_path_config.blueprint.json: 'enabled_modules' incompleto")
+            apps_sec = bp_data.get("apps") if isinstance(bp_data, dict) else None
+            if not isinstance(apps_sec, dict) or apps_sec.get("custom_apps") != {}:
+                leaks.append("blueprints/fast_path_config.blueprint.json: 'apps.custom_apps' debe ser {}")
+            light_sec = bp_data.get("lighting") if isinstance(bp_data, dict) else None
+            if (
+                not isinstance(light_sec, dict)
+                or light_sec.get("device_aliases") != {}
+                or light_sec.get("scene_voice_phrases") != {}
+                or light_sec.get("device_phrases", {}) != {}
+            ):
+                leaks.append("blueprints/fast_path_config.blueprint.json: 'lighting' debe ser neutro vacío")
+            if not isinstance(bp_data, dict) or bp_data.get("routines") != {}:
+                leaks.append("blueprints/fast_path_config.blueprint.json: 'routines' debe ser {}")
+        except Exception as exc:
+            leaks.append(f"blueprints/fast_path_config.blueprint.json: JSON inválido ({exc})")
+
     return {
         "name": "static",
         "passed": len(leaks) == 0,
@@ -189,6 +258,10 @@ def check_git(strict_tray: bool = False, strict_reqs: bool = False) -> Dict[str,
         issues.append(f"git ls-files error: {err}")
     elif out:
         issues.append(f"Archivos dinamicos aun rastreados en Git: {out.splitlines()}")
+
+    rc_bak, out_bak, _ = _run_cmd(["git", "ls-files", "--", "*.bak", "assets/cached_fastpath/*"])
+    if rc_bak == 0 and out_bak:
+        issues.append(f"Respaldos o caché MP3 rastreados en Git: {out_bak.splitlines()}")
 
     if (REPO_ROOT / "scratch").exists():
         issues.append("Carpeta temporal scratch/ existe en el repositorio")

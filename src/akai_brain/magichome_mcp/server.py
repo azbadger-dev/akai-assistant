@@ -37,7 +37,7 @@ def light_set_power(device: str, power: bool) -> Dict[str, Any]:
     Enciende o apaga uno o todos los dispositivos de iluminación física.
 
     Args:
-        device: 'monitor', 'cama' o 'all' (para ambas luces a la vez).
+        device: Clave exacta del dispositivo registrado en lighting_devices.json o 'all' (para todas las luces a la vez).
         power: True para encender, False para apagar.
     """
     logger.info("light_set_power invocado: device=%s, power=%s", device, power)
@@ -50,7 +50,7 @@ def light_set_brightness(device: str, brightness: int) -> Dict[str, Any]:
     Ajusta el nivel de brillo de una luz individual o de todas colectivamente.
 
     Args:
-        device: 'monitor', 'cama' o 'all'.
+        device: Clave exacta del dispositivo registrado en lighting_devices.json o 'all'.
         brightness: Porcentaje entero de 0 a 100.
     """
     logger.info("light_set_brightness invocado: device=%s, brightness=%d", device, brightness)
@@ -68,7 +68,7 @@ def light_set_color(
     Ajusta el color cromático de uno o todos los focos mediante código hexadecimal o tupla RGB.
 
     Args:
-        device: 'monitor', 'cama' o 'all'.
+        device: Clave exacta del dispositivo registrado en lighting_devices.json o 'all'.
         color_hex: Color en formato '#RRGGBB' o 'RRGGBB' (ej. '#FF0000' para rojo).
         rgb: Lista de tres enteros [R, G, B] con valores de 0 a 255.
         brightness: Nivel de brillo porcentual opcional (0 a 100).
@@ -84,7 +84,7 @@ def light_set_warm_white(device: str, brightness: int = 100) -> Dict[str, Any]:
     apagando los emisores de color RGB para un descanso visual puro.
 
     Args:
-        device: 'monitor', 'cama' o 'all'.
+        device: Clave exacta del dispositivo registrado en lighting_devices.json o 'all'.
         brightness: Porcentaje de brillo de blanco cálido (0 a 100).
     """
     logger.info("light_set_warm_white invocado: device=%s, brightness=%d", device, brightness)
@@ -118,7 +118,7 @@ def light_save_scene(
         scene_key: Identificador único de la escena (ej. 'modo_lectura').
         name: Nombre legible de la escena (ej. 'Modo lectura').
         description: Breve explicación del ambiente.
-        actions: Diccionario mapeando dispositivos a estados {'monitor': {...}, 'cama': {...}}.
+        actions: Diccionario mapeando claves de lighting_devices.json a estados {'<device_key>': {...}}.
     """
     logger.info("light_save_scene invocado: key=%s, name=%s", scene_key, name)
     return scenes_manager.save_scene(scene_key, name, description, actions)
@@ -139,7 +139,7 @@ def light_get_status(device: str = "all") -> Dict[str, Any]:
     Consulta el estado de conexión, encendido, color y brillo actual de los dispositivos físicos.
 
     Args:
-        device: 'monitor', 'cama' o 'all'.
+        device: Clave exacta del dispositivo registrado en lighting_devices.json o 'all'.
     """
     return controller.get_status(device)
 

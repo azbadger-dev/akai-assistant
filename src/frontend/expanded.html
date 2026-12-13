@@ -60,10 +60,11 @@
 
       <!-- Barra de herramientas exclusiva de Modo Consola -->
       <div id="console-toolbar" role="toolbar" aria-label="Herramientas de consola en vivo">
-        <div class="segmented-group console-filter-group" role="group" aria-label="Filtrar registros y cuota">
+        <div class="segmented-group console-filter-group" role="group" aria-label="Filtrar registros, cuota y rutinas">
           <button id="btn-filter-all" class="segmented-btn is-active" type="button" aria-pressed="true" title="Mostrar todos los registros">Todos</button>
           <button id="btn-filter-warn" class="segmented-btn" type="button" aria-pressed="false" title="Mostrar solo advertencias y errores" aria-label="Avisos y errores">Avisos</button>
           <button id="btn-filter-tokens" class="segmented-btn" type="button" aria-pressed="false" title="Ver cuota y uso de tokens de Gemini Models" aria-label="Uso de tokens y cuota">Tokens</button>
+          <button id="btn-filter-routines" class="segmented-btn" type="button" aria-pressed="false" title="Ver y gestionar rutinas locales Fast-Path (0 tokens)" aria-label="Rutinas Fast-Path">Rutinas</button>
         </div>
 
         <button id="btn-console-copy" class="toolbar-btn" type="button" title="Copiar registros visibles al portapapeles">
@@ -196,6 +197,38 @@
           <footer class="tokens-stage-footer">
             <span id="tokens-last-updated">Última lectura: pendiente</span>
             <span id="tokens-cost-note">0 tokens consumidos</span>
+          </footer>
+        </div>
+
+        <!-- Vista Nativa de Rutinas Fast-Path (Spec 032) -->
+        <div id="console-routines-view" class="custom-scroll" aria-label="Rutinas locales Fast-Path" hidden>
+          <div class="routines-header">
+            <div class="routines-heading-block">
+              <h2 class="routines-title">Rutinas Fast-Path</h2>
+              <p id="routines-subtitle" class="routines-subtitle">Automatizaciones locales en 0 tokens</p>
+            </div>
+            <div class="routines-header-actions">
+              <span id="routines-module-pill" class="routines-module-pill is-enabled">Módulo activo</span>
+              <button id="btn-routines-enable-all" class="toolbar-btn routines-bulk-btn" type="button" title="Habilitar todas las rutinas">Activar todas</button>
+              <button id="btn-routines-disable-all" class="toolbar-btn routines-bulk-btn" type="button" title="Pausar todas las rutinas">Pausar todas</button>
+            </div>
+          </div>
+
+          <div id="routines-paused-banner" class="routines-paused-banner" role="status" hidden>
+            <span class="routines-paused-text">El interruptor global de Rutinas en Fast-Path está desactivado; no captará disparadores por voz.</span>
+            <button id="btn-routines-enable-module" class="toolbar-btn routines-enable-module-btn" type="button">Activar módulo</button>
+          </div>
+
+          <div id="routines-empty-state" class="routines-empty-state" hidden>
+            <p class="routines-empty-title">No hay rutinas registradas todavía</p>
+            <p class="routines-empty-hint">Pídelo por voz cuando quieras, por ejemplo: «Oye Akai, crea una rutina llamada entorno de trabajo que abra VS Code y Chrome».</p>
+          </div>
+
+          <div id="routines-list" class="routines-list" role="list"></div>
+
+          <footer class="routines-footer">
+            <span id="routines-footer-summary">0 activas de 0 registradas</span>
+            <span>Ejecución local · 0 tokens</span>
           </footer>
         </div>
 

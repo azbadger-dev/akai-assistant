@@ -303,6 +303,90 @@ class TestFastPathRouterOffline(unittest.TestCase):
         self.assertEqual(abort_res.action, "clarification_aborted")
         self.assertIsNone(abort_escal)
 
+    def test_module_toggles_disable_individual_domains(self) -> None:
+        # Deshabilitar datetime -> hora y fecha retornan None
+        self.router.config_manager.toggle_module("datetime", False)
+        self.assertIsNone(self.router.evaluate_and_execute("qué hora es"))
+        self.assertIsNone(self.router.evaluate_and_execute("qué día es hoy"))
+
+        # Deshabilitar weather -> clima retorna None
+        self.router.config_manager.toggle_module("weather", False)
+        self.assertIsNone(self.router.evaluate_and_execute("cómo está el clima"))
+
+        # Deshabilitar telemetry -> telemetría retorna None
+        self.router.config_manager.toggle_module("telemetry", False)
+        self.assertIsNone(self.router.evaluate_and_execute("telemetría"))
+
+        # Deshabilitar lighting -> luces y aclaraciones de luces retornan None
+        self.router.config_manager.toggle_module("lighting", False)
+        self.assertIsNone(self.router.evaluate_and_execute("apaga las luces"))
+        self.assertIsNone(self.router.evaluate_and_execute("enciende"))
+
+        # Deshabilitar apps -> apps y aclaraciones de app retornan None
+        self.router.config_manager.toggle_module("apps", False)
+        self.assertIsNone(self.router.evaluate_and_execute("abre espotifai"))
+        self.assertIsNone(self.router.evaluate_and_execute("abre"))
+
+    def test_dynamic_lighting_device_and_empty_devices_neutral_response(self) -> None:
+        # (a) Sin device_phrases -> fallback neutro portable
+        devices_path = os.path.join(self.tmp_root, "src", "akai_brain", "lighting_devices.json")
+        with open(devices_path, "w", encoding="utf-8") as f:
+            json.dump({"devices": {"escritorio": {"name": "Escritorio", "ip": "127.0.0.77", "port": 5577}}}, f)
+
+        fp_path = os.path.join(self.tmp_root, "src", "akai_brain", "fast_path_config.json")
+        with open(os.path.join(_REPO_ROOT, "blueprints", "fast_path_config.blueprint.json"), "r", encoding="utf-8") as f:
+            bp = json.load(f)
+        bp["lighting"]["device_aliases"] = {"escritorio": ["escritorio", "led"]}
+        with open(fp_path, "w", encoding="utf-8") as f:
+            json.dump(bp, f, indent=2)
+
+        with patch.object(fast_path_router, "send_raw_magic_home_packet", return_value=True):
+            res = self.router.evaluate_and_execute("apaga el led")
+            self.assertIsNotNone(res)
+            assert res is not None
+            self.assertEqual(res.voz, "Listo, apagando la luz de escritorio.")
+            self.assertEqual(res.texto_orbe, "Escritorio apagada")
+
+        # (b) Con device_phrases configurado -> fraseo exacto personalizado
+        with open(devices_path, "w", encoding="utf-8") as f:
+            json.dump({"devices": {"monitor": {"name": "Monitor", "ip": "127.0.0.78", "port": 5577}}}, f)
+        bp["lighting"]["device_aliases"] = {"monitor": ["monitor", "barra"]}
+        bp["lighting"]["device_phrases"] = {
+            "monitor": {
+                "display_phrase": "del monitor",
+                "on": "Monitor encendido",
+                "off": "Monitor apagado",
+            }
+        }
+        with open(fp_path, "w", encoding="utf-8") as f:
+            json.dump(bp, f, indent=2)
+
+        with patch.object(fast_path_router, "send_raw_magic_home_packet", return_value=True):
+            res_off = self.router.evaluate_and_execute("apaga la barra")
+            self.assertIsNotNone(res_off)
+            assert res_off is not None
+            self.assertEqual(res_off.voz, "Listo, apagando la luz del monitor.")
+            self.assertEqual(res_off.texto_orbe, "Monitor apagado")
+
+            res_on = self.router.evaluate_and_execute("enciende el monitor")
+            self.assertIsNotNone(res_on)
+            assert res_on is not None
+            self.assertEqual(res_on.voz, "Listo, encendiendo la luz del monitor.")
+            self.assertEqual(res_on.texto_orbe, "Monitor encendido")
+
+        # Sin dispositivos configurados -> respuesta neutra
+        with open(devices_path, "w", encoding="utf-8") as f:
+            json.dump({"devices": {}}, f)
+        res_empty = self.router.evaluate_and_execute("apaga las luces")
+        self.assertIsNotNone(res_empty)
+        assert res_empty is not None
+        self.assertEqual(res_empty.action, "no_lighting_devices")
+
+    def test_dynamic_gpu_telemetry_without_hardcoded_model(self) -> None:
+        with patch.object(fast_path_router, "_fetch_gpu_telemetry", return_value=(None, None)):
+            res_no_gpu = fast_path_router.get_pc_telemetry_fast()
+            self.assertNotIn("2060", res_no_gpu.voz)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -39,6 +39,19 @@
   let mediaLockApp = '';
   let mediaLockToggleInFlight = false;
   let lastMediaLockClickAt = 0;
+  let fastPathEnabledModules = {
+    apps: true,
+    datetime: true,
+    weather: true,
+    telemetry: true,
+    lighting: true,
+    routines: true
+  };
+  let fastPathRoutinesTotal = 0;
+  let fastPathRoutinesActive = 0;
+  let fastPathRoutineNames = [];
+  let fastPathToggleInFlight = false;
+  let lastFastPathClickAt = 0;
   let currentSettingsPage = 0;
   let lastSettingsWheelAt = 0;
   let activeBackendEpoch = 0;
@@ -139,6 +152,100 @@
       }
     }
     renderAutoPauseRowUI();
+  }
+
+  const FASTPATH_MODULE_LABELS = {
+    apps: 'Aplicaciones',
+    datetime: 'Fecha y hora',
+    weather: 'Clima local',
+    telemetry: 'Telemetría PC',
+    lighting: 'Iluminación',
+    routines: 'Rutinas'
+  };
+
+  function renderFastPathUI() {
+    const switches = document.querySelectorAll('.fastpath-module-switch');
+    switches.forEach(function(btn) {
+      const mod = btn.dataset.module;
+      if (!mod) {
+        return;
+      }
+      const isEnabled = fastPathEnabledModules[mod] !== false;
+      const label = FASTPATH_MODULE_LABELS[mod] || mod;
+      btn.classList.toggle('is-active', isEnabled);
+      btn.classList.toggle('is-disabled', !isEnabled);
+      btn.setAttribute('aria-pressed', isEnabled ? 'true' : 'false');
+      btn.title = isEnabled
+        ? (label + ' activo (clic para desactivar)')
+        : (label + ' desactivado (clic para activar)');
+    });
+
+    const row1 = document.getElementById('fastpath-domains-row-1');
+    if (row1) {
+      const anyRow1 = Boolean(
+        fastPathEnabledModules.apps !== false ||
+        fastPathEnabledModules.datetime !== false ||
+        fastPathEnabledModules.weather !== false
+      );
+      row1.classList.toggle('is-all-disabled', !anyRow1);
+    }
+
+    const row2 = document.getElementById('fastpath-domains-row-2');
+    if (row2) {
+      const anyRow2 = Boolean(
+        fastPathEnabledModules.telemetry !== false ||
+        fastPathEnabledModules.lighting !== false ||
+        fastPathEnabledModules.routines !== false
+      );
+      row2.classList.toggle('is-all-disabled', !anyRow2);
+    }
+
+    const summaryEl = document.getElementById('fastpath-routines-summary');
+    const badgeEl = document.getElementById('fastpath-routines-badge');
+    const routinesModuleEnabled = fastPathEnabledModules.routines !== false;
+    if (summaryEl && badgeEl) {
+      summaryEl.classList.toggle('is-paused', !routinesModuleEnabled);
+      summaryEl.classList.toggle('has-routines', routinesModuleEnabled && fastPathRoutinesActive > 0);
+      if (!routinesModuleEnabled) {
+        badgeEl.textContent = 'En pausa';
+        summaryEl.title = 'Módulo de rutinas desactivado en Fast-Path · Clic para abrir gestor';
+      } else if (fastPathRoutinesActive > 0) {
+        badgeEl.textContent = fastPathRoutinesActive === 1
+          ? '1 activa'
+          : (fastPathRoutinesActive + ' activas');
+        summaryEl.title = (fastPathRoutineNames.length
+          ? ('Rutinas activas: ' + fastPathRoutineNames.join(', '))
+          : (badgeEl.textContent + ' en Fast-Path')) + ' · Clic para abrir gestor';
+      } else {
+        badgeEl.textContent = '0 activas';
+        summaryEl.title = (fastPathRoutinesTotal > 0
+          ? (fastPathRoutinesTotal + ' rutinas registradas (0 activas)')
+          : 'Sin rutinas registradas aún') + ' · Clic para abrir gestor';
+      }
+    }
+  }
+
+  function applyFastPathSnapshot(fp) {
+    if (!fp || typeof fp !== 'object') {
+      return;
+    }
+    if (fp.enabled_modules && typeof fp.enabled_modules === 'object') {
+      Object.keys(fastPathEnabledModules).forEach(function(mod) {
+        if (typeof fp.enabled_modules[mod] === 'boolean') {
+          fastPathEnabledModules[mod] = fp.enabled_modules[mod];
+        }
+      });
+    }
+    if (typeof fp.routines_total === 'number' && Number.isFinite(fp.routines_total)) {
+      fastPathRoutinesTotal = Math.max(0, Math.trunc(fp.routines_total));
+    }
+    if (typeof fp.routines_active === 'number' && Number.isFinite(fp.routines_active)) {
+      fastPathRoutinesActive = Math.max(0, Math.trunc(fp.routines_active));
+    }
+    if (Array.isArray(fp.routine_names)) {
+      fastPathRoutineNames = fp.routine_names.map(function(n) { return String(n || '').trim(); }).filter(Boolean);
+    }
+    renderFastPathUI();
   }
 
   function renderMediaLockUI() {
@@ -713,6 +820,9 @@
       mediaLockApp = state.media_lock_app;
     }
     renderMediaLockUI();
+    if (state.fastpath && typeof state.fastpath === 'object') {
+      applyFastPathSnapshot(state.fastpath);
+    }
     syncSettingsStatusIndicator(
       state.engine_status || currentSettingsStatusKey,
       state.status_label || '',
@@ -744,6 +854,10 @@
     mediaLockMode = mediaLockActive ? String(mode || 'paused') : 'none';
     mediaLockApp = mediaLockActive ? String(appName || '').trim() : '';
     renderMediaLockUI();
+  };
+
+  window.setFastPathState = function(snapshot) {
+    applyFastPathSnapshot(snapshot);
   };
 
   window.setVoiceVolumeState = function(vol) {
@@ -1636,6 +1750,21 @@
       });
     }
 
+    const btnOpenRoutinesConsole = document.getElementById('fastpath-routines-summary');
+    if (btnOpenRoutinesConsole) {
+      btnOpenRoutinesConsole.addEventListener('click', function(e) {
+        e.stopPropagation();
+        applySettingsOpenState(false, true);
+        if (window.pywebview && window.pywebview.api) {
+          if (typeof window.pywebview.api.open_routines_console === 'function') {
+            window.pywebview.api.open_routines_console();
+          } else if (typeof window.pywebview.api.open_live_console === 'function') {
+            window.pywebview.api.open_live_console();
+          }
+        }
+      });
+    }
+
     const btnVoiceMute = document.getElementById('btn-voice-mute');
     if (btnVoiceMute) {
       btnVoiceMute.addEventListener('click', function(e) {
@@ -1800,6 +1929,47 @@
         }
       });
     }
+
+    const fastPathSwitches = document.querySelectorAll('.fastpath-module-switch');
+    fastPathSwitches.forEach(function(btn) {
+      btn.addEventListener('click', async function(e) {
+        e.stopPropagation();
+        const modName = btn.dataset.module;
+        if (!modName) {
+          return;
+        }
+        const now = Date.now();
+        if (now - lastFastPathClickAt < 100 || fastPathToggleInFlight) {
+          return;
+        }
+        lastFastPathClickAt = now;
+        const nextEnabled = !(fastPathEnabledModules[modName] !== false);
+        fastPathEnabledModules[modName] = nextEnabled;
+        renderFastPathUI();
+        if (!(window.pywebview && window.pywebview.api && window.pywebview.api.toggle_fastpath_module)) {
+          return;
+        }
+        fastPathToggleInFlight = true;
+        try {
+          const state = await window.pywebview.api.toggle_fastpath_module(modName, nextEnabled);
+          if (state && state.fastpath) {
+            applySettingsStateSnapshot(state);
+          } else if (state && state.ok === false && window.pywebview.api.get_settings_panel_state) {
+            const recovered = await window.pywebview.api.get_settings_panel_state();
+            applySettingsStateSnapshot(recovered);
+          }
+        } catch (_) {
+          if (window.pywebview && window.pywebview.api && window.pywebview.api.get_settings_panel_state) {
+            try {
+              const recovered = await window.pywebview.api.get_settings_panel_state();
+              applySettingsStateSnapshot(recovered);
+            } catch (__) {}
+          }
+        } finally {
+          fastPathToggleInFlight = false;
+        }
+      });
+    });
 
     const btnPrevSettingsPage = document.getElementById('btn-settings-prev-page');
     if (btnPrevSettingsPage) {

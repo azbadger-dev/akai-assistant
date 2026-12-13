@@ -368,11 +368,11 @@ Para evitar latencias de síntesis Edge-TTS entre segmentos, los avisos vocales 
 
 ---
 
-## 12. `[ ]` Saneamiento Total de Datos Personales Hardcodeados, Fast-Path Router Modular y Motor de Rutinas Dinámicas (`0 Tokens` — Ideas #9 y #10 — Prioridad Portabilidad)
+## 12. `[x]` Saneamiento Total de Datos Personales Hardcodeados, Fast-Path Router Modular y Motor de Rutinas Dinámicas (`0 Tokens` — Ideas #9 y #10 — Prioridad Portabilidad)
 
 > **Visión y Objetivo:** Desacoplar por completo cualquier rastro de datos personales, alias, aplicaciones, rutas o dispositivos de iluminación hardcodeados en el código fuente bruto de Akai hacia archivos dinámicos declarativos conectados al motor —manteniendo **paridad funcional del 100%** con el comportamiento actual en esta PC— y evolucionar ese mismo cimiento hacia un motor determinista de rutinas multi-paso y auto-registro de apps con audio pre-sintetizado en `0 tokens`. Constituye la base técnica directa del track portable y multi-usuario (**Sección 13**).
 
-### 12.1. `[ ]` Auditoría de Deshardcodeo Personal & Fast-Path Router Modular Configurable (Idea #9)
+### 12.1. `[x]` Auditoría de Deshardcodeo Personal & Fast-Path Router Modular Configurable (Idea #9)
 * **Diagnóstico Actual:** Aunque `StartMenuAppIndexer` indexa accesos directos dinámicamente y `lighting_devices.json`/`lighting_scenes.json` viven fuera de Git, `src/backend/fast_path_router.py` (y posibles referencias remanentes en backend/cerebro) todavía mantienen hardcodeados en código Python los diccionarios de alias/homófonos (`HOMOPHONES_DICT` como `"navegador" -> Chrome`, `"terminal" -> Warp`, `"musica" -> Spotify`, `"samsung notes"`), frases vocales (`APP_VOICE_PHRASES`), rutas de respaldo, regex de objetivos de iluminación (`monitor`/`barra`, `cama`/`cabecera`) y la lista fija de módulos activos.
 * **Pilares de Implementación:**
   1. **Auditoría de Saneamiento de Código Bruto (Paridad 100%):** Barrer el repositorio para mover cualquier dato personal o preferencia específica remanente del desarrollador desde código Python/prompts estáticos hacia archivos JSON dinámicos (ignorados en Git) con blueprints genéricos limpios, garantizando que el resultado operativo actual (conocimientos, datos y funciones) se conserve idéntico pero 100% desacoplado del código fuente.
@@ -380,7 +380,7 @@ Para evitar latencias de síntesis Edge-TTS entre segmentos, los avisos vocales 
   3. **Recarga en Caliente Zero-Latency (`< 5 ms` CPU):** Cachear la configuración en RAM y recompilar expresiones regulares únicamente cuando cambie el `mtime` del JSON (`reload_if_changed()`, mismo patrón que `SceneManager`/`DeviceManager`), manteniendo intacto `StartMenuAppIndexer` como base universal.
   4. **Control desde UI y Voz:** Exponer toggles de módulos y mapeos favoritos para su configuración en el Onboarding (**Sección 13**) o panel de Configuración, y habilitar edición/desactivación en caliente sin reiniciar Akai.
 
-### 12.2. `[ ]` Motor de Rutinas Dinámicas, Auto-Registro Determinista de Apps y Pre-Síntesis de Audio bajo Harness (Idea #10)
+### 12.2. `[x]` Motor de Rutinas Dinámicas, Auto-Registro Determinista de Apps y Pre-Síntesis de Audio bajo Harness (Idea #10)
 * **Evolución Data-Driven (Cero Código Autogenerado):** Sobre el esquema externo de **12.1**, permitir al usuario crear automatizaciones locales repetitivas por voz (ej. *"crea una rutina 'entorno de trabajo' que abra VS Code, Chrome y estos 2 archivos"*) o incorporar aplicaciones nuevas bajo un **harness determinista estricto** (el código Python de `fast_path_router.py` nunca muta ni genera scripts ad-hoc):
   1. **Motor de Rutinas Multi-Paso en `0 Tokens` (`< 150 ms`):** Macros declarativas en JSON asociadas a un disparador vocal que ejecutan en secuencia segura una lista blanca cerrada de tipos de paso (`app`, `file`, `url`, `scene`), sin `shell=True` ni comandos arbitrarios y con límite máximo de acciones por rutina.
   2. **Skill Oficial Cerrada (`akai-fastpath-manager`):** Script CLI único y determinista (análogo a `akai-ltm-memory`) que expone exclusivamente operaciones validadas (`add_app`, `add_routine`, `remove_entry`, `list_entries`, `validate`) con auto-descubrimiento vía `StartMenuAppIndexer` / `AppUserModelId` / registro de Windows, validación estricta de schema, escritura atómica, respaldo `.bak` y detección de colisiones de alias/triggers (bloqueando disparadores demasiado cortos o genéricos como `"abre"`, `"trabajo"`, `"ver"`).
