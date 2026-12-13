@@ -74,4 +74,4 @@ Para evitar el agotamiento innecesario de cuota y preservar el determinismo, tod
 *   ✅ **Solo cuando se pida explicitamente:** Leer `USER.md` o `.git-archive-log.md`.
 *   ✅ **Siempre:** Lee `docs/constitution.md` y la especificación activa antes de tocar código.
 *   ✅ **Siempre:** Guarda configuraciones en un `config.json` y respeta la memoria espacial del usuario en su setup de 3 monitores.
-*   ✅ **Siempre (Formato de Commits):** Antes de generar cualquier `git commit`, revisa obligatoriamente el historial del repositorio (`git log -n 15 --oneline`) para validar los nombres/números de especificaciones y hotfixes vigentes (`Spec NNN`, `HF-NNN`) y el estilo de formato usado en el proyecto (Conventional Commits en inglés, ej. `docs(roadmap): ...`, `feat(scope): ...`, `fix(scope): ... (HF-NNN)`), redactando el mensaje en estricta coherencia con ese formato.
+*   ✅ **Siempre (Flujo de Commits `/commit`):** Tras autorización explícita del usuario, seguir el procedimiento oficial en `.agents/skills/commit/SKILL.md` (higiene, `git log` para Conventional Commits en inglés con `Spec NNN`/`HF-NNN` y ejecución directa con `BypassSandbox: true`).

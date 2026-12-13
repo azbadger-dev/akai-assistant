@@ -95,6 +95,7 @@ MSYS2 interpreta automáticamente las barras simples (`/`) como rutas de unidad 
 * ❌ **Prohibición Absoluta de Commits Autónomos:** El agente y todos los subagentes tienen TERMINANTEMENTE PROHIBIDO crear commits (`git commit`) por iniciativa propia o asumir que una tarea está cerrada antes de que el usuario la certifique.
 * ✅ **Autorización Explícita Obligatoria:** Los commits están reservados EXCLUSIVAMENTE para cuando el desarrollador haya probado la funcionalidad en su entorno real y emita una orden clara de guardado (ej. "haz el commit", "guarda esto en un commit"). Ningún hotfix, spec o parche se commitea de forma anticipada.
 * 🛡️ **Hard Enforcement (`.agents/hooks.json`):** El hook `PreToolUse` (`.agents/hooks/guardrail.py`) intercepta mecánicamente llamadas `run_command` para exigir confirmación explícita (`force_ask`) en `git commit`/`git push` y bloquear (`deny`) llamadas prohibidas a `tasklist`.
+* ⚡ **Escritura Git fuera del Sandbox (`.git/index.lock` / Red):** En Windows, el sandbox bloquea `.git/index.lock` (`Permission denied`) y la salida de red. Tras autorización explícita del usuario (o al ejecutar `/commit`), lanzar `git add`, `git commit` y `git push` **directamente con `BypassSandbox: true`** sin quemar un intento previo fallido en sandbox, siguiendo `.agents/skills/commit/SKILL.md`.
 
 ---
 
