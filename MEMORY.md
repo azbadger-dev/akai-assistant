@@ -25,14 +25,15 @@
 
 ## Estado Actual del Proyecto
 *   **Fase:** Desarrollo activo en rama pública `develop` (`azbadger-dev/akai-assistant`); rama `main` pública en modo "Próximamente" (solo `README.md`) hasta primera release estable.
-*   **Punto Actual:** **Spec 032 (`Fast-Path Modular, Saneamiento Personal y Rutinas 0 Tokens`)** completada y certificada **`19/19 PASA`** (`71/71 unittest`, `0` datos personales en Git, paridad 100% AzDesktop en `fast_path_config.json`, `akai-fastpath-manager` + MP3 LRU, Página 3 `#settings-module` + sub-pestaña Consola `Rutinas` con salud y toggles individuales/globales, `tray_manager.py` y `requirements.txt` intactos). Historial previo archivado localmente en `.git-archive-log.md`.
+*   **Punto Actual:** **Spec 033 (`Control Nativo de Brillo y Apagado de Pantallas` — Sección 21 Pantallas)** completada y certificada **`7/7 PASA`** (`display_control.py` DDC/CI `dxva2.dll` + WMI + `power-off` síncrono 64-bit, `87/87 unittest`, `0` warns nuevos, `core.py`/`tray_manager.py`/`requirements.txt` intactos). Historial previo archivado en `.git-archive-log.md`.
 *   **Qué estamos haciendo:** Avanzamos **secuencialmente spec por spec** en `docs/roadmap.md` con `tray_manager.py` intacto.
 *   **Cola de Próximas Specs (orden de ejecución):**
     1. **Secciones 13 y 14 (Siguiente bloque prioritario — Portabilidad/Comercial):** Onboarding Portable + Presets de Consumo + *Fail Gracefully* (`13`), y Framework Multi-Agente con Selector de Motor (`14`).
-    2. **Alto impacto y largo plazo (`15`, `16`, `20.4`, `21`):** Voz Full-Duplex (`15`), `AKAI Swarm & Station` (`16`), Conexión Móvil (`20.4`) y Apps de Terceros + Controles puntuales de Hardware/SO (`21`).
+    2. **Alto impacto y largo plazo (`15`, `16`, `20.4`, `21`):** Voz Full-Duplex (`15`), `AKAI Swarm & Station` (`16`), Conexión Móvil (`20.4`) y resto de Apps/SO (`21`: Wi-Fi/BT, Reloj, Calendario, Spotify).
 *   **Estrategia de Cuota:** Abrir un **chat nuevo por cada spec**, usar `/sdd-lite` en specs de 3–6 archivos, `Model: "flash"` en `sdd-spec-writer`/`sdd-reviewer`/`sdd-qa`, y `/compact` en sesiones largas.
 
 ## Índice Resumido de Hitos (Detalle técnico en `docs/history.md` — On-Demand Only)
+*   **Spec 033 (`7/7 PASA`):** `display_control.py` DDC/CI + fallback WMI + `power-off` síncrono 64-bit (`SendMessageTimeoutW`/`PostMessageW`), éxito parcial multi-monitor, `SKILL.md`/`AGENTS.md` y `tests/test_display_control.py` (`11/11` OK; `87/87 unittest`).
 *   **Spec 032 (`19/19 PASA`):** Deshardcodeo total + `fastpath_config.py` (`0.17 ms` `mtime`, `device_phrases`, salud/toggles de rutinas), `routine_executor.py` (`{app,file,url,scene,wait}`, `0` `shell=True`), `fastpath_audio_cache.py` (LRU `50`/`10 MB`), `akai-fastpath-manager`, Pág. 3 + Consola `Rutinas` y `71/71 unittest`.
 *   **Spec 031 (`6/6 PASA`):** `unittest` stdlib (`48/48 OK` en `~258–381 ms`, `0` deps): `intent_filters.py` + `test_intent_and_tts.py`, `test_fast_path_router.py`, `test_bootstrap.py`, `test_quota_monitor.py`, `test_markdown_parser.py` y `qa_baseline.py --check-unit`/`--all` (`-B`, fail-closed).
 *   **Spec 030 (`16/16 PASA`):** Parser puro `markdown_parser.py` + `tests/test_markdown_parser.py` (`15/15` `0.002s`), `KaTeX 0.16.11` offline (`.woff2`), `markdown_enhancer.js`/`markdown_rich.css` (*Flat Matte Dark* + Rojo Puro + Deep Focus), tablas GFM, callouts/SVG inline, código con **Copiar** (`CF_UNICODETEXT`), checklists efímeros, fade dinámico Dock y `src/akai_brain/AGENTS.md`.

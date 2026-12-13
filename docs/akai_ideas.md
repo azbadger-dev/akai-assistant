@@ -18,5 +18,5 @@ Cada nueva idea agregada por Akai seguirá esta estructura ligera:
 
 ## Ideas Pendientes
 
-*(Sin ideas pendientes por ahora — la propuesta de sub-pestaña `Rutinas` en Consola quedó integrada directamente en Spec 032).*
+*(Sin ideas pendientes por ahora).*
 

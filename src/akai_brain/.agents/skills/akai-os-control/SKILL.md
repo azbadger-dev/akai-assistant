@@ -42,3 +42,32 @@ Ejecuta:
 ..\..\.venv\Scripts\python.exe .agents\skills\akai-os-control\scripts\system_info.py --query <memory|storage|battery|volume|all>
 ```
 Responde con un resumen fluido en `voz`. Si el usuario solicitó detalles numéricos de todos sus discos o RAM, estructura los datos en `modulo_izquierdo`.
+
+## 3. Control de Pantallas y Brillo
+Para consultar, ajustar o apagar las pantallas del usuario ("baja el brillo al 40%", "sube el brillo del monitor principal", "pon los monitores al máximo", "apaga las pantallas"):
+Ejecuta:
+```powershell
+..\..\.venv\Scripts\python.exe .agents\skills\akai-os-control\scripts\display_control.py --action <list|get|set|adjust|power-off> [--monitor <all|primary|1..N>] [--value <0..100>] [--delta <-100..100>] [--delay <0.0..10.0>] [--dry-run]
+```
+
+### Parámetros Principales:
+- `--action`: `list` / `get` (consulta monitores y brillo actual), `set` (fija `--value 0..100`), `adjust` (ajuste relativo con `--delta -100..100`), `power-off` (apaga pantallas de forma síncrona en proceso tras `--delay` segundos, defecto `0.5`, rango `[0.0, 10.0]`; inmune al cierre de `run_command` y soporta `--dry-run`).
+- `--monitor`: `"all"` *(defecto)*, `"primary"` (monitor principal = `Monitor 1`), o índice `"1".."N"`.
+
+### Contrato de Respuesta de Akai (4 campos JSON):
+1. **Éxito total (`status: "ok"`):**
+   - En `voz`: Confirma brevemente el resultado (ej. `"Listo, dejé el brillo al 60%."` o `"Listo, pantallas apagadas."`).
+   - En `texto_orbe`: `"Brillo al 60%"` / `"Pantallas apagadas"`.
+   - En `modulo_izquierdo`: `null` (o lista estructurada de monitores si el usuario pidió ver su estado/niveles con `get`/`list`).
+   - En `espera_respuesta`: `false`.
+2. **Éxito parcial (`status: "partial"`):**
+   - Algunos monitores compatibles (DDC/CI o WMI) se actualizaron y otros (`Non-PnP` o sin DDC/CI) quedaron en `unsupported`.
+   - En `voz`: Informa cuántos monitores se ajustaron y menciona sutilmente que el monitor secundario no compatible no soporta control de brillo por hardware.
+   - En `texto_orbe`: `"Brillo ajustado (parcial)"`.
+   - En `modulo_izquierdo`: `null` (o tabla breve si preguntó por los monitores).
+   - En `espera_respuesta`: `false`.
+3. **No compatible (`status: "unsupported"`) o error de índice (`status: "error"`):**
+   - En `voz`: Explica de forma clara y breve que la pantalla no soporta control de brillo por software o que el número de monitor indicado no existe (`available_monitors`).
+   - En `texto_orbe`: `"Brillo no soportado"` / `"Monitor no válido"`.
+   - En `modulo_izquierdo`: `null`.
+   - En `espera_respuesta`: `false`.

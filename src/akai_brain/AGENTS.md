@@ -41,7 +41,7 @@ El renderizador de Akai (`parse_markdown_to_html` + `KaTeX` offline en PyWebView
 ## Uso de Skills y Autonomía (Progressive Disclosure)
 - Cuentas con **5 skills nativas oficiales** en `.agents/skills/`:
   1. `akai-safe-recycle`: eliminar/reciclar archivos de forma segura a la Papelera de reciclaje de Windows (SIEMPRE pide confirmación verbal previa `espera_respuesta: true`; prohibido borrado permanente).
-  2. `akai-os-control`: abrir programas instalados (Spotify, Discord, Calculadora, etc.), abrir archivos directamente o consultar métricas del SO (RAM, discos, batería, volumen).
+  2. `akai-os-control`: abrir programas instalados (Spotify, Discord, Calculadora, etc.), abrir archivos directamente, consultar métricas del SO (RAM, discos, batería, volumen) y controlar brillo de monitores o apagado de pantallas (`display_control.py`).
   3. `akai-ltm-memory`: leer, guardar, editar o borrar recuerdos a largo plazo.
   4. `akai-screen-view`: capturar la pantalla activa en segundo plano mediante la API Win32/GDI para análisis multimodal y auto-eliminar el archivo temporal inmediatamente sin dejar residuos.
   5. `akai-fastpath-manager`: registrar aplicaciones personalizadas (auto-descubiertas en Start Menu / UWP), crear o eliminar rutinas multi-paso (`app`, `file`, `url`, `scene`, `wait`) en `0` tokens y conmutar módulos del Fast-Path en `fast_path_config.json` con pre-cacheo MP3 automático.

@@ -695,7 +695,9 @@ Configurado de forma aislada dentro del entorno de Akai (`src/akai_brain/.agents
 ## 21. `[ ]` Integración con Aplicaciones de Terceros y Controles Puntuales de Hardware/SO
 * **Descripción:** Interacciones profundas con apps de uso diario y controles puntuales del sistema operativo no cubiertos aún por `akai-os-control` ni por el Fast-Path actual.
 * **Alcance:**
-    * **Controles Puntuales de Hardware/SO (rescatados de la antigua Sección 18):** Ajuste de brillo de pantalla, apagado de monitores y conmutadores rápidos de Wi-Fi / Bluetooth vía scripts nativos acotados dentro de `akai-os-control` (sin exponer un bridge arbitrario de PowerShell).
+    * **Controles Puntuales de Hardware/SO (rescatados de la antigua Sección 18):**
+        * `[x]` **Brillo y Apagado de Pantallas (`Spec 033`, `7/7 PASA`):** Control nativo multi-monitor DDC/CI (`dxva2.dll`) + fallback WMI y apagado directo síncrono en proceso (`SendMessageTimeoutW` 64-bit + fallback `PostMessageW`, `SC_MONITORPOWER=2`) dentro de `akai-os-control` (`display_control.py`, `87/87 unittest`).
+        * `[ ]` **Conmutadores rápidos de Wi-Fi / Bluetooth:** Scripts nativos acotados dentro de `akai-os-control` (sin exponer un bridge arbitrario de PowerShell).
     * **Reloj y Alarmas:** Manejo de timers locales, cronómetros y eventos de alerta.
     * **Calendario:** Integración con Windows Graph API o Google Calendar.
     * **Multimedia (Spotify, etc.):** Control nativo (Play/Pause, saltar, buscar canción) usando SDKs, GSMTC o simulación de teclas multimedia.
