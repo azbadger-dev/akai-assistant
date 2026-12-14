@@ -328,3 +328,15 @@
   - `src/frontend/index.html`, `src/frontend/app.js`, `src/frontend/expanded.js` (0 cambios CSS): botón `#btn-fp-display` (`data-module="display"`) en Pág. 3 (`#fastpath-domains-row-2`) y `STEP_TYPE_LABELS.display = 'Pantalla'` en Consola `Rutinas`.
   - `src/akai_brain/.agents/skills/akai-fastpath-manager/SKILL.md` (dominio `"display"` + ejemplos de pasos `"display"`).
 - **Métricas QA (`7/7 PASA`):** `qa_baseline.py --all --strict-tray --strict-reqs` = `PASS` (`95/95 unittest` incluyendo aislamiento `ctypes.WinDLL("user32"/"dxva2")` en `display_control.py` frente al `argtypes` global de `core.py` en `test_display_control.py`, `0` warns nuevos de modularidad, `0` leaks estáticos), `tests.test_fastpath_display` `7/7` (`0.080s`), PyWebView WebView2 Pág. 3 (`#settings-module` `210×212 px`, `#fastpath-domains-row-2` `scrollWidth=184 == clientWidth=184`, `#btn-fp-display` `19×19 px`, IPC `false->true` persistido en disco), AzDesktop vivo simulando `core.MONITORINFO` en `windll.user32` (`"que brillo tengo"` -> `139.4 ms` Mon 1 y Mon 2 `100%`; `"baja el brillo un 5 por ciento"` -> `95%` en compatibles; restaurado a `100%`), `0` archivos en `scratch/` y `0` zombis.
+
+
+---
+
+### Hotfix HF-026 — Botón "Desplegar Akai" (Sin Escucha) y Acceso Directo "Abrir consola" en Tray Icon
+- **Fecha:** 2026-12-14 | **Estado:** VERIFICADO | **Documento:** `hotfixes/HF-026-tray-deploy-standby-and-console/hotfix.md`
+- **Archivos Afectados:** `src/backend/tray_manager.py`, `src/backend/core.py` (y limpieza de `docs/akai_ideas.md`).
+- **Diagnóstico (RCA):** El primer ítem del menú contextual (`"Despertar Akai"`) invocaba `wake_up_to_listening()` igual que el clic izquierdo (`WM_LBUTTONUP -> self()`), obligando a esperar ~10 s de captura de micrófono al querer mostrar configuraciones/contenido sin hablar; además faltaba acceso directo a la Consola en vivo desde el Tray Icon.
+- **Intervención:**
+  - En `src/backend/tray_manager.py`: separado `_akai_left_click_cb -> _handle_wake` en `WM_LBUTTONUP` para preservar despertar escuchando en clic izquierdo; reemplazado `"Despertar Akai"` por `"Desplegar Akai"` (`on_deploy_cb`) y añadido `"Abrir consola"` (`on_open_console_cb`) con anti-rebote independiente por acción (`_last_action_ts`) y Dark Mode Win32 intacto.
+  - En `src/backend/core.py` (`5006/5020` L): extraído `_open_console_internal_sync()`, añadidos `deploy_akai_idle()` (emerge de `STANDBY`/`MINI_MODE` a Dock normal en `WAITING` sin activar micrófono ni pausar multimedia) y `open_console_from_tray()` (emerge sin escucha si hace falta y despliega `expanded_window` en Consola), conectados en `TrayManager(...)`.
+- **Verificación QA:** `tools/qa_baseline.py --all --strict-reqs` = `PASS` (`95/95 unittest`, `0` errores en `logs/akai.log`); prueba de menú/eventos `TrayManager` -> `['dismiss', 'wake', 'deploy', 'console']`; `0` temporales.

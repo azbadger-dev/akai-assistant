@@ -2156,6 +2156,43 @@ def _push_tokens_snapshot_to_ui(snapshot: Dict[str, Any]) -> None:
 # ==============================================================================
 # API PYWEBVIEW COMPARTIDA
 # ==============================================================================
+def _open_console_internal_sync(target_tab: Optional[str] = None) -> bool:
+    """Abre la Consola reutilizando expanded_window, con sub-pestaña opcional."""
+    global is_expanded_open, is_settings_open, expanded_window_mode, console_active_tab
+    if is_minimized or is_standby or not expanded_window:
+        return False
+
+    if target_tab in ("all", "warn", "tokens", "routines"):
+        console_active_tab = target_tab
+
+    was_open = is_expanded_open
+    is_settings_open = False
+    if dock_window:
+        dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
+        if was_open:
+            dock_window.evaluate_js("if(typeof window.clearSplitView === 'function') window.clearSplitView();")
+    if was_open:
+        _schedule_dock_hit_region_sync(0.33)
+
+    is_expanded_open = True
+    expanded_window_mode = "console"
+    entries = live_console_buffer.activate_and_get_entries()
+    has_content = bool(current_left_module_html)
+
+    try:
+        expanded_window.evaluate_js(
+            f"if(typeof window.enterConsoleMode === 'function') window.enterConsoleMode({json.dumps(entries)}, {json.dumps(has_content)}, {json.dumps(console_active_tab)});"
+        )
+        if console_active_tab == "routines":
+            _push_routines_catalog_to_expanded()
+    except Exception:
+        pass
+
+    if not was_open:
+        _show_expanded_window()
+    return True
+
+
 class AkaiApi:
     def close_all(self):
         """Cierre de emergencia inmediato de todos los procesos y ventanas (RF-31)."""
@@ -2621,39 +2658,7 @@ class AkaiApi:
 
     def _open_console_internal(self, target_tab: Optional[str] = None) -> bool:
         """Abre la Consola reutilizando expanded_window, con sub-pestaña opcional."""
-        global is_expanded_open, is_settings_open, expanded_window_mode, console_active_tab
-        if is_minimized or is_standby or not expanded_window:
-            return False
-
-        if target_tab in ("all", "warn", "tokens", "routines"):
-            console_active_tab = target_tab
-
-        was_open = is_expanded_open
-        is_settings_open = False
-        if dock_window:
-            dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
-            if was_open:
-                dock_window.evaluate_js("if(typeof window.clearSplitView === 'function') window.clearSplitView();")
-        if was_open:
-            _schedule_dock_hit_region_sync(0.33)
-
-        is_expanded_open = True
-        expanded_window_mode = "console"
-        entries = live_console_buffer.activate_and_get_entries()
-        has_content = bool(current_left_module_html)
-
-        try:
-            expanded_window.evaluate_js(
-                f"if(typeof window.enterConsoleMode === 'function') window.enterConsoleMode({json.dumps(entries)}, {json.dumps(has_content)}, {json.dumps(console_active_tab)});"
-            )
-            if console_active_tab == "routines":
-                _push_routines_catalog_to_expanded()
-        except Exception:
-            pass
-
-        if not was_open:
-            _show_expanded_window()
-        return True
+        return _open_console_internal_sync(target_tab=target_tab)
 
     def open_live_console(self) -> bool:
         """Abre la Consola en vivo reutilizando expanded_window sin crear ventanas extra (Spec 022)."""
@@ -4410,6 +4415,63 @@ def _run_startup_greeting(delay_seconds: float = 0.0):
         if dock_window:
             dock_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
 
+def deploy_akai_idle(preserve_split: bool = True) -> bool:
+    """Despliega el Dock normal de Akai en espera pasiva (WAITING) sin activar el micrófono."""
+    global is_standby, is_minimized, is_settings_open, current_engine_status
+    if not _dock_loaded_event.wait(timeout=5.0) or not dock_window:
+        return False
+
+    try:
+        _next_transition_epoch()
+        was_standby = is_standby
+        was_minimized = is_minimized
+        is_standby = False
+        is_minimized = False
+        is_settings_open = False
+
+        if current_engine_status == "STANDBY" or was_standby or was_minimized:
+            current_engine_status = "FALLBACK" if is_audio_fallback else "WAITING"
+        _sync_idle_tray_and_mic_lock_status()
+        _push_mic_lock_state_to_ui()
+
+        dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false, true);")
+        if was_minimized:
+            dock_window.evaluate_js("if(typeof window.exitMiniMode === 'function') window.exitMiniMode(true);")
+
+        has_left = bool(preserve_split and current_left_module_html and not is_expanded_open)
+        if has_left:
+            html_safe = json.dumps(current_left_module_html)
+            dock_window.evaluate_js(f"if(typeof window.setSplitView === 'function') window.setSplitView({html_safe}, true);")
+        else:
+            dock_window.evaluate_js("if(typeof window.clearSplitView === 'function') window.clearSplitView(true);")
+
+        set_dock_geometry_mode(has_left_module=has_left, update_region=False)
+        set_dock_hit_region(has_left_module=has_left)
+        set_window_visible(dock_window, True)
+        if was_standby or was_minimized:
+            dock_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
+        if current_engine_status in ("WAITING", "FALLBACK", "STANDBY"):
+            dock_window.evaluate_js("if(typeof window.setWaiting === 'function') window.setWaiting();")
+        if is_expanded_open and expanded_window:
+            set_window_visible(expanded_window, True)
+        print("[Backend] Akai desplegado en espera pasiva (sin escucha) vía Tray.")
+        return True
+    except Exception as exc:
+        logging.warning(f"[Tray] Error desplegando Akai en espera pasiva: {exc}")
+        return False
+
+
+def open_console_from_tray() -> bool:
+    """Despliega a Akai sin activar el micrófono y abre la Consola en vivo directamente."""
+    if not deploy_akai_idle(preserve_split=False):
+        return False
+    try:
+        return _open_console_internal_sync()
+    except Exception as exc:
+        logging.warning(f"[Tray] Error abriendo Consola desde Tray: {exc}")
+        return False
+
+
 def wake_up_to_listening():
     """Despierta a Akai inmediatamente a modo LISTENING desplegando el Dock y activando el micrófono."""
     global current_engine_status
@@ -4691,6 +4753,8 @@ def main():
     tray_manager_instance = TrayManager(
         icon_path=icon_path,
         on_wake_cb=wake_up_to_listening,
+        on_deploy_cb=deploy_akai_idle,
+        on_open_console_cb=open_console_from_tray,
         on_restart_cb=restart_akai,
         on_exit_cb=exit_akai
     )

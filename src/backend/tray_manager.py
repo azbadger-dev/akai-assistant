@@ -141,7 +141,11 @@ def _patch_pystray_win32():
             if lparam == win32.WM_LBUTTONUP:
                 _dismiss_tray_overflow(self._hwnd)
                 try:
-                    self()
+                    left_cb = getattr(self, "_akai_left_click_cb", None)
+                    if callable(left_cb):
+                        left_cb()
+                    else:
+                        self()
                 except Exception as e:
                     print(f"[TrayManager] Error ejecutando acción de clic izquierdo: {e}")
             # Clic derecho: despliega menú contextual nativo en Modo Oscuro
@@ -211,17 +215,21 @@ class TrayManager:
         self,
         icon_path: str,
         on_wake_cb: Optional[Callable[[], None]] = None,
+        on_deploy_cb: Optional[Callable[[], None]] = None,
+        on_open_console_cb: Optional[Callable[[], None]] = None,
         on_restart_cb: Optional[Callable[[], None]] = None,
         on_exit_cb: Optional[Callable[[], None]] = None
     ):
         self.icon_path = icon_path
         self.on_wake_cb = on_wake_cb
+        self.on_deploy_cb = on_deploy_cb
+        self.on_open_console_cb = on_open_console_cb
         self.on_restart_cb = on_restart_cb
         self.on_exit_cb = on_exit_cb
         self.icon: Optional[pystray.Icon] = None
         self._is_running = False
         self._wake_lock = threading.Lock()
-        self._last_wake_ts: float = 0.0
+        self._last_action_ts: dict[str, float] = {}
 
     def _load_icon_image(self) -> Image.Image:
         """Carga el icono desde disco o genera un fallback monocromático en memoria si faltase."""
@@ -235,14 +243,33 @@ class TrayManager:
         img = Image.new("RGBA", (32, 32), (214, 11, 11, 255))
         return img
 
-    def _handle_wake(self, icon=None, item=None):
+    def _can_trigger_action(self, action_key: str) -> bool:
         with self._wake_lock:
             now = time.monotonic()
-            if (now - self._last_wake_ts) < 0.5:
-                return
-            self._last_wake_ts = now
+            last_ts = self._last_action_ts.get(action_key, 0.0)
+            if (now - last_ts) < 0.5:
+                return False
+            self._last_action_ts[action_key] = now
+            return True
+
+    def _handle_wake(self, icon=None, item=None):
+        if not self._can_trigger_action("wake"):
+            return
         if self.on_wake_cb:
             threading.Thread(target=self.on_wake_cb, daemon=True).start()
+
+    def _handle_deploy(self, icon=None, item=None):
+        if not self._can_trigger_action("deploy"):
+            return
+        cb = self.on_deploy_cb or self.on_wake_cb
+        if cb:
+            threading.Thread(target=cb, daemon=True).start()
+
+    def _handle_open_console(self, icon=None, item=None):
+        if not self._can_trigger_action("open_console"):
+            return
+        if self.on_open_console_cb:
+            threading.Thread(target=self.on_open_console_cb, daemon=True).start()
 
     def _handle_restart(self, icon=None, item=None):
         if self.on_restart_cb:
@@ -261,7 +288,8 @@ class TrayManager:
         image = self._load_icon_image()
 
         menu = pystray.Menu(
-            pystray.MenuItem("Despertar Akai", self._handle_wake, default=True),
+            pystray.MenuItem("Desplegar Akai", self._handle_deploy, default=True),
+            pystray.MenuItem("Abrir consola", self._handle_open_console),
             pystray.MenuItem("Reiniciar Akai", self._handle_restart),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Salir de Akai", self._handle_exit)
@@ -273,6 +301,7 @@ class TrayManager:
             title="Akai OS Assistant — En reposo",
             menu=menu
         )
+        self.icon._akai_left_click_cb = self._handle_wake
 
         try:
             self.icon.run_detached()
