@@ -72,7 +72,8 @@
     file: 'Archivo',
     url: 'URL',
     scene: 'Escena',
-    wait: 'Pausa'
+    wait: 'Pausa',
+    display: 'Pantalla'
   };
 
   const tokenBayRefs = {

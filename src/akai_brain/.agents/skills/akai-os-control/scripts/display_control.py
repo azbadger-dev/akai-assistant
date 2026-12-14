@@ -119,11 +119,53 @@ def select_target_monitors(
     return (matched, None) if matched else ([], _invalid_monitor_error(target, available))
 
 
+_WIN32_LOCK_CACHE: dict[str, Any] = {}
+
+
+def _get_user32() -> Any:
+    """Retorna una instancia privada de `user32` aislada de `ctypes.windll.user32` (core.py)."""
+    cached = _WIN32_LOCK_CACHE.get("user32")
+    if cached is not None:
+        return cached
+    dll = ctypes.WinDLL("user32", use_last_error=True)
+    dll.EnumDisplayMonitors.argtypes = [wintypes.HDC, ctypes.POINTER(RECT), ctypes.c_void_p, wintypes.LPARAM]
+    dll.EnumDisplayMonitors.restype = wintypes.BOOL
+    dll.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFOEXW)]
+    dll.GetMonitorInfoW.restype = wintypes.BOOL
+    _WIN32_LOCK_CACHE["user32"] = dll
+    return dll
+
+
+def _get_dxva2() -> Any:
+    """Retorna una instancia privada de `dxva2` con firmas 64-bit explícitas."""
+    cached = _WIN32_LOCK_CACHE.get("dxva2")
+    if cached is not None:
+        return cached
+    dll = ctypes.WinDLL("dxva2", use_last_error=True)
+    dll.GetNumberOfPhysicalMonitorsFromHMONITOR.argtypes = [wintypes.HMONITOR, ctypes.POINTER(wintypes.DWORD)]
+    dll.GetNumberOfPhysicalMonitorsFromHMONITOR.restype = wintypes.BOOL
+    dll.GetPhysicalMonitorsFromHMONITOR.argtypes = [
+        wintypes.HMONITOR, wintypes.DWORD, ctypes.POINTER(PHYSICAL_MONITOR),
+    ]
+    dll.GetPhysicalMonitorsFromHMONITOR.restype = wintypes.BOOL
+    dll.GetMonitorBrightness.argtypes = [
+        wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD),
+        ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD),
+    ]
+    dll.GetMonitorBrightness.restype = wintypes.BOOL
+    dll.SetMonitorBrightness.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    dll.SetMonitorBrightness.restype = wintypes.BOOL
+    dll.DestroyPhysicalMonitors.argtypes = [wintypes.DWORD, ctypes.POINTER(PHYSICAL_MONITOR)]
+    dll.DestroyPhysicalMonitors.restype = wintypes.BOOL
+    _WIN32_LOCK_CACHE["dxva2"] = dll
+    return dll
+
+
 def _with_physical_monitor(
     h_monitor: int, callback: Callable[[Any, wintypes.HANDLE, str], Any]
 ) -> Any:
     """Abre handles físicos DDC/CI, ejecuta callback y destruye handles en finally."""
-    dxva2 = ctypes.windll.dxva2
+    dxva2 = _get_dxva2()
     count = wintypes.DWORD(0)
     if not dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR(h_monitor, ctypes.byref(count)) or count.value == 0:
         return None
@@ -169,7 +211,7 @@ def _read_ddc_monitor_entry(h_monitor: int, info: MONITORINFOEXW) -> dict[str, A
 
 def enumerate_ddc_monitors() -> list[dict[str, Any]]:
     """Enumera todos los monitores vía Win32 y consulta su soporte DDC/CI."""
-    user32 = ctypes.windll.user32
+    user32 = _get_user32()
     raw_entries: list[dict[str, Any]] = []
     enum_proc_type = ctypes.WINFUNCTYPE(
         wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(RECT), wintypes.LPARAM
@@ -184,7 +226,8 @@ def enumerate_ddc_monitors() -> list[dict[str, Any]]:
             raw_entries.append(entry)
         return True
 
-    user32.EnumDisplayMonitors(0, 0, enum_proc_type(_callback), 0)
+    enum_proc = enum_proc_type(_callback)
+    user32.EnumDisplayMonitors(0, None, enum_proc, 0)
     return sort_monitors_primary_first(raw_entries)
 
 

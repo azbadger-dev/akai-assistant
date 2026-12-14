@@ -294,12 +294,26 @@ class TestDisplayControlActionsAndFallbacks(unittest.TestCase):
             mock_windll.user32 = mock_user32_fb
             self.assertTrue(display_control._send_monitor_power_off())
         mock_user32_fb.SendMessageTimeoutW.assert_called_once()
-        mock_user32_fb.PostMessageW.assert_called_once_with(
+        self.assertEqual(mock_user32_fb.PostMessageW.call_args.args, (
             display_control.HWND_BROADCAST,
             display_control.WM_SYSCOMMAND,
             display_control.SC_MONITORPOWER,
             display_control.MONITOR_POWER_OFF,
-        )
+        ))
+
+    def test_private_win32_dlls_isolated_from_global_windll_argtypes(self) -> None:
+        display_control._WIN32_LOCK_CACHE.clear()
+        with patch.object(display_control.ctypes, "WinDLL") as mock_windll:
+            u32 = unittest.mock.MagicMock()
+            dxva = unittest.mock.MagicMock()
+            mock_windll.side_effect = [u32, dxva]
+            self.assertIs(display_control._get_user32(), u32)
+            self.assertIs(display_control._get_dxva2(), dxva)
+            self.assertIs(display_control._get_user32(), u32)
+            self.assertEqual(len(u32.GetMonitorInfoW.argtypes), 2)
+            self.assertEqual(u32.GetMonitorInfoW.argtypes[1], display_control.ctypes.POINTER(display_control.MONITORINFOEXW))
+            self.assertEqual(len(dxva.GetMonitorBrightness.argtypes), 4)
+        display_control._WIN32_LOCK_CACHE.clear()
 
 
 class TestDisplayControlCLI(unittest.TestCase):

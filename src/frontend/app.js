@@ -45,6 +45,7 @@
     weather: true,
     telemetry: true,
     lighting: true,
+    display: true,
     routines: true
   };
   let fastPathRoutinesTotal = 0;
@@ -160,6 +161,7 @@
     weather: 'Clima local',
     telemetry: 'Telemetría PC',
     lighting: 'Iluminación',
+    display: 'Pantallas',
     routines: 'Rutinas'
   };
 
@@ -195,6 +197,7 @@
       const anyRow2 = Boolean(
         fastPathEnabledModules.telemetry !== false ||
         fastPathEnabledModules.lighting !== false ||
+        fastPathEnabledModules.display !== false ||
         fastPathEnabledModules.routines !== false
       );
       row2.classList.toggle('is-all-disabled', !anyRow2);

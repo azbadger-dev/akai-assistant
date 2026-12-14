@@ -66,6 +66,45 @@ def _evaluate_step_health(
         if ms_val < 100 or ms_val > 3000:
             step_entry["status"] = "warning"
             step_entry["issue"] = "Pausa fuera de rango (100-3000 ms)"
+    elif s_type == "display":
+        d_action = str(step.get("action") or "").strip().lower()
+        raw_mon = step.get("monitor")
+        mon_str = str(raw_mon or "all").strip() or "all"
+        mon_lower = mon_str.lower()
+        mon_label = "todos" if mon_lower == "all" else ("principal" if mon_lower == "primary" else f"Mon {mon_str}")
+        if raw_mon is not None and (
+            not isinstance(raw_mon, str)
+            or (mon_lower not in ("all", "primary") and (not mon_str.isdigit() or int(mon_str) < 1))
+        ):
+            step_entry["status"] = "warning"
+            step_entry["issue"] = f"Monitor inválido en paso display: {raw_mon}"
+        if d_action == "set":
+            val = step.get("value")
+            if isinstance(val, int) and not isinstance(val, bool) and 0 <= val <= 100:
+                step_entry["target"] = f"Brillo {val}% ({mon_label})"
+            else:
+                step_entry["target"] = f"Brillo ?% ({mon_label})"
+                step_entry["status"] = "warning"
+                step_entry["issue"] = "Valor de brillo inválido (0-100)"
+        elif d_action == "adjust":
+            delta = step.get("delta")
+            if isinstance(delta, int) and not isinstance(delta, bool) and -100 <= delta <= 100 and delta != 0:
+                sign = "+" if delta > 0 else ""
+                step_entry["target"] = f"Brillo {sign}{delta}% ({mon_label})"
+            else:
+                step_entry["target"] = f"Ajuste brillo ? ({mon_label})"
+                step_entry["status"] = "warning"
+                step_entry["issue"] = "Delta de brillo inválido (-100..100, distinto de 0)"
+        elif d_action == "power-off":
+            delay = step.get("delay", 1.5)
+            step_entry["target"] = "Apagar pantallas"
+            if isinstance(delay, bool) or not isinstance(delay, (int, float)) or float(delay) < 0.0 or float(delay) > 10.0:
+                step_entry["status"] = "warning"
+                step_entry["issue"] = "Retardo de apagado inválido (0.0-10.0 s)"
+        else:
+            step_entry["target"] = f"Pantalla ({d_action or '?'})"
+            step_entry["status"] = "warning"
+            step_entry["issue"] = f"Acción de pantalla inválida: {d_action or '?'}"
     elif s_type != "app":
         step_entry["status"] = "warning"
         step_entry["issue"] = f"Tipo de paso desconocido: {s_type or '?'}"

@@ -312,3 +312,19 @@
   - `src/akai_brain/AGENTS.md` (línea `2. akai-os-control` actualizada con brillo y apagado de pantallas).
   - `docs/roadmap.md` (Sección 21 desglosada marcando `[x]` Brillo y Apagado de Pantallas `Spec 033`, conservando Wi-Fi/BT/Reloj/Calendario/Spotify `[ ]`).
 - **Métricas QA (`7/7 PASA`):** `tools/qa_baseline.py --all --strict-tray --strict-reqs` -> `VEREDICTO: PASS` (`87/87 unittest`, `0` advertencias nuevas de modularidad), `tests.test_display_control` `11/11`, hardware real AzDesktop 3 monitores (`G27q-20` `81 -> 76 -> 81` restaurado exacto; `Generic PnP Monitor` `100`; `Generic Non-PnP Monitor` `ddc_ci_unsupported`; `--action power-off --dry-run` `executed: false` y `--monitor 99` OK), `core.py`/`tray_manager.py`/`requirements.txt` intactos, `0` temporales.
+
+
+---
+
+### Spec 034 — Fast-Path de Control de Pantallas, Brillo y Paso de Rutina `display` (`0 Tokens`)
+- **Fecha:** 2026-12-14 | **Estado:** CERTIFICADO (`7/7 PASA`) | **Carpeta:** `specs/034-fastpath-display-control/`
+- **Archivos Creados:**
+  - `src/backend/fastpath_display.py` (`442` L, `<= 49` L/función, 0 imports UI/PyWebView/Mutex): carga única cacheada de `display_control.py` (`_load_display_control_module`), `DisplayIntent`, parser en español (`0..100` dígitos/palabras, presets `mínimo`/`mitad`/`máximo`, selectores `all` por defecto y `1..N`/`principal`/`secundario`/`tercero`/`cuarto`/`todos`), guardas anti-colisión estrictas `RF-05` (`lighting` + `lighting_aliases`, `shutdown` PC, `volumen`, negaciones, temporizadores, `silencio`, preguntas abiertas), `evaluate_display_command` (`set`, `adjust` `±20%` default, `get`, `power-off` directo en hilo daemon `delay=1.5s` sin confirmación, frases breves ante `partial`/`unsupported`/`available_monitors`) y `execute_display_routine_step`.
+  - `tests/test_fastpath_display.py` (`7` casos compuestos `unittest` stdlib con `FakeDisplayBackend` inyectado).
+- **Archivos Modificados:**
+  - `src/backend/fast_path_router.py` (`1868` L `<= 1920` L): integración bloque `2.5` en `evaluate_and_execute()`, resolución autónoma y aclaración `clarify_power_off` (`"las pantallas"`) en `resolve_clarification()`, y habilitación de `clarify_power_off` con `lighting` o `display` activo.
+  - `src/backend/fastpath_config.py` (`691` L `< 700` L, `<= 103` L/función): añadido `"display"` a `FASTPATH_MODULES` conservando `REQUIRED_V1_MODULES` retrocompatible para v1 sin esa clave; añadido `"display"` a `ALLOWED_STEP_TYPES` con `_validate_display_step` y `_validate_routines_section`.
+  - `src/backend/routine_executor.py`, `src/backend/routine_catalog.py`, `src/backend/core.py` (`4942` L, `+2` L en fallbacks de `get_fastpath_state`), `blueprints/fast_path_config.blueprint.json`.
+  - `src/frontend/index.html`, `src/frontend/app.js`, `src/frontend/expanded.js` (0 cambios CSS): botón `#btn-fp-display` (`data-module="display"`) en Pág. 3 (`#fastpath-domains-row-2`) y `STEP_TYPE_LABELS.display = 'Pantalla'` en Consola `Rutinas`.
+  - `src/akai_brain/.agents/skills/akai-fastpath-manager/SKILL.md` (dominio `"display"` + ejemplos de pasos `"display"`).
+- **Métricas QA (`7/7 PASA`):** `qa_baseline.py --all --strict-tray --strict-reqs` = `PASS` (`95/95 unittest` incluyendo aislamiento `ctypes.WinDLL("user32"/"dxva2")` en `display_control.py` frente al `argtypes` global de `core.py` en `test_display_control.py`, `0` warns nuevos de modularidad, `0` leaks estáticos), `tests.test_fastpath_display` `7/7` (`0.080s`), PyWebView WebView2 Pág. 3 (`#settings-module` `210×212 px`, `#fastpath-domains-row-2` `scrollWidth=184 == clientWidth=184`, `#btn-fp-display` `19×19 px`, IPC `false->true` persistido en disco), AzDesktop vivo simulando `core.MONITORINFO` en `windll.user32` (`"que brillo tengo"` -> `139.4 ms` Mon 1 y Mon 2 `100%`; `"baja el brillo un 5 por ciento"` -> `95%` en compatibles; restaurado a `100%`), `0` archivos en `scratch/` y `0` zombis.

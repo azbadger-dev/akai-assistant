@@ -6,6 +6,7 @@
     "weather": true,
     "telemetry": true,
     "lighting": true,
+    "display": true,
     "routines": true
   },
   "apps": {

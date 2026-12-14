@@ -27,6 +27,7 @@ import psutil
 from bootstrap import resolve_repo_root
 from fastpath_audio_cache import FastPathAudioCache
 from fastpath_config import FastPathCompiledConfig, FastPathConfigManager
+from fastpath_display import evaluate_display_command
 from routine_executor import RoutineExecutor
 from user_profile import fetch_local_weather, get_user_profile
 
@@ -1057,6 +1058,17 @@ class FastPathRouter:
             logger.info(f"[FastPathRouter] Coincidencia en Consulta Rápida ({latency_ms:.2f} ms): {quick_query_result.texto_orbe}")
             return quick_query_result
 
+        # 2.5. CONTROL DE PANTALLAS Y BRILLO (Spec 034)
+        if snap.enabled_modules.get("display", True):
+            display_result = evaluate_display_command(
+                clean, lighting_aliases=self._get_lighting_aliases(snap),
+                repo_root=self.repo_root, result_cls=FastPathResult,
+            )
+            if display_result:
+                latency_ms = (time.perf_counter() - t0) * 1000.0
+                logger.info(f"[FastPathRouter] Coincidencia en Pantallas ({latency_ms:.2f} ms): {display_result.texto_orbe}")
+                return display_result
+
         # ----------------------------------------------------------------------
         # 3. EVALUAR DOMÓTICA DIRECTA MAGIC HOME Y ESCENAS
         # ----------------------------------------------------------------------
@@ -1261,6 +1273,11 @@ class FastPathRouter:
                     target_set.add(na)
 
         return alias_map
+
+    def _get_lighting_aliases(self, snap: FastPathCompiledConfig) -> Set[str]:
+        devices_map = self.device_manager.get_devices()
+        alias_map = self._build_lighting_alias_map(snap, devices_map)
+        return {alias for aliases in alias_map.values() for alias in aliases}
 
     def _match_lighting_targets(
         self,
@@ -1569,6 +1586,7 @@ class FastPathRouter:
         suffix = self._get_name_suffix()
         apps_enabled = snap.enabled_modules.get("apps", True)
         lighting_enabled = snap.enabled_modules.get("lighting", True)
+        display_enabled = snap.enabled_modules.get("display", True)
 
         if apps_enabled and _TRUNCATED_APP_RE.match(core_phrase):
             return FastPathResult(
@@ -1597,7 +1615,7 @@ class FastPathRouter:
                 action="clarify_power_on",
             )
 
-        if lighting_enabled and _TRUNCATED_POWER_OFF_RE.match(core_phrase):
+        if (lighting_enabled or display_enabled) and _TRUNCATED_POWER_OFF_RE.match(core_phrase):
             return FastPathResult(
                 voz=f"¿Qué quieres que apague{suffix}?",
                 texto_orbe="¿Qué apago?",
@@ -1738,6 +1756,14 @@ class FastPathRouter:
                 if quick_res:
                     return quick_res, None
 
+                if snap.enabled_modules.get("display", True):
+                    disp_res = evaluate_display_command(
+                        probe, lighting_aliases=self._get_lighting_aliases(snap),
+                        repo_root=self.repo_root, result_cls=FastPathResult,
+                    )
+                    if disp_res:
+                        return disp_res, None
+
                 if snap.enabled_modules.get("lighting", True) and self._is_autonomous_lighting_command(probe, snap):
                     light_res = self._evaluate_lighting(probe, snap=snap)
                     if light_res:
@@ -1809,6 +1835,13 @@ class FastPathRouter:
                 shutdown_res = self._evaluate_shutdown("apaga la computadora")
                 if shutdown_res:
                     return shutdown_res, None
+            if snap.enabled_modules.get("display", True) and re.search(r"\b(?:pantalla|pantallas|monitor|monitores|display|displays)\b", target_clean):
+                disp_res = evaluate_display_command(
+                    f"apaga {target_clean}", lighting_aliases=self._get_lighting_aliases(snap),
+                    repo_root=self.repo_root, result_cls=FastPathResult,
+                )
+                if disp_res:
+                    return disp_res, None
             if snap.enabled_modules.get("lighting", True):
                 if target_clean in _COLLECTIVE_LIGHT_REPLIES:
                     if not self.device_manager.has_devices():

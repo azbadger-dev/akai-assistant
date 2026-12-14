@@ -29,15 +29,10 @@ from routine_catalog import build_routines_catalog
 _DEFAULT_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 
-FASTPATH_MODULES: Tuple[str, ...] = (
-    "apps",
-    "datetime",
-    "weather",
-    "telemetry",
-    "lighting",
-    "routines",
-)
-ALLOWED_STEP_TYPES: Tuple[str, ...] = ("app", "file", "url", "scene", "wait")
+REQUIRED_V1_MODULES: Tuple[str, ...] = ("apps", "datetime", "weather", "telemetry", "lighting", "routines")
+FASTPATH_MODULES: Tuple[str, ...] = ("apps", "datetime", "weather", "telemetry", "lighting", "display", "routines")
+ALLOWED_STEP_TYPES: Tuple[str, ...] = ("app", "file", "url", "scene", "wait", "display")
+ALLOWED_DISPLAY_STEP_ACTIONS: Tuple[str, ...] = ("set", "adjust", "power-off")
 ALLOWED_LAUNCH_TYPES: Tuple[str, ...] = ("path", "uwp", "start_menu", "uri")
 MAX_ROUTINE_STEPS: int = 8
 MIN_TRIGGER_LENGTH: int = 4
@@ -114,6 +109,33 @@ def validate_trigger_phrase(raw_trigger: Any) -> Tuple[bool, str, str]:
     return True, norm, ""
 
 
+def _validate_display_step(idx: int, step: Dict[str, Any]) -> List[str]:
+    """Valida un paso declarativo `type == 'display'`."""
+    errors: List[str] = []
+    action = step.get("action")
+    if not isinstance(action, str) or action not in ALLOWED_DISPLAY_STEP_ACTIONS:
+        return [f"Paso #{idx + 1} (display): 'action' inválida ('{action}'); permitidas: {ALLOWED_DISPLAY_STEP_ACTIONS}."]
+    if "monitor" in step and step["monitor"] is not None:
+        mon = step["monitor"]
+        if not isinstance(mon, str) or not mon.strip() or _has_control_chars(mon):
+            errors.append(f"Paso #{idx + 1} (display): 'monitor' debe ser 'all', 'primary' o índice '1'..'N'.")
+        elif mon.strip().lower() not in ("all", "primary") and (not mon.strip().isdigit() or int(mon.strip()) < 1):
+            errors.append(f"Paso #{idx + 1} (display): 'monitor' inválido '{mon}'.")
+    if action == "set":
+        val = step.get("value")
+        if isinstance(val, bool) or not isinstance(val, int) or val < 0 or val > 100:
+            errors.append(f"Paso #{idx + 1} (display.set): 'value' debe ser entero entre 0 y 100.")
+    elif action == "adjust":
+        delta = step.get("delta")
+        if isinstance(delta, bool) or not isinstance(delta, int) or delta < -100 or delta > 100 or delta == 0:
+            errors.append(f"Paso #{idx + 1} (display.adjust): 'delta' debe ser entero en [-100, 100] distinto de 0.")
+    elif action == "power-off" and "delay" in step and step["delay"] is not None:
+        delay = step["delay"]
+        if isinstance(delay, bool) or not isinstance(delay, (int, float)) or float(delay) < 0.0 or float(delay) > 10.0:
+            errors.append(f"Paso #{idx + 1} (display.power-off): 'delay' debe estar en [0.0, 10.0].")
+    return errors
+
+
 def validate_routine_steps(steps: Any) -> Tuple[bool, List[str]]:
     """Valida la lista de pasos declarativos de una rutina contra la lista blanca cerrada."""
     errors: List[str] = []
@@ -159,8 +181,45 @@ def validate_routine_steps(steps: Any) -> Tuple[bool, List[str]]:
                 errors.append(f"Paso #{idx + 1} (wait): 'ms' debe ser entero.")
             elif ms < MIN_WAIT_MS or ms > MAX_WAIT_MS:
                 errors.append(f"Paso #{idx + 1} (wait): 'ms' ({ms}) fuera de rango [{MIN_WAIT_MS}, {MAX_WAIT_MS}].")
+        elif step_type == "display":
+            errors.extend(_validate_display_step(idx, step))
 
     return len(errors) == 0, errors
+
+
+def _validate_routines_section(routines: Any, errors: List[str]) -> None:
+    """Valida la sección `routines` del archivo `fast_path_config.json`."""
+    if not isinstance(routines, dict):
+        errors.append("'routines' debe ser un diccionario.")
+        return
+    for r_id, r_def in routines.items():
+        if not isinstance(r_id, str) or not r_id.strip():
+            errors.append("ID de rutina inválido en 'routines'.")
+            continue
+        if not isinstance(r_def, dict):
+            errors.append(f"'routines.{r_id}' debe ser un diccionario.")
+            continue
+        r_name = r_def.get("name")
+        if not isinstance(r_name, str) or not r_name.strip():
+            errors.append(f"'routines.{r_id}.name' debe ser texto no vacío.")
+        if not isinstance(r_def.get("enabled"), bool):
+            errors.append(f"'routines.{r_id}.enabled' debe ser booleano estricto.")
+        if not isinstance(r_def.get("voice_phrase", ""), str):
+            errors.append(f"'routines.{r_id}.voice_phrase' debe ser texto.")
+        r_cached = r_def.get("cached_audio")
+        if r_cached is not None and not is_safe_cache_filename(r_cached):
+            errors.append(f"'routines.{r_id}.cached_audio' inválido: '{r_cached}'.")
+        triggers = r_def.get("triggers")
+        if not isinstance(triggers, list) or len(triggers) == 0:
+            errors.append(f"'routines.{r_id}.triggers' debe ser una lista no vacía.")
+        else:
+            for trig in triggers:
+                ok_t, _, err_t = validate_trigger_phrase(trig)
+                if not ok_t:
+                    errors.append(f"'routines.{r_id}': {err_t}")
+        ok_steps, step_errors = validate_routine_steps(r_def.get("steps"))
+        if not ok_steps:
+            errors.extend(f"'routines.{r_id}': {se}" for se in step_errors)
 
 
 def validate_fastpath_config(payload: Any) -> Tuple[bool, List[str]]:
@@ -177,10 +236,13 @@ def validate_fastpath_config(payload: Any) -> Tuple[bool, List[str]]:
     if not isinstance(enabled_modules, dict):
         errors.append("'enabled_modules' debe ser un diccionario.")
     else:
-        for mod in FASTPATH_MODULES:
+        for mod in REQUIRED_V1_MODULES:
             if mod not in enabled_modules:
                 errors.append(f"Falta módulo obligatorio en 'enabled_modules': '{mod}'.")
             elif not isinstance(enabled_modules[mod], bool):
+                errors.append(f"'enabled_modules.{mod}' debe ser booleano estricto.")
+        for mod in FASTPATH_MODULES:
+            if mod not in REQUIRED_V1_MODULES and mod in enabled_modules and not isinstance(enabled_modules[mod], bool):
                 errors.append(f"'enabled_modules.{mod}' debe ser booleano estricto.")
 
     apps = payload.get("apps")
@@ -260,43 +322,7 @@ def validate_fastpath_config(payload: Any) -> Tuple[bool, List[str]]:
                         if p_field in p_val and not isinstance(p_val[p_field], str):
                             errors.append(f"'lighting.device_phrases.{dev_key}.{p_field}' debe ser string.")
 
-    routines = payload.get("routines")
-    if not isinstance(routines, dict):
-        errors.append("'routines' debe ser un diccionario.")
-    else:
-        for r_id, r_def in routines.items():
-            if not isinstance(r_id, str) or not r_id.strip():
-                errors.append("ID de rutina inválido en 'routines'.")
-                continue
-            if not isinstance(r_def, dict):
-                errors.append(f"'routines.{r_id}' debe ser un diccionario.")
-                continue
-            r_name = r_def.get("name")
-            if not isinstance(r_name, str) or not r_name.strip():
-                errors.append(f"'routines.{r_id}.name' debe ser texto no vacío.")
-            r_enabled = r_def.get("enabled")
-            if not isinstance(r_enabled, bool):
-                errors.append(f"'routines.{r_id}.enabled' debe ser booleano estricto.")
-            r_voice = r_def.get("voice_phrase", "")
-            if not isinstance(r_voice, str):
-                errors.append(f"'routines.{r_id}.voice_phrase' debe ser texto.")
-            r_cached = r_def.get("cached_audio")
-            if r_cached is not None and not is_safe_cache_filename(r_cached):
-                errors.append(f"'routines.{r_id}.cached_audio' inválido: '{r_cached}'.")
-
-            triggers = r_def.get("triggers")
-            if not isinstance(triggers, list) or len(triggers) == 0:
-                errors.append(f"'routines.{r_id}.triggers' debe ser una lista no vacía.")
-            else:
-                for trig in triggers:
-                    ok_t, _, err_t = validate_trigger_phrase(trig)
-                    if not ok_t:
-                        errors.append(f"'routines.{r_id}': {err_t}")
-
-            ok_steps, step_errors = validate_routine_steps(r_def.get("steps"))
-            if not ok_steps:
-                for se in step_errors:
-                    errors.append(f"'routines.{r_id}': {se}")
+    _validate_routines_section(payload.get("routines"), errors)
 
     return len(errors) == 0, errors
 

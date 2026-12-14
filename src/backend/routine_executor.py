@@ -29,6 +29,7 @@ from fastpath_config import (
     normalize_config_text,
     validate_routine_steps,
 )
+from fastpath_display import execute_display_routine_step
 
 
 _DEFAULT_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -52,8 +53,9 @@ class RoutineExecutionSummary:
 class RoutineExecutor:
     """Ejecutor determinista y aislado de rutinas multi-paso sobre lista blanca cerrada."""
 
-    def __init__(self, repo_root: Optional[str] = None):
+    def __init__(self, repo_root: Optional[str] = None, display_backend: Any = None):
         self.repo_root = os.path.abspath(repo_root) if repo_root else _DEFAULT_REPO_ROOT
+        self.display_backend = display_backend
         self._last_tail_thread: Optional[threading.Thread] = None
 
     @staticmethod
@@ -206,6 +208,16 @@ class RoutineExecutor:
                 reason = f"Error aplicando escena '{raw_scene}': {exc}"
                 _log_routine_message(self.repo_root, "WARNING", f"[{routine_id}] {reason}")
                 return False, reason
+
+        if step_type == "display":
+            ok, reason = execute_display_routine_step(
+                step,
+                display_backend=self.display_backend,
+                repo_root=self.repo_root,
+            )
+            if not ok:
+                _log_routine_message(self.repo_root, "WARNING", f"[{routine_id}] {reason}")
+            return ok, reason
 
         reason = f"Tipo de paso no permitido: '{step_type}'"
         _log_routine_message(self.repo_root, "WARNING", f"[{routine_id}] {reason}")

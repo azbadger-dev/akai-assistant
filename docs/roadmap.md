@@ -697,6 +697,7 @@ Configurado de forma aislada dentro del entorno de Akai (`src/akai_brain/.agents
 * **Alcance:**
     * **Controles Puntuales de Hardware/SO (rescatados de la antigua Sección 18):**
         * `[x]` **Brillo y Apagado de Pantallas (`Spec 033`, `7/7 PASA`):** Control nativo multi-monitor DDC/CI (`dxva2.dll`) + fallback WMI y apagado directo síncrono en proceso (`SendMessageTimeoutW` 64-bit + fallback `PostMessageW`, `SC_MONITORPOWER=2`) dentro de `akai-os-control` (`display_control.py`, `87/87 unittest`).
+        * `[x]` **Fast-Path de Pantallas, Brillo y Rutinas `display` (`Spec 034`, `7/7 PASA`):** Resolución determinista `< 150 ms` (`0` tokens) para `set`/`adjust` (`±20%` default y presets)/`get`/`power-off` directo (`delay=1.5s`) + aclaración `clarify_power_off`, módulo configurable `"display"` retrocompatible, toggle `#btn-fp-display` en Pág. 3 y 6.º tipo de paso `"display"` en rutinas multi-paso y Consola (`94/94 unittest`).
         * `[ ]` **Conmutadores rápidos de Wi-Fi / Bluetooth:** Scripts nativos acotados dentro de `akai-os-control` (sin exponer un bridge arbitrario de PowerShell).
     * **Reloj y Alarmas:** Manejo de timers locales, cronómetros y eventos de alerta.
     * **Calendario:** Integración con Windows Graph API o Google Calendar.
