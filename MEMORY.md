@@ -25,14 +25,15 @@
 
 ## Estado Actual del Proyecto
 *   **Fase:** Desarrollo activo en rama pública `develop` (`azbadger-dev/akai-assistant`); rama `main` pública en modo "Próximamente" (solo `README.md`) hasta primera release estable.
-*   **Punto Actual:** **Spec 034 (`Fast-Path de Control de Pantallas, Brillo y Paso de Rutina display` — Sección 21)** completada y certificada **`7/7 PASA`** (`fastpath_display.py` 442L + router/clarify + módulo `"display"` + `#btn-fp-display` Pág. 3 + paso `"display"` en rutinas/Consola, `94/94 unittest`, `0` warns nuevos, `tray_manager.py`/`requirements.txt` intactos). Historial previo archivado en `.git-archive-log.md`.
+*   **Punto Actual:** **Spec 035 (`Onboarding Portable, Presets de Consumo y Fail Gracefully` — Sección 13)** implementada (`16/16 PASA` + ajustes Sandbox UX: pausa `1.5s`, arrastre 120 FPS, `agy` obligatorio sin Groq/*Configurar después*, guía/link `antigravity.google`, rojo sobrio, `pystray`/`pillow`/`psutil` en `requirements.txt`, retry modelos `openwakeword` y `_deferred_media_warmup` anti-race `clr`), pendiente de validación final del usuario en Windows Sandbox antes de `/commit`. Historial previo archivado en `.git-archive-log.md`.
 *   **Qué estamos haciendo:** Avanzamos **secuencialmente spec por spec** en `docs/roadmap.md` con `tray_manager.py` intacto.
 *   **Cola de Próximas Specs (orden de ejecución):**
-    1. **Secciones 13 y 14 (Siguiente bloque prioritario — Portabilidad/Comercial):** Onboarding Portable + Presets de Consumo + *Fail Gracefully* (`13`), y Framework Multi-Agente con Selector de Motor (`14`).
-    2. **Alto impacto y largo plazo (`15`, `16`, `20.4`, `21`):** Voz Full-Duplex (`15`), `AKAI Swarm & Station` (`16`), Conexión Móvil (`20.4`) y resto de Apps/SO (`21`: Wi-Fi/BT, Reloj, Calendario, Spotify).
+    1. **Secciones 14 y 15 (Siguiente bloque prioritario — Portabilidad/Comercial):** Instalador Portable / Setup Guiado con Ventana de Progreso (`14`) y Framework Multi-Agente con Selector de Motor (`15`).
+    2. **Alto impacto y largo plazo (`16`, `17`, `21.4`, `22`):** Voz Full-Duplex (`16`), `AKAI Swarm & Station` (`17`), Conexión Móvil (`21.4`) y resto de Apps/SO (`22`: Wi-Fi/BT, Reloj, Calendario, Spotify).
 *   **Estrategia de Cuota:** Abrir un **chat nuevo por cada spec**, usar `/sdd-lite` en specs de 3–6 archivos, `Model: "flash"` en `sdd-spec-writer`/`sdd-reviewer`/`sdd-qa`, y `/compact` en sesiones largas.
 
 ## Índice Resumido de Hitos (Detalle técnico en `docs/history.md` — On-Demand Only)
+*   **Spec 035 (`16/16 PASA`):** Onboarding PyWebView independiente en 2 partes (`onboarding_*`), `fail_gracefully.py` (9 códigos + fallback `Neon -> Hydrogen`), `presets_manager.py` (`efficient`/`maximum` + blueprints recortados sin tocar LTM), `quota_monitor.py` `is_weekly_only` (oculta `5h` en Consola) y Pág. 2 `⚙` con reinicio validado (`105/105 unittest`).
 *   **Spec 034 (`7/7 PASA`):** `fastpath_display.py` (442L) para `set`/`adjust` (`±20%`)/`get`/`power-off` directo (`1.5s` daemon) + `clarify_power_off`, guardas luz/PC/volumen, módulo `"display"` v1 retrocompatible, `#btn-fp-display` Pág. 3 y paso `"display"` en rutinas/Consola (`94/94 unittest`).
 *   **Spec 033 (`7/7 PASA`):** `display_control.py` DDC/CI + fallback WMI + `power-off` síncrono 64-bit (`SendMessageTimeoutW`/`PostMessageW`), éxito parcial, `SKILL.md`/`AGENTS.md` y `tests/test_display_control.py` (`11/11`; `87/87 unittest`).
 *   **Spec 032 (`19/19 PASA`):** Deshardcodeo total + `fastpath_config.py` (`mtime`, `device_phrases`, toggles/salud rutinas), `routine_executor.py`, `fastpath_audio_cache.py`, `akai-fastpath-manager`, Pág. 3 + Consola `Rutinas` (`71/71 unittest`).

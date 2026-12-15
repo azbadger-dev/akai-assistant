@@ -255,21 +255,43 @@ class QuotaMonitor:
         self._cooldown_window_label: str = "Gemini Models"
         self._cooldown_model: str = ""
 
+    @staticmethod
+    def _extract_remaining_fraction(raw_bucket: Dict[str, Any]) -> float:
+        """Extrae fracción restante [0.0, 1.0] soportando variantes de esquema en /usage."""
+        raw_frac = raw_bucket.get("remaining_fraction")
+        if raw_frac is not None:
+            try:
+                return max(0.0, min(1.0, float(raw_frac)))
+            except (TypeError, ValueError):
+                return 0.0
+
+        for pct_key in ("remaining_percentage", "remaining_percent", "percent_remaining", "remaining_pct"):
+            raw_pct_val = raw_bucket.get(pct_key)
+            if raw_pct_val is not None:
+                try:
+                    return max(0.0, min(1.0, float(raw_pct_val) / 100.0))
+                except (TypeError, ValueError):
+                    return 0.0
+
+        raw_used = raw_bucket.get("used_fraction")
+        if raw_used is not None:
+            try:
+                return max(0.0, min(1.0, 1.0 - float(raw_used)))
+            except (TypeError, ValueError):
+                return 0.0
+        return 0.0
+
     def _build_bucket_dict(
         self,
         raw_bucket: Dict[str, Any],
         now_local: datetime,
     ) -> Dict[str, Any]:
         bucket_id = str(raw_bucket.get("id") or "")
-        window = str(raw_bucket.get("window") or ("5h" if "5h" in bucket_id else "weekly"))
-        raw_frac = raw_bucket.get("remaining_fraction")
-        if raw_frac is None:
-            frac = 0.0
-        else:
-            try:
-                frac = max(0.0, min(1.0, float(raw_frac)))
-            except (TypeError, ValueError):
-                frac = 0.0
+        raw_window = str(raw_bucket.get("window") or "")
+        combined = f"{bucket_id} {raw_window}".lower()
+        is_5h = ("5h" in combined or "5_hour" in combined or "5 hour" in combined)
+        window = "5h" if is_5h else "weekly"
+        frac = self._extract_remaining_fraction(raw_bucket)
 
         raw_pct = max(0.0, min(100.0, frac * 100.0))
         severity = evaluate_bucket_severity(bucket_id or window, raw_pct)
@@ -318,6 +340,7 @@ class QuotaMonitor:
             "buckets": {},
             "five_hour": None,
             "weekly": None,
+            "is_weekly_only": False,
             "error": error_code,
             "error_message": error_message,
         }
@@ -335,14 +358,23 @@ class QuotaMonitor:
         if not isinstance(payload, dict):
             return self.build_error_snapshot("invalid_json", "Estructura de respuesta inesperada en /usage.")
 
-        usage_obj = payload.get("usage") or {}
-        total_tokens = int(usage_obj.get("total_tokens", 0) or 0)
+        usage_obj = payload.get("usage")
+        if not isinstance(usage_obj, dict):
+            usage_obj = {}
+        try:
+            total_tokens = int(usage_obj.get("total_tokens", 0) or 0)
+        except (TypeError, ValueError):
+            total_tokens = 0
 
-        cmd_data = (payload.get("command") or {}).get("data") or {}
+        cmd_obj = payload.get("command")
+        cmd_data = (cmd_obj.get("data") if isinstance(cmd_obj, dict) else None) or {}
         groups = cmd_data.get("groups") or []
         gemini_group = None
         for grp in groups:
-            if isinstance(grp, dict) and str(grp.get("name", "")).strip().lower() == "gemini models":
+            if not isinstance(grp, dict):
+                continue
+            grp_name = str(grp.get("name", "")).strip().lower()
+            if grp_name in ("gemini models", "gemini"):
                 gemini_group = grp
                 break
 
@@ -391,6 +423,7 @@ class QuotaMonitor:
             "buckets": buckets_map,
             "five_hour": bucket_5h,
             "weekly": bucket_weekly,
+            "is_weekly_only": bool(bucket_weekly is not None and bucket_5h is None),
             "error": None,
             "error_message": None,
         }
@@ -599,6 +632,9 @@ class QuotaMonitor:
         if blocked_win == "gemini-5h" and isinstance(b5, dict):
             recovered = float(b5.get("remaining_pct", 0.0)) > 0.5
         elif blocked_win == "gemini-weekly" and isinstance(bw, dict):
+            recovered = float(bw.get("remaining_pct", 0.0)) > 0.5
+        elif blocked_win == "gemini-5h" and b5 is None and isinstance(bw, dict):
+            # Cuenta gratuita sin bucket 5h: evaluar recuperación usando el bucket semanal presente
             recovered = float(bw.get("remaining_pct", 0.0)) > 0.5
         else:
             values = [float(b.get("remaining_pct", 0.0)) for b in (b5, bw) if isinstance(b, dict)]

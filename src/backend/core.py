@@ -82,6 +82,17 @@ from single_instance import SingleInstanceManager
 from tray_manager import TrayManager
 from quota_monitor import QuotaMonitor
 from intent_filters import is_standby_command
+from fail_gracefully import build_neon_fallback_notice, format_runtime_dock_payload, log_technical_error
+from onboarding_manager import (
+    build_onboarding_payload,
+    cancel_onboarding_tts_watchdog,
+    check_internet_fast,
+    destroy_onboarding_window,
+    open_onboarding_window,
+    run_first_run_sequence,
+    schedule_open_onboarding_after_pause,
+)
+from presets_manager import apply_consumption_preset, ensure_brain_artifacts_for_preset, get_active_preset
 from media_controller import (
     MediaController,
     DEFAULT_MEDIA_DUCK_VOLUME,
@@ -2322,6 +2333,7 @@ class AkaiApi:
             "media_lock_mode": str(media_snapshot["mode"]),
             "media_lock_app": str(media_snapshot["app"]),
             "fastpath": self.get_fastpath_state(),
+            "consumption_preset": get_active_preset(os.path.abspath(os.path.join(backend_dir, "..", ".."))),
         }
 
     def get_fastpath_state(self) -> Dict[str, Any]:
@@ -2741,6 +2753,29 @@ class AkaiApi:
         except Exception:
             return False
 
+    def open_onboarding(self) -> Dict[str, Any]:
+        """Abre o enfoca la ventana independiente del Asistente Inicial (Spec 035)."""
+        return _open_onboarding_window_from_core()
+
+    def get_consumption_preset(self) -> Dict[str, Any]:
+        """Retorna el preset de consumo activo ('efficient' | 'maximum')."""
+        root = os.path.abspath(os.path.join(backend_dir, "..", ".."))
+        return {"ok": True, "preset": get_active_preset(root)}
+
+    def set_consumption_preset(self, preset: str) -> Dict[str, Any]:
+        """Guarda el preset en config.json y materializa AGENTS.md + mcp_config.json."""
+        root = os.path.abspath(os.path.join(backend_dir, "..", ".."))
+        res = apply_consumption_preset(preset, repo_root=root, persist_config=True)
+        if res.get("ok") and dock_window:
+            try:
+                dock_window.evaluate_js(
+                    f"if(typeof window.setConsumptionPresetState === 'function') "
+                    f"window.setConsumptionPresetState({json.dumps(res['preset'])});"
+                )
+            except Exception:
+                pass
+        return res
+
     def expand_to_large(self):
         """Transición de Previsualizador Compacto a Ventana Grande (RF-12, Spec 029)."""
         global is_expanded_open, expanded_window_mode
@@ -2827,7 +2862,7 @@ class AkaiApi:
     def on_tts_finished(self, audio_type: str = "final"):
         """Notificación de fin de locución emitida por el frontend (RF-8, RF-9, RF-10, RNF-4)."""
         global last_espera_respuesta, ack_audio_playing, ack_finished_event, _pending_ack_release_id
-        global current_reasoning_mode, awaiting_reasoning_confirmation, current_engine_status, is_replay_playing
+        global current_reasoning_mode, awaiting_reasoning_confirmation, current_engine_status, is_replay_playing, is_standby
         is_replay_playing = False
         print(f"[Backend] Locución TTS culminada. Tipo: '{audio_type}'. Espera respuesta: {last_espera_respuesta} | Modo: {current_reasoning_mode}")
         if audio_type == "ack":
@@ -2896,22 +2931,22 @@ class AkaiApi:
                     dock_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
             threading.Thread(target=_auto_standby_after_greeting, daemon=True).start()
         elif audio_type == "onboarding":
+            cancel_onboarding_tts_watchdog()
             if audio_engine_instance:
                 audio_engine_instance.is_processing_locked = False
-            if is_standby:
-                current_engine_status = "STANDBY"
-                release_media_hold("onboarding_standby")
-                return
-            if last_espera_respuesta and audio_engine_instance:
-                current_engine_status = "LISTENING"
-                if tray_manager_instance:
-                    tray_manager_instance.update_status("LISTENING")
-                audio_engine_instance.trigger_auto_mic()
-            else:
-                current_engine_status = "FALLBACK" if is_audio_fallback else "WAITING"
-                _sync_idle_tray_and_mic_lock_status()
-                _push_mic_lock_state_to_ui()
-                release_media_hold("onboarding_complete")
+            is_standby = True
+            current_engine_status = "STANDBY"
+            last_espera_respuesta = False
+            _sync_idle_tray_and_mic_lock_status()
+            release_media_hold("onboarding_complete")
+            if dock_window:
+                dock_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
+            schedule_open_onboarding_after_pause(
+                _open_onboarding_window_from_core,
+                delay_seconds=1.5,
+                is_shutting_down_fn=lambda: _akai_shutting_down,
+            )
+            return
 
     def minimize_to_mini(self):
         """Contrae el Dock a Modo Mini-Visualizador (88 × 88 px) con coreografía en 2 tiempos (Spec 029)."""
@@ -3767,6 +3802,34 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
                 print(f"[Backend] Interacción #{current_id} descartada por nueva orden durante Deep Brain.")
                 return
 
+            neon_fallback_applied = False
+            if response.get("error_code"):
+                err_code = str(response["error_code"])
+                repo_root_local = os.path.abspath(os.path.join(backend_dir, "..", ".."))
+                log_technical_error(
+                    "Core", err_code, response.get("error_detail") or response.get("voz") or err_code, repo_root=repo_root_local
+                )
+                if err_code == "MODEL_NOT_ALLOWED" and "neon" in str(response.get("failed_model") or "").lower():
+                    current_reasoning_mode = "LOW"
+                    is_reasoning_run = False
+                    awaiting_reasoning_confirmation = False
+                    set_deep_focus_ui(False)
+                    if tray_manager_instance:
+                        tray_manager_instance.update_status("THINKING")
+                    await daemon.switch_reasoning_mode("LOW")
+                    retry_resp = await daemon.send_instruction(texto, on_stream_callback=stream_callback)
+                    if global_interaction_id != current_id:
+                        return
+                    if not retry_resp.get("error_code") and not retry_resp.get("quota_exceeded"):
+                        neon_fallback_applied = True
+                        response = retry_resp
+                    elif retry_resp.get("quota_exceeded"):
+                        response = retry_resp
+                    else:
+                        response = format_runtime_dock_payload(str(retry_resp.get("error_code") or "AGY_OUTPUT_INVALID"))
+                else:
+                    response = format_runtime_dock_payload(err_code)
+
             is_quota_exceeded_turn = bool(response.get("quota_exceeded"))
             if is_quota_exceeded_turn and quota_monitor:
                 quota_payload = await quota_monitor.handle_quota_exhausted(
@@ -3796,6 +3859,8 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
                 voz = f"El modo avanzado no respondió a tiempo, así que lo resolví con el modelo base. {voz}"
             texto_orbe = sanitize_orb_text(response.get("texto_orbe", "").strip())
             modulo_izquierdo = response.get("modulo_izquierdo")
+            if neon_fallback_applied and not is_quota_exceeded_turn:
+                voz, modulo_izquierdo = build_neon_fallback_notice(voz, modulo_izquierdo)
             espera = response.get("espera_respuesta", False)
             recovered = response.get("recovered", False)
             last_espera_respuesta = espera
@@ -4122,152 +4187,70 @@ async def synthesize_speech_bytes(text_to_speak: str, rate: str = "+0%") -> byte
     return None
 
 def _wait_for_internet_connection(timeout_seconds: float = 2.0) -> bool:
-    """Verifica rápidamente la conexión a Internet tras iniciar Windows (<150ms si está online)."""
-    import socket
-    start = time.time()
-    targets = [("1.1.1.1", 53), ("8.8.8.8", 53), ("www.google.com", 80)]
-    while time.time() - start < timeout_seconds:
-        for host, port in targets:
+    """Verifica rápidamente la conexión a Internet delegando en onboarding_manager."""
+    return check_internet_fast(timeout_seconds=timeout_seconds)
+
+def _push_preset_to_dock(preset: str) -> None:
+    if dock_window:
+        try:
+            dock_window.evaluate_js(
+                f"if(typeof window.setConsumptionPresetState === 'function') "
+                f"window.setConsumptionPresetState({json.dumps(preset)});"
+            )
+        except Exception:
+            pass
+
+def _open_onboarding_window_from_core() -> Dict[str, Any]:
+    """Abre o enfoca la 3.ª ventana de Onboarding delegando en onboarding_manager."""
+    root = os.path.abspath(os.path.join(backend_dir, "..", ".."))
+    return open_onboarding_window(
+        repo_root=root,
+        icon_path=os.path.join(root, "assets", "akai.ico"),
+        on_preset_changed=_push_preset_to_dock,
+    )
+
+def _set_onboarding_ui_state(speaking: bool, html_rendered: Optional[str] = None) -> None:
+    global onboarding_pending, is_standby, is_minimized, is_settings_open
+    global current_engine_status, current_left_module_html, last_espera_respuesta
+    onboarding_pending = False
+    last_espera_respuesta = False
+    if speaking:
+        is_standby = is_minimized = is_settings_open = False
+        current_engine_status = "SPEAKING"
+        current_left_module_html = html_rendered
+    else:
+        is_standby = True
+        current_engine_status = "STANDBY"
+        if audio_engine_instance:
+            audio_engine_instance.is_processing_locked = False
+        _sync_idle_tray_and_mic_lock_status()
+        if dock_window:
             try:
-                s = socket.create_connection((host, port), timeout=0.3)
-                s.close()
-                return True
-            except OSError:
+                dock_window.evaluate_js("if(typeof window.collapseToTaskbar === 'function') window.collapseToTaskbar();")
+            except Exception:
                 pass
-        time.sleep(0.2)
-    return False
-
-def build_onboarding_payload() -> Dict[str, Any]:
-    """
-    Genera localmente el guión determinista y la tarjeta visual de bienvenida en primera ejecución
-    (0 tokens LLM, < 1 ms, contrato estricto de 4 campos JSON, solo tarjetas numeradas y viñetas ligeras).
-    """
-    voz = (
-        "Hola, soy Akai, tu asistente ultraligera para Windows. "
-        "Puedo abrir aplicaciones, buscar archivos locales, resolver dudas rápidas o con razonamiento avanzado, "
-        "recordar tus preferencias y automatizar tareas. "
-        "Cuando me necesites, solo di: Oye Akai. "
-        "Para empezar, ¿cómo te llamas o en qué te ayudo hoy?"
-    )
-    texto_orbe = sanitize_orb_text("¡Hola! Soy Akai")
-    modulo_izquierdo = (
-        "### ✨ Hola, soy Akai\n"
-        "[1] **Control y Búsqueda**\n"
-        "• Apps, archivos y métricas.\n"
-        "[2] **Memoria e Inteligencia**\n"
-        "• Recuerdos y análisis.\n"
-        "[3] **Invocación por Voz**\n"
-        "• Di **\"Oye Akai\"** para hablar."
-    )
-    return {
-        "voz": voz,
-        "texto_orbe": texto_orbe,
-        "modulo_izquierdo": modulo_izquierdo,
-        "espera_respuesta": True,
-    }
-
 
 def _run_onboarding_presentation() -> None:
-    """
-    Ejecuta la Presentación de Bienvenida de primera ejecución (Spec 020 RF-17..RF-22).
-    Aplica la Regla Anti-Glitch ante ausencia de red o fallo TTS y sella
-    `onboarding_completed: true` en `config.json` exclusivamente tras confirmar despacho.
-    """
-    global onboarding_pending, _onboarding_in_progress
-    global is_standby, is_minimized, is_settings_open, current_engine_status, current_left_module_html, last_espera_respuesta
-
+    """Delega la secuencia de primer arranque a onboarding_manager sin sellar prematuramente."""
+    global _onboarding_in_progress
     with _onboarding_lock:
         if not onboarding_pending or _onboarding_in_progress:
             return
         _onboarding_in_progress = True
-
-    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    dispatched_successfully = False
     try:
-        logging.info("[Onboarding] Iniciando presentación de bienvenida de primera ejecución...")
-        has_internet = _wait_for_internet_connection(timeout_seconds=2.0)
-        if not has_internet:
-            logging.warning(
-                "[Onboarding] Sin conexión a internet; aplicando regla anti-glitch en STANDBY (onboarding_completed=False)."
-            )
-            return
-
-        payload = build_onboarding_payload()
-        voz = payload["voz"]
-        texto_orbe = sanitize_orb_text(payload["texto_orbe"])
-        html_rendered = parse_markdown_to_html(payload["modulo_izquierdo"])
-
-        for _ in range(20):
-            if backend_async_loop.loop.is_running():
-                break
-            time.sleep(0.05)
-
-        b64_audio: Optional[str] = None
-        if backend_async_loop.loop.is_running():
-            try:
-                future_tts = asyncio.run_coroutine_threadsafe(
-                    synthesize_speech_bytes(voz, rate="+0%"),
-                    backend_async_loop.loop,
-                )
-                audio_bytes = future_tts.result(timeout=25.0)
-                if audio_bytes:
-                    b64_audio = base64.b64encode(audio_bytes).decode("utf-8")
-            except Exception as tts_err:
-                logging.warning(f"[Onboarding] Error en síntesis TTS de bienvenida ({type(tts_err).__name__}): {tts_err}")
-
-        if not b64_audio:
-            logging.warning(
-                "[Onboarding] Cascada TTS sin audio válido; aplicando regla anti-glitch en STANDBY (onboarding_completed=False)."
-            )
-            return
-
-        if not _dock_loaded_event.wait(timeout=8.0) or not dock_window:
-            logging.warning("[Onboarding] dock_window/DOM no disponible tras espera; manteniendo STANDBY.")
-            return
-
-        if audio_engine_instance:
-            audio_engine_instance.is_processing_locked = True
-
-        onboarding_pending = False
-        is_standby = False
-        is_minimized = False
-        is_settings_open = False
-        current_engine_status = "SPEAKING"
-        current_left_module_html = html_rendered
-        last_espera_respuesta = True
-
-        set_dock_hit_region(has_left_module=True)
-        set_window_visible(dock_window, True)
-        if tray_manager_instance:
-            tray_manager_instance.update_status("SPEAKING")
-
-        dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
-        dock_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
-        acquire_media_hold("onboarding")
-        dock_window.evaluate_js(
-            f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice("
-            f"{json.dumps(b64_audio)}, {json.dumps(texto_orbe)}, "
-            f"{json.dumps(html_rendered)}, true, 'onboarding');"
+        run_first_run_sequence(
+            repo_root=os.path.abspath(os.path.join(backend_dir, "..", "..")),
+            synthesize_tts_fn=synthesize_speech_bytes, backend_loop=backend_async_loop,
+            dock_loaded_event=_dock_loaded_event, dock_window=dock_window,
+            audio_engine=audio_engine_instance, tray_manager=tray_manager_instance,
+            acquire_media_hold_fn=acquire_media_hold, release_media_hold_fn=release_media_hold,
+            set_dock_hit_region_fn=lambda has_left: set_dock_hit_region(has_left_module=has_left),
+            set_window_visible_fn=set_window_visible, parse_markdown_fn=parse_markdown_to_html,
+            sanitize_orb_fn=sanitize_orb_text,
+            on_speaking_started_fn=lambda html_r: _set_onboarding_ui_state(True, html_r),
+            on_fallback_standby_fn=lambda: _set_onboarding_ui_state(False),
+            open_window_fn=_open_onboarding_window_from_core,
         )
-        dispatched_successfully = True
-        mark_onboarding_completed(repo_root=repo_root)
-        logging.info("[Onboarding] Presentación de bienvenida despachada y onboarding_completed sellado.")
-    except Exception as exc:
-        logging.error(f"[Onboarding] Error durante la presentación de bienvenida: {exc}")
-        if not dispatched_successfully:
-            release_media_hold("onboarding_error")
-            onboarding_pending = True
-            is_standby = True
-            last_espera_respuesta = False
-            if audio_engine_instance:
-                audio_engine_instance.is_processing_locked = False
-            if tray_manager_instance:
-                tray_manager_instance.update_status("STANDBY")
-            if dock_window:
-                try:
-                    set_window_visible(dock_window, False)
-                except Exception:
-                    pass
     finally:
         _onboarding_in_progress = False
 
@@ -4578,6 +4561,10 @@ def exit_akai():
 
 def _close_windows_and_exit():
     try:
+        destroy_onboarding_window()
+    except Exception:
+        pass
+    try:
         if dock_window:
             dock_window.destroy()
     except Exception:
@@ -4605,9 +4592,12 @@ def main():
     parser.add_argument("--standby", action="store_true", help="Inicia Akai en reposo (STANDBY)")
     parser.add_argument("--wake", action="store_true", help="Despierta Akai inmediatamente en modo LISTENING")
     parser.add_argument("--test-greeting", action="store_true", help="Prueba inmediata del saludo de inicio con logs en vivo")
+    parser.add_argument("--onboarding", action="store_true", help="Abre el Asistente Inicial de Onboarding")
     cli_args, _ = parser.parse_known_args()
 
-    start_in_wake_mode = cli_args.wake or (not cli_args.startup and not cli_args.standby and not cli_args.test_greeting)
+    start_in_wake_mode = cli_args.wake or (
+        not cli_args.startup and not cli_args.standby and not cli_args.test_greeting and not cli_args.onboarding
+    )
 
     # 1. Instancia Única principal (Mutex ya adquirido tempranamente con latencia cero)
     single_instance_manager = _early_sim
@@ -4618,6 +4608,7 @@ def main():
 
     # Auto-Bootstrap temprano y Sondeo Pre-Bootstrap (< 20 ms) antes de instanciar servicios (Spec 020)
     bootstrap_result = run_bootstrap(repo_root=repo_root)
+    ensure_brain_artifacts_for_preset(repo_root=repo_root)
     onboarding_pending = bootstrap_result.is_first_run
     _dock_loaded_event.clear()
     logging.info(
@@ -4738,7 +4729,12 @@ def main():
         exclusions=current_media_exclusions,
         on_state_changed=_on_media_hold_changed,
     )
-    threading.Thread(target=media_controller_instance.warmup, daemon=True).start()
+    def _deferred_media_warmup():
+        _dock_loaded_event.wait(timeout=8.0)
+        if not _akai_shutting_down and media_controller_instance:
+            media_controller_instance.warmup()
+
+    threading.Thread(target=_deferred_media_warmup, daemon=True).start()
     logging.info(
         f"[MediaLock] Auto-pausa multimedia={'activada' if current_media_lock_enabled else 'desactivada'} | "
         f"duck_volume={current_media_duck_volume:.2f} | exclusiones={len(current_media_exclusions)}."
@@ -4857,6 +4853,11 @@ def main():
                 _push_mic_lock_state_to_ui()
                 _push_media_lock_state_to_ui()
                 _push_fastpath_state_to_ui()
+                preset_js = (
+                    "if(typeof window.setConsumptionPresetState === 'function') "
+                    f"window.setConsumptionPresetState({json.dumps(get_active_preset(repo_root))});"
+                )
+                dock_window.evaluate_js(preset_js)
             if is_standby:
                 set_window_visible(dock_window, False)
             if is_audio_fallback and dock_window:
@@ -4927,8 +4928,15 @@ def main():
     audio_engine_instance = audio
     audio.start()
 
-    # Despacho inicial según modo CLI y estado de primera ejecución (Spec 020 RF-22)
-    if start_in_wake_mode:
+    # Despacho inicial según modo CLI y estado de primera ejecución (Spec 020 / Spec 035)
+    if cli_args.onboarding:
+        is_standby = True
+        _sync_idle_tray_and_mic_lock_status()
+        def _deferred_open_onboarding():
+            _dock_loaded_event.wait(timeout=3.0)
+            _open_onboarding_window_from_core()
+        threading.Thread(target=_deferred_open_onboarding, daemon=True).start()
+    elif start_in_wake_mode:
         if onboarding_pending:
             is_standby = True
             _sync_idle_tray_and_mic_lock_status()

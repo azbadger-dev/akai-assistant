@@ -20,3 +20,11 @@ Cada nueva idea agregada por Akai seguirá esta estructura ligera:
 
 *(Sin ideas pendientes por ahora).*
 
+
+## Instalador Portable / Setup con Ventana de Progreso (2026-12-14)
+- **Estado:** `Migrada a Roadmap` (**Sección 14** de `docs/roadmap.md`)
+- **Contexto:** Al probar Akai en un entorno limpio (Windows Sandbox), el proceso de instalación inicial (Python, dependencias, `.venv`) corre en segundo plano o en consola sin retroalimentación visual clara.
+- **Propuesta:** Empaquetar el despliegue de Akai en un instalador tipo Setup (`.exe`) portable para otras computadoras que:
+  1. Despliegue el proyecto raíz de Akai.
+  2. Instale Python y todas las dependencias necesarias.
+  3. Muestre una ventana de carga/progreso visible en tiempo real para que el usuario sepa exactamente qué se está instalando y en qué paso va, yendo de la mano con el flujo de onboarding.

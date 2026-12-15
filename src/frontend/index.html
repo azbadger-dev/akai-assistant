@@ -6,6 +6,7 @@
   <title>Akai OS Assistant - Dock</title>
   <link href="https://unpkg.com/boxicons@2.1.4/css/boxicons.min.css" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="settings_presets.css">
   <link rel="stylesheet" href="libs/katex/katex.min.css">
   <link rel="stylesheet" href="markdown_rich.css">
   <script type="importmap">
@@ -137,6 +138,30 @@
                   </button>
                 </div>
               </div>
+              <div id="preset-control" class="settings-auto-pause-row" role="group" aria-label="Preset de consumo">
+                <span class="settings-slot-left">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"></path>
+                  </svg>
+                  <span class="settings-slot-title">Preset</span>
+                </span>
+                <div class="preset-segmented">
+                  <button id="btn-preset-efficient" class="preset-seg-btn is-active" type="button" data-preset="efficient" aria-pressed="true" title="Modo ahorro de tokens (Hydrogen Low / High)">Eficiente</button>
+                  <button id="btn-preset-maximum" class="preset-seg-btn" type="button" data-preset="maximum" aria-pressed="false" title="Modo inteligencia máxima (Hydrogen High / Neon High)">Máximo</button>
+                </div>
+              </div>
+              <button id="btn-open-onboarding" class="settings-slot-btn" type="button" title="Abrir el asistente de configuración inicial">
+                <span class="settings-slot-left">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
+                    <path d="M2 17l10 5 10-5"></path>
+                    <path d="M2 12l10 5 10-5"></path>
+                  </svg>
+                  <span class="settings-slot-title">Asistente inicial</span>
+                </span>
+                <span class="settings-slot-action">Abrir</span>
+              </button>
             </div>
             <div class="settings-slots-page" data-page="2" aria-hidden="true">
               <div id="fastpath-domains-row-1" class="settings-auto-pause-row" role="group" aria-label="Módulos Fast-Path de usuario">
@@ -230,6 +255,18 @@
             </button>
           </div>
         </div>
+
+        <div id="preset-restart-prompt" role="dialog" aria-label="Reinicio requerido para aplicar preset" hidden>
+          <div class="preset-prompt-header">
+            <span class="preset-prompt-dot" aria-hidden="true"></span>
+            <span class="preset-prompt-title">Reinicio recomendado</span>
+          </div>
+          <p id="preset-restart-desc" class="preset-prompt-body">Preset guardado. Reinicia Akai para aplicar los cambios.</p>
+          <div class="preset-prompt-actions">
+            <button id="btn-preset-restart-now" class="preset-prompt-btn is-primary" type="button">Reiniciar ahora</button>
+            <button id="btn-preset-restart-later" class="preset-prompt-btn" type="button">Aplicar después</button>
+          </div>
+        </div>
       </div>
 
       <!-- Fila 1: Visualizador 3D (210 × 210 px) -->
@@ -286,6 +323,7 @@
   <script src="libs/katex/auto-render.min.js"></script>
   <script src="markdown_enhancer.js"></script>
   <script src="app.js"></script>
+  <script src="settings_presets.js"></script>
 
   <!-- Módulo Three.js 3D -->
   <script type="module">

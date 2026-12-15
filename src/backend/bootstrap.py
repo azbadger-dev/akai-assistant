@@ -638,6 +638,7 @@ def load_config(repo_root: Optional[str] = None) -> Dict[str, Any]:
         return {
             "schema_version": 1,
             "onboarding_completed": False,
+            "consumption_preset": "efficient",
             "voice_volume": 1.0,
             "max_dictation_segments": 15,
             "ui": {"spatial_memory": {"expanded_window": {}, "mini_widget": {}}},

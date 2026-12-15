@@ -7,6 +7,8 @@ import re
 import sys
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
+from fail_gracefully import classify_agy_error, format_runtime_dock_payload, log_technical_error, sanitize_secret_leaks
+from presets_manager import get_active_preset, get_preset_display_labels, get_reasoning_profiles
 from quota_monitor import is_quota_exhausted_text
 from user_profile import get_user_profile
 
@@ -79,42 +81,58 @@ class AntigravityDaemon:
             fh.setFormatter(formatter)
             self.logger.addHandler(fh)
 
+        self._active_preset: str = get_active_preset(self.workspace_dir)
+        self._reasoning_profiles: Dict[str, Tuple[str, str]] = get_reasoning_profiles(
+            preset=self._active_preset, repo_root=self.workspace_dir
+        )
+        low_model, low_effort = self._reasoning_profiles[BASE_REASONING_MODE]
+
         self.process: Optional[asyncio.subprocess.Process] = None
         self._is_started: bool = False
         self._lock: Optional[asyncio.Lock] = None
         self._initialized_session: bool = False
         self.current_reasoning_mode: str = BASE_REASONING_MODE
-        self.current_model: str = DEFAULT_BASE_MODEL
-        self.current_effort: str = DEFAULT_BASE_EFFORT
+        self.current_model: str = low_model
+        self.current_effort: str = low_effort
         self._stderr_tail: Deque[str] = deque(maxlen=25)
 
-    @staticmethod
-    def _resolve_reasoning_mode(model: str, reasoning_mode: Optional[str] = None) -> str:
+    def _get_reasoning_profiles(self, refresh: bool = False) -> Dict[str, Tuple[str, str]]:
+        """Resuelve dinámicamente `REASONING_PROFILES` según el preset vigente en `config.json`."""
+        if refresh or not self._reasoning_profiles:
+            self._active_preset = get_active_preset(self.workspace_dir)
+            self._reasoning_profiles = get_reasoning_profiles(preset=self._active_preset, repo_root=self.workspace_dir)
+        return self._reasoning_profiles
+
+    def _resolve_reasoning_mode(self, model: str, reasoning_mode: Optional[str] = None) -> str:
         """
         Determina el modo lógico ('LOW' o 'HIGH') exclusivamente desde el parámetro explícito
-        o el identificador del modelo, nunca desde el valor de --effort (Spec 019 RF-3).
+        o el identificador del modelo, nunca desde el valor de --effort (Spec 019 RF-3 / Spec 035).
         """
+        profiles = self._get_reasoning_profiles()
         if reasoning_mode is not None:
             mode_upper = reasoning_mode.strip().upper()
-            if mode_upper in REASONING_PROFILES:
+            if mode_upper in profiles:
                 return mode_upper
 
+        high_model = profiles["HIGH"][0].lower()
+        low_model = profiles["LOW"][0].lower()
         model_lower = (model or "").strip().lower()
-        if model_lower == HIGH_REASONING_MODEL.lower() or "neon" in model_lower:
+        if model_lower == high_model or "neon" in model_lower:
             return "HIGH"
-        if model_lower == DEFAULT_BASE_MODEL.lower() or "hydrogen" in model_lower:
+        if model_lower == low_model or "hydrogen" in model_lower:
             return "LOW"
         return BASE_REASONING_MODE
 
     def _format_reasoning_mode_banner(self) -> str:
-        """Genera un encabezado inequívoco del modo de razonamiento activo para agy.exe (HF-018)."""
+        """Genera un encabezado inequívoco del modo de razonamiento activo para agy.exe (HF-018 / Spec 035)."""
+        labels = get_preset_display_labels(preset=self._active_preset, repo_root=self.workspace_dir)
         if self.current_reasoning_mode == "HIGH":
             return (
-                "[MODO DE RAZONAMIENTO ACTIVO: HIGH (Avanzado · Neon) — "
+                f"[MODO DE RAZONAMIENTO ACTIVO: HIGH (Avanzado · {labels['high_label']}) — "
                 "Razonamiento avanzado ACTIVO]"
             )
         return (
-            "[MODO DE RAZONAMIENTO ACTIVO: LOW (Base · Hydrogen) — "
+            f"[MODO DE RAZONAMIENTO ACTIVO: LOW (Base · {labels['low_label']}) — "
             "Razonamiento avanzado INACTIVO: NO preguntes ni ofrezcas continuar en razonamiento avanzado]"
         )
 
@@ -295,8 +313,8 @@ class AntigravityDaemon:
 
     async def _start_unlocked(
         self,
-        model: str = DEFAULT_BASE_MODEL,
-        effort: str = DEFAULT_BASE_EFFORT,
+        model: Optional[str] = None,
+        effort: Optional[str] = None,
         use_continue: bool = False,
         reasoning_mode: Optional[str] = None
     ) -> None:
@@ -305,6 +323,13 @@ class AntigravityDaemon:
             return
 
         self._ensure_brain_environment()
+        profiles = self._get_reasoning_profiles(refresh=True)
+        mode_key = (reasoning_mode or BASE_REASONING_MODE).strip().upper()
+        if mode_key not in profiles:
+            mode_key = BASE_REASONING_MODE
+        default_model, default_effort = profiles[mode_key]
+        model = model or default_model
+        effort = effort or default_effort
 
         cmd = ["agy.exe"]
         if use_continue:
@@ -423,8 +448,9 @@ class AntigravityDaemon:
         Conmuta dinámicamente el perfil de razonamiento (LOW <-> HIGH) mediante reinicio
         en caliente con --continue, preservando el contexto conversacional de la sesión viva (Spec 019 RF-5, RF-6).
         """
+        profiles = self._get_reasoning_profiles(refresh=True)
         target_upper = (target_mode or BASE_REASONING_MODE).strip().upper()
-        if target_upper not in REASONING_PROFILES:
+        if target_upper not in profiles:
             self.logger.warning(f"switch_reasoning_mode: modo desconocido '{target_mode}', asumiendo {BASE_REASONING_MODE}.")
             target_upper = BASE_REASONING_MODE
 
@@ -432,7 +458,8 @@ class AntigravityDaemon:
             self.logger.info(f"switch_reasoning_mode: ya en modo {target_upper}. Conmutación omitida por idempotencia.")
             return True
 
-        target_model, target_effort = REASONING_PROFILES[target_upper]
+        target_model, target_effort = profiles[target_upper]
+        base_model, base_effort = profiles[BASE_REASONING_MODE]
 
         self.logger.info(
             f"Iniciando conmutación de razonamiento hacia {target_upper} "
@@ -466,8 +493,8 @@ class AntigravityDaemon:
                     await self._stop_unlocked()
                     await asyncio.wait_for(
                         self._start_unlocked(
-                            model=DEFAULT_BASE_MODEL,
-                            effort=DEFAULT_BASE_EFFORT,
+                            model=base_model,
+                            effort=base_effort,
                             use_continue=True,
                             reasoning_mode=BASE_REASONING_MODE
                         ),
@@ -476,8 +503,8 @@ class AntigravityDaemon:
                 except Exception as rec_err:
                     self.logger.error(f"Error crítico en recuperación de daemon a {BASE_REASONING_MODE}: {rec_err}")
                     self.current_reasoning_mode = BASE_REASONING_MODE
-                    self.current_model = DEFAULT_BASE_MODEL
-                    self.current_effort = DEFAULT_BASE_EFFORT
+                    self.current_model = base_model
+                    self.current_effort = base_effort
                 return False
 
     async def abort_in_flight(self, target_mode: str = BASE_REASONING_MODE) -> None:
@@ -486,10 +513,11 @@ class AntigravityDaemon:
         y reiniciándolo con --continue en target_mode para dejar las tuberías limpias (HF-010, Spec 019).
         """
         async with self.lock:
+            profiles = self._get_reasoning_profiles(refresh=True)
             target_upper = (target_mode or BASE_REASONING_MODE).strip().upper()
-            if target_upper not in REASONING_PROFILES:
+            if target_upper not in profiles:
                 target_upper = BASE_REASONING_MODE
-            target_model, target_effort = REASONING_PROFILES[target_upper]
+            target_model, target_effort = profiles[target_upper]
             self.logger.info(
                 f"abort_in_flight: Purgando subproceso y reiniciando en {target_upper} "
                 f"({target_model}) con --continue..."
@@ -521,6 +549,21 @@ class AntigravityDaemon:
         if not parts:
             parts.append(json.dumps(event_data, ensure_ascii=False))
         return " | ".join(parts)
+
+    _RUNTIME_FAIL_CODES = ("MODEL_NOT_ALLOWED", "GOOGLE_AUTH_REQUIRED", "AGY_NOT_FOUND", "NETWORK_OFFLINE")
+
+    def _classify_runtime_error(self, text: str, returncode: Optional[int] = None) -> Optional[str]:
+        code = classify_agy_error(text, returncode=returncode)
+        return code if code in self._RUNTIME_FAIL_CODES else None
+
+    async def _fail_gracefully_unlocked(self, error_code: str, detail_text: str) -> Dict[str, Any]:
+        """Registra detalle sanitizado, detiene subproceso y devuelve payload tipificado."""
+        log_technical_error("AntigravityDaemon", error_code, detail_text, repo_root=self.workspace_dir)
+        await self._stop_unlocked()
+        payload = format_runtime_dock_payload(error_code)
+        payload["failed_model"] = self.current_model
+        payload["error_detail"] = sanitize_secret_leaks(detail_text or "")[:400]
+        return payload
 
     @staticmethod
     def _build_quota_exceeded_response(combined_error_text: str) -> Dict[str, Any]:
@@ -598,6 +641,9 @@ class AntigravityDaemon:
                         self.logger.warning(f"Cuota agotada detectada en stderr previo de agy.exe: {pre_stderr[:250]}")
                         await self._stop_unlocked()
                         return self._build_quota_exceeded_response(pre_stderr)
+                    pre_code = self._classify_runtime_error(pre_stderr, returncode=self.process.returncode)
+                    if pre_code:
+                        return await self._fail_gracefully_unlocked(pre_code, pre_stderr)
                     raise RuntimeError(f"agy.exe fue terminado externamente (código {self.process.returncode})")
 
                 if not self.process or self.process.returncode is not None:
@@ -650,6 +696,7 @@ class AntigravityDaemon:
 
                 raw_response = ""
                 quota_detected = False
+                classified_error_code: Optional[str] = None
                 stdout_eof = False
                 assert self.process.stdout is not None
 
@@ -710,6 +757,9 @@ class AntigravityDaemon:
                         if is_quota_exhausted_text(err_text, allow_bare_429=True):
                             quota_detected = True
                             break
+                        classified_error_code = self._classify_runtime_error(err_text)
+                        if classified_error_code:
+                            break
 
                     elif event_type == "result":
                         result_dict = event_data.get("result", {})
@@ -728,6 +778,11 @@ class AntigravityDaemon:
                             if is_quota_exhausted_text(candidate_text, allow_bare_429=True):
                                 stdout_error_fragments.append(candidate_text)
                                 quota_detected = True
+                            else:
+                                detected_err = self._classify_runtime_error(candidate_text)
+                                if detected_err:
+                                    stdout_error_fragments.append(candidate_text)
+                                    classified_error_code = detected_err
                         elif re.search(
                             r"(RESOURCE_EXHAUSTED|Individual\s+quota\s+reached|Resets?\s+in\s+(?:\d+\s*[dhms])+)",
                             candidate_text,
@@ -738,7 +793,7 @@ class AntigravityDaemon:
                         break
 
                 if stderr_task is not None:
-                    if quota_detected or stdout_eof:
+                    if quota_detected or classified_error_code or stdout_eof:
                         try:
                             await asyncio.wait_for(asyncio.shield(stderr_task), timeout=0.35)
                         except (asyncio.TimeoutError, Exception):
@@ -759,7 +814,15 @@ class AntigravityDaemon:
                     await self._stop_unlocked()
                     return self._build_quota_exceeded_response(combined_error)
 
+                if classified_error_code:
+                    combined_error = "\n".join(p for p in (stdout_err_text, stderr_text) if p)
+                    return await self._fail_gracefully_unlocked(classified_error_code, combined_error)
+
                 if stdout_eof and self.process and self.process.returncode is not None:
+                    combined_eof_err = "\n".join(p for p in (stdout_err_text, stderr_text) if p)
+                    eof_code = self._classify_runtime_error(combined_eof_err, returncode=self.process.returncode)
+                    if eof_code:
+                        return await self._fail_gracefully_unlocked(eof_code, combined_eof_err)
                     raise RuntimeError(f"agy.exe finalizó prematuramente con código {self.process.returncode}")
 
                 parsed_response = self._sanitize_and_parse_response(raw_response)
@@ -775,24 +838,21 @@ class AntigravityDaemon:
 
             except asyncio.CancelledError:
                 await _cancel_stderr_task()
+                profiles = self._get_reasoning_profiles(refresh=True)
+                base_model, base_effort = profiles[BASE_REASONING_MODE]
                 self.logger.warning(
-                    f"Instrucción cancelada mientras agy.exe procesaba. "
-                    f"Purgando subproceso y reiniciando en {BASE_REASONING_MODE} ({DEFAULT_BASE_MODEL}) con --continue..."
+                    f"Instrucción cancelada mientras agy.exe procesaba. Reiniciando en {BASE_REASONING_MODE} ({base_model})..."
                 )
                 try:
                     await self._stop_unlocked()
-                    await self._start_unlocked(
-                        model=DEFAULT_BASE_MODEL,
-                        effort=DEFAULT_BASE_EFFORT,
-                        use_continue=True,
-                        reasoning_mode=BASE_REASONING_MODE
-                    )
+                    await self._start_unlocked(model=base_model, effort=base_effort, use_continue=True, reasoning_mode=BASE_REASONING_MODE)
                 except Exception as re_err:
                     self.logger.error(f"Error reiniciando daemon tras cancelación: {re_err}")
-                    self.current_reasoning_mode = BASE_REASONING_MODE
-                    self.current_model = DEFAULT_BASE_MODEL
-                    self.current_effort = DEFAULT_BASE_EFFORT
+                    self.current_reasoning_mode, self.current_model, self.current_effort = BASE_REASONING_MODE, base_model, base_effort
                 raise
+            except FileNotFoundError as fnf:
+                await _cancel_stderr_task()
+                return await self._fail_gracefully_unlocked("AGY_NOT_FOUND", str(fnf))
             except Exception as e:
                 await _cancel_stderr_task()
                 extra_stderr = await self._drain_stderr_unlocked(timeout=0.25)
@@ -803,6 +863,10 @@ class AntigravityDaemon:
                     )
                     await self._stop_unlocked()
                     return self._build_quota_exceeded_response(combined_exc_text)
+
+                exc_code = self._classify_runtime_error(combined_exc_text)
+                if exc_code:
+                    return await self._fail_gracefully_unlocked(exc_code, combined_exc_text)
 
                 self.logger.error(f"Fallo durante ejecución de instrucción: {e}", exc_info=True)
                 # Recuperación en caliente (RF-9)

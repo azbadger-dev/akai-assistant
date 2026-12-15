@@ -593,19 +593,39 @@
     const bucketsObj = (data.buckets && typeof data.buckets === 'object') ? data.buckets : {};
     const b5Raw = bucketsObj['gemini-5h'] || data.five_hour || null;
     const bwRaw = bucketsObj['gemini-weekly'] || data.weekly || null;
+    const hasFiveHour = !(data.is_weekly_only === true || b5Raw === null);
 
-    const b5State = resolveBucketState(b5Raw, 'gemini-5h');
+    const b5Bay = tokenBayRefs['gemini-5h'] && tokenBayRefs['gemini-5h'].bay;
+    const stageDivider = tokensStage ? tokensStage.querySelector('.tokens-stage-divider') : null;
+    if (b5Bay) {
+      b5Bay.hidden = !hasFiveHour;
+      b5Bay.style.display = hasFiveHour ? '' : 'none';
+    }
+    if (stageDivider) {
+      stageDivider.hidden = !hasFiveHour;
+      stageDivider.style.display = hasFiveHour ? '' : 'none';
+    }
+
+    const b5State = hasFiveHour ? resolveBucketState(b5Raw, 'gemini-5h') : null;
     const bwState = resolveBucketState(bwRaw, 'gemini-weekly');
 
-    renderTokenBay('gemini-5h', b5State);
+    if (hasFiveHour && b5State) {
+      renderTokenBay('gemini-5h', b5State);
+    } else {
+      activeBucketsState['gemini-5h'] = null;
+    }
     renderTokenBay('gemini-weekly', bwState);
 
     const sevRank = { optimal: 0, warning: 1, critical: 2 };
     let overallSev = data.overall_severity;
     if (!overallSev || sevRank[overallSev] === undefined) {
-      overallSev = sevRank[b5State.severity] >= sevRank[bwState.severity]
-        ? b5State.severity
-        : bwState.severity;
+      if (hasFiveHour && b5State) {
+        overallSev = sevRank[b5State.severity] >= sevRank[bwState.severity]
+          ? b5State.severity
+          : bwState.severity;
+      } else {
+        overallSev = bwState.severity;
+      }
     }
 
     if (tokensOverallBadge) {

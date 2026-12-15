@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Akai OS Assistant — Asistente Inicial</title>
+  <link rel="stylesheet" href="onboarding.css">
+</head>
+<body>
+  <div id="onboarding-shell" class="ob-shell">
+    <!-- Barra superior arrastrable + cierre abrupto X (no sella onboarding_completed) -->
+    <header id="ob-titlebar" class="ob-titlebar">
+      <div class="ob-brand">
+        <span class="ob-brand-dot" aria-hidden="true"></span>
+        <span class="ob-brand-title">AKAI OS ASSISTANT</span>
+        <span class="ob-brand-sub">Asistente de Primer Inicio</span>
+      </div>
+      <div class="ob-titlebar-actions">
+        <div class="ob-step-pills" role="tablist" aria-label="Pasos del asistente">
+          <button id="tab-step-1" class="ob-step-pill is-active" type="button" data-step="1" role="tab" aria-selected="true">
+            1. Requisitos
+          </button>
+          <button id="tab-step-2" class="ob-step-pill" type="button" data-step="2" role="tab" aria-selected="false">
+            2. Conexión y Perfil
+          </button>
+        </div>
+        <button id="btn-close-abrupt" class="ob-close-btn" type="button" title="Cerrar sin finalizar (volverá a mostrarse en el próximo inicio)" aria-label="Cerrar asistente">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Contenido principal desplazable -->
+    <main id="ob-content" class="ob-content">
+      <!-- PARTE 1: Guía secuencial de requisitos y auditoría en vivo -->
+      <section id="step-1" class="ob-step is-active" aria-labelledby="tab-step-1">
+        <div class="ob-hero">
+          <h1>Prepara tu entorno en dos minutos</h1>
+          <p>Akai verificará tu conexión con Google Antigravity y tu entorno local sin tocar archivos manualmente.</p>
+        </div>
+
+        <div class="ob-card">
+          <div class="ob-card-header">
+            <div>
+              <h2>Guía rápida de requisitos</h2>
+              <p class="ob-muted">Esto es lo único que necesitas para activar el cerebro de Akai:</p>
+            </div>
+            <button id="btn-reaudit" class="ob-btn ob-btn-secondary" type="button">
+              Re-auditar
+            </button>
+          </div>
+
+          <ol class="ob-prereq-list">
+            <li><strong>Google Antigravity CLI (<code>agy</code>):</strong> requisito obligatorio; es el motor inteligente que da vida a las respuestas, archivos y rutinas de Akai.</li>
+            <li><strong>Cuenta Google vinculada:</strong> sesión activa en <code>agy</code> para acceder a los modelos Gemini sin costos ocultos.</li>
+            <li><strong>Conectividad a internet:</strong> necesaria para validar tu cuenta y usar los modelos en la nube.</li>
+            <li><strong>Stack de voz local:</strong> OpenWakeWord (<code>oye_akai.onnx</code>) y Edge-TTS incluidos en el proyecto.</li>
+          </ol>
+        </div>
+
+        <div class="ob-card">
+          <div class="ob-card-header">
+            <h2>Auditoría del entorno actual</h2>
+            <span id="audit-summary-badge" class="ob-badge ob-badge-neutral">Analizando...</span>
+          </div>
+          <div id="audit-list" class="ob-audit-list" aria-live="polite"></div>
+
+          <!-- Guía directa de descarga/instalación cuando falta agy -->
+          <div id="step1-install-box" class="ob-install-box" hidden>
+            <div class="ob-install-title">Cómo instalar Google Antigravity CLI (<code>agy</code>)</div>
+            <ol class="ob-install-steps">
+              <li>Abre la página oficial o copia el comando de instalación para Windows PowerShell.</li>
+              <li>Ejecuta el comando en PowerShell y espera a que finalice la instalación.</li>
+              <li>Pulsa <strong>Re-auditar</strong> arriba (o avanza a <strong>Conexión y Perfil</strong>) para iniciar sesión con Google.</li>
+            </ol>
+            <div class="ob-cmd-row">
+              <code id="agy-install-cmd-1" class="ob-cmd-code">irm https://antigravity.google/cli/install.ps1 | iex</code>
+              <button class="ob-btn ob-btn-secondary ob-btn-copy-cmd" type="button" data-copy-target="agy-install-cmd-1">Copiar</button>
+            </div>
+            <div class="ob-btn-row">
+              <button class="ob-btn ob-btn-secondary ob-btn-open-url" type="button" data-url="https://antigravity.google">Abrir página oficial (antigravity.google)</button>
+              <button class="ob-btn ob-btn-ghost ob-btn-open-url" type="button" data-url="https://github.com/google-antigravity/antigravity-cli">Ver guía en GitHub</button>
+            </div>
+          </div>
+
+          <div id="audit-error-slot" class="ob-error-slot"></div>
+        </div>
+      </section>
+
+      <!-- PARTE 2: Conexión Antigravity, Presets y Personalización opcional -->
+      <section id="step-2" class="ob-step" aria-labelledby="tab-step-2" hidden>
+        <!-- Bloque 2.1: Antigravity (Obligatorio) -->
+        <div class="ob-card">
+          <div class="ob-card-header">
+            <div>
+              <h2>1. Conexión con Antigravity <span class="ob-req-tag">Obligatorio</span></h2>
+              <p class="ob-muted">Instala <code>agy</code>, vincula tu cuenta Google y verifica la cuota con <strong>0 tokens consumidos</strong>.</p>
+            </div>
+            <span id="agy-status-badge" class="ob-badge ob-badge-neutral">Sin verificar</span>
+          </div>
+
+          <details id="agy-install-details" class="ob-install-details">
+            <summary class="ob-install-summary">¿Aún no tienes Antigravity CLI? Ver descarga y pasos rápidos</summary>
+            <div class="ob-install-box ob-install-box-inner">
+              <ol class="ob-install-steps">
+                <li>Descarga desde la web oficial o ejecuta el instalador oficial en PowerShell:</li>
+                <li>Si acabas de instalarlo, pulsa <strong>Re-auditar</strong> o <strong>Verificar conexión</strong> para detectarlo en tu <code>PATH</code>.</li>
+                <li>Luego pulsa <strong>Iniciar sesión con Google</strong> y confirma con <strong>Verificar conexión (0 tokens)</strong>.</li>
+              </ol>
+              <div class="ob-cmd-row">
+                <code id="agy-install-cmd-2" class="ob-cmd-code">irm https://antigravity.google/cli/install.ps1 | iex</code>
+                <button class="ob-btn ob-btn-secondary ob-btn-copy-cmd" type="button" data-copy-target="agy-install-cmd-2">Copiar</button>
+              </div>
+              <div class="ob-btn-row">
+                <button class="ob-btn ob-btn-secondary ob-btn-open-url" type="button" data-url="https://antigravity.google">Abrir página oficial (antigravity.google)</button>
+                <button class="ob-btn ob-btn-ghost ob-btn-open-url" type="button" data-url="https://github.com/google-antigravity/antigravity-cli">Ver guía en GitHub</button>
+              </div>
+            </div>
+          </details>
+
+          <div class="ob-btn-row">
+            <button id="btn-agy-login" class="ob-btn ob-btn-secondary" type="button">Iniciar sesión con Google</button>
+            <button id="btn-agy-verify" class="ob-btn ob-btn-primary" type="button">Verificar conexión (0 tokens)</button>
+            <label class="ob-inline-check" title="Usar modo sin apertura automática de navegador">
+              <input id="chk-no-browser" type="checkbox">
+              <span>Modo enlace manual</span>
+            </label>
+          </div>
+          <div id="agy-result-box" class="ob-status-box" hidden></div>
+          <div id="agy-error-slot" class="ob-error-slot"></div>
+        </div>
+
+        <!-- Bloque 2.2: Preset de Consumo -->
+        <div class="ob-card">
+          <div class="ob-card-header">
+            <div>
+              <h2>2. Preset de consumo de inteligencia</h2>
+              <p class="ob-muted">Puedes cambiar este modo en cualquier momento desde Configuración (⚙).</p>
+            </div>
+          </div>
+          <div class="ob-preset-grid" role="radiogroup" aria-label="Preset de consumo">
+            <button id="preset-card-efficient" class="ob-preset-card is-selected" type="button" data-preset="efficient" role="radio" aria-checked="true">
+              <div class="ob-preset-title-row">
+                <span class="ob-preset-name">Eficiente (Ahorro de Tokens)</span>
+                <span class="ob-preset-pill">Recomendado</span>
+              </div>
+              <p class="ob-preset-desc">Usa <code>Hydrogen Low</code> como base y <code>Hydrogen High</code> en consultas complejas, con MCPs opcionales apagados para ahorrar cuota.</p>
+            </button>
+            <button id="preset-card-maximum" class="ob-preset-card" type="button" data-preset="maximum" role="radio" aria-checked="false">
+              <div class="ob-preset-title-row">
+                <span class="ob-preset-name">Máximo (Inteligencia Extendida)</span>
+              </div>
+              <p class="ob-preset-desc">Usa <code>Hydrogen High</code> como base y <code>Neon High</code> en análisis profundo, con herramientas completas de iluminación MCP activas.</p>
+            </button>
+          </div>
+        </div>
+
+        <!-- Bloque 2.3: Personalización Opcional Colapsable -->
+        <details id="ob-optional-profile" class="ob-card ob-details">
+          <summary class="ob-details-summary">
+            <span>3. Personalización rápida <span class="ob-opt-tag">Opcional</span></span>
+            <span class="ob-muted">Nombre, módulos Fast-Path y apps frecuentes</span>
+          </summary>
+          <div class="ob-details-body">
+            <div class="ob-field">
+              <label for="input-user-name">¿Cómo prefieres que Akai te llame?</label>
+              <input id="input-user-name" class="ob-input" type="text" placeholder="Ej. Alex (opcional, se guarda en tu memoria LTM)">
+            </div>
+            <div class="ob-field">
+              <label>Módulos Fast-Path (0 tokens):</label>
+              <div id="ob-modules-grid" class="ob-chips-wrap"></div>
+            </div>
+            <div class="ob-field">
+              <label>Aplicaciones favoritas detectadas:</label>
+              <div id="ob-apps-grid" class="ob-chips-wrap"></div>
+              <div class="ob-custom-app-row">
+                <input id="input-custom-app-name" class="ob-input" type="text" placeholder="Nombre (ej. Notion)">
+                <input id="input-custom-app-path" class="ob-input" type="text" placeholder="Ruta o ejecutable (ej. notion.exe)">
+                <button id="btn-add-custom-app" class="ob-btn ob-btn-secondary" type="button">Añadir</button>
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <div id="complete-error-slot" class="ob-error-slot"></div>
+      </section>
+    </main>
+
+    <!-- Barra inferior fija -->
+    <footer class="ob-footer">
+      <div class="ob-footer-left">
+        <button id="btn-back-step1" class="ob-btn ob-btn-ghost" type="button" hidden>← Requisitos</button>
+        <span id="finish-requirement-hint" class="ob-footer-hint">Requiere Antigravity CLI y cuenta Google activa para finalizar</span>
+      </div>
+      <div class="ob-footer-right">
+        <button id="btn-next-step2" class="ob-btn ob-btn-primary" type="button">Continuar a Conexión →</button>
+        <button id="btn-finish-onboarding" class="ob-btn ob-btn-primary" type="button" disabled hidden>Finalizar y comenzar</button>
+      </div>
+    </footer>
+  </div>
+
+  <script src="onboarding.js"></script>
+</body>
+</html>

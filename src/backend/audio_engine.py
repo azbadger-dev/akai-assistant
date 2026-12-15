@@ -396,18 +396,34 @@ class AudioEngine:
         custom_model = os.path.join(models_dir, 'oye_akai.onnx')
 
         if os.path.exists(custom_model) and os.path.getsize(custom_model) > 1024:
-            try:
-                print(f"[AudioEngine] Cargando modelo personalizado: {custom_model}")
-                model = Model(wakeword_models=[custom_model], inference_framework='onnx')
+            loaded_custom = None
+            for attempt in range(2):
+                try:
+                    print(f"[AudioEngine] Cargando modelo personalizado: {custom_model}")
+                    loaded_custom = Model(wakeword_models=[custom_model], inference_framework='onnx')
+                    break
+                except Exception as e:
+                    if attempt == 0:
+                        print(f"[AudioEngine] Modelos base de OpenWakeWord ausentes o error inicial ({e}). Descargando modelos base...")
+                        try:
+                            from openwakeword.utils import download_models
+                            download_models(model_names=['alexa'])
+                            continue
+                        except Exception as dl_err:
+                            print(f"[AudioEngine] Advertencia: No se pudieron descargar modelos base ({dl_err}).")
+                    print(f"[AudioEngine] Advertencia: Error inicializando oye_akai.onnx ({e}). Activando fallback silencioso...")
+                    break
+            if loaded_custom is not None:
                 self.is_fallback_mode = False
                 self.fallback_reason = ""
                 self.active_model_name = "oye_akai"
                 self.threshold = 0.55
                 if self.on_fallback_status:
-                    self.on_fallback_status(False, "")
-                return model
-            except Exception as e:
-                print(f"[AudioEngine] Advertencia: Error inicializando oye_akai.onnx ({e}). Activando fallback silencioso...")
+                    try:
+                        self.on_fallback_status(False, "")
+                    except Exception:
+                        pass
+                return loaded_custom
 
         # Fallback defensivo transparente
         print("[AudioEngine] Modo Fallback: Cargando modelo base predeterminado ('alexa')...")
