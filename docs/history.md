@@ -363,3 +363,14 @@
 - **Ajustes Post-Prueba en Windows Sandbox (Portabilidad & UX):**
   - Portabilidad real en entorno virgen: añadidos `pystray>=0.19.5`, `pillow>=10.0.0`, `psutil>=5.9.0` a `requirements.txt` (+ `src/akai_brain/mcp_config.json` en `.gitignore`), descarga automática + reintento de modelos base OpenWakeWord en `src/backend/audio_engine.py`, y `_deferred_media_warmup` esperando `_dock_loaded_event` en `src/backend/core.py` (`5014/5020` L) para evitar condición de carrera `import clr` en arranque en frío contra `webview.start()`.
   - Onboarding UX final: pausa `1.5s` (`schedule_open_onboarding_after_pause`) tras saludo Spec 020, arrastre fluido Win32 a ~120 FPS, checkbox custom grafito/carmesí, botones carmesí sobrio con degradado (`#AD1922 -> #831118`), bloque de descarga/guía `antigravity.google` (`open_external_url` con whitelist), y `agy` + sesión Google obligatorios para finalizar (sin Groq ni *"Configurar después"* en UI). Nueva **Sección 14** añadida a `docs/roadmap.md` para el Setup Wizard externo (`Spec 036`). Pendiente validación final en Windows Sandbox antes de `/commit`.
+
+
+
+---
+
+### Hotfix HF-027 — Deduplicación por Grupo/PID, Preservación de Fade-In y Restauración Resiliente en `MediaController`
+- **Fecha:** 2026-12-14 | **Estado:** VERIFICADO | **Documento:** `hotfixes/HF-027-media-ducking-restore-and-group-dedup/hotfix.md`
+- **Archivos Afectados:** `src/backend/media_controller.py` (`1241/1250` L) y `tests/test_media_controller_ducking.py` (`4` casos `unittest`).
+- **Diagnóstico (RCA):** Confirmado en `logs/akai.log` + Windows `PolicyStore` (`ACBSP.exe` quedó en `0.15`): (1) juegos multi-sesión/grupo en Core Audio compartían volumen entre instancias, causando atenuación en cascada (`0.15 -> 0.0225`); (2) llamadas idempotentes a `release_hold(immediate=False)` incrementaban `_fade_generation` aunque `_ducked_sessions` estuviera vacío, abortando el fade-in en curso a mitad de rampa; (3) `release_hold(immediate=True)` / `set_enabled(False)` descartaban `_in_flight_fade_targets` sin restaurarlos y `_apply_volume_updates_to_sessions` no tenía respaldo si cambiaba el `GetSessionInstanceIdentifier`.
+- **Intervención:** Añadido `_read_session_identity()` (`GetSessionInstanceIdentifier`, `GetSessionIdentifier`, `GetGroupingParam`), deduplicación por `(dev_idx, pid)`/`(dev_idx, group_guid)`, protección de `_fade_generation` ante `release_hold` idempotente sin sesiones nuevas, finalización síncrona de `_in_flight_fade_targets` en `immediate=True` / `set_enabled(False)`, respaldo `_meta_matches` si cambia la instancia de sesión y logs `WARNING` si queda restauración pendiente.
+- **Verificación QA:** `tools/qa_baseline.py --all --strict-tray --strict-reqs` = `PASS` (`109/109 unittest`, `MEMORY.md` <= 10 KB); prueba en vivo Core Audio `pygame.mixer` (`duck1=0.15 -> rest1=1.0` tras doble `release_hold`; `duck2=0.15 -> rest2=1.0` con corte `immediate=True` a mitad de fade-in).

@@ -141,6 +141,84 @@ def _com_release(ptr: Optional[ctypes.c_void_p]) -> None:
             pass
 
 
+def _read_session_identity(
+    ole32: Any,
+    p_sc: ctypes.c_void_p,
+    p_sc2: ctypes.c_void_p,
+    dev_idx: int,
+    sess_idx: int,
+    pid: int,
+) -> Tuple[str, str, str]:
+    """Lee `(instance_id, base_session_id, group_guid)` de Core Audio `IAudioSessionControl2`."""
+    instance_id = ""
+    base_sid = ""
+    group_guid = ""
+    for vtable_idx, attr in ((13, "inst"), (12, "base")):
+        ptr = ctypes.c_wchar_p()
+        try:
+            hr = _com_vtable_call(p_sc2, vtable_idx, ctypes.c_long, ctypes.POINTER(ctypes.c_wchar_p))(
+                p_sc2, ctypes.byref(ptr)
+            )
+            if hr == 0 and ptr.value:
+                if attr == "inst":
+                    instance_id = str(ptr.value).strip()
+                else:
+                    base_sid = str(ptr.value).strip()
+        finally:
+            if getattr(ptr, "value", None):
+                ole32.CoTaskMemFree(ptr)
+    try:
+        grp = _COM_GUID()
+        if _com_vtable_call(p_sc, 8, ctypes.c_long, ctypes.POINTER(_COM_GUID))(p_sc, ctypes.byref(grp)) == 0:
+            if grp.Data1 or grp.Data2 or grp.Data3 or any(grp.Data4):
+                tail = "".join(f"{b:02x}" for b in grp.Data4)
+                group_guid = f"{grp.Data1:08x}-{grp.Data2:04x}-{grp.Data3:04x}-{tail[:4]}-{tail[4:]}"
+    except Exception:
+        pass
+    if not instance_id:
+        instance_id = f"pid:{pid}:dev:{dev_idx}:sess:{sess_idx}"
+    return instance_id, base_sid, group_guid
+
+
+def _meta_matches(meta_a: Tuple[int, int, str, str], meta_b: Tuple[int, int, str, str]) -> bool:
+    """Compara `(dev_idx, pid, base_sid, group_guid)` dentro del mismo dispositivo de salida."""
+    dev_a, pid_a, base_a, grp_a = meta_a
+    dev_b, pid_b, base_b, grp_b = meta_b
+    if dev_a != dev_b:
+        return False
+    if grp_a and grp_b and grp_a == grp_b:
+        return True
+    if base_a and base_b and base_a == base_b:
+        return True
+    return pid_a > 0 and pid_a == pid_b
+
+
+def _set_session_volume_checked(p_sc: ctypes.c_void_p, expected_cur: float, target_vol: float) -> bool:
+    """Aplica volumen en `ISimpleAudioVolume` validando cambio manual previo (`±0.04`)."""
+    p_sav = ctypes.c_void_p()
+    try:
+        hr = _com_vtable_call(
+            p_sc, 0, ctypes.c_long, ctypes.POINTER(_COM_GUID), ctypes.POINTER(ctypes.c_void_p)
+        )(p_sc, ctypes.byref(_IID_ISIMPLE_AUDIO_VOLUME), ctypes.byref(p_sav))
+        if hr != 0 or not p_sav.value:
+            return False
+        cur_vol_c = ctypes.c_float(0.0)
+        if _com_vtable_call(p_sav, 4, ctypes.c_long, ctypes.POINTER(ctypes.c_float))(p_sav, ctypes.byref(cur_vol_c)) != 0:
+            return False
+        cur_vol = float(cur_vol_c.value)
+        if abs(cur_vol - expected_cur) > _DUCK_MANUAL_CHANGE_TOLERANCE:
+            logger.info(
+                f"[MediaLock] Cambio manual de volumen detectado ({cur_vol:.2f} vs {expected_cur:.2f}); respetando ajuste del usuario."
+            )
+            return False
+        clamped_target = max(0.0, min(1.0, float(target_vol)))
+        return _com_vtable_call(p_sav, 3, ctypes.c_long, ctypes.c_float, ctypes.c_void_p)(
+            p_sav, ctypes.c_float(clamped_target), None
+        ) == 0
+    finally:
+        _com_release(p_sav)
+
+
 def _get_process_image_path(pid: int) -> str:
     if pid <= 0 or sys.platform != "win32":
         return ""
@@ -275,7 +353,9 @@ class MediaController:
         self._paused_gsmtc_apps: List[str] = []
         self._paused_gsmtc_labels: Dict[str, str] = {}
         self._ducked_sessions: Dict[str, Tuple[float, float, str]] = {}
+        self._ducked_session_meta: Dict[str, Tuple[int, int, str, str]] = {}
         self._in_flight_fade_targets: Dict[str, Tuple[float, float]] = {}
+        self._in_flight_fade_meta: Dict[str, Tuple[int, int, str, str]] = {}
         self._fade_generation: int = 0
 
         self._winrt_ready: bool = False
@@ -517,8 +597,9 @@ class MediaController:
         self_pids: Set[int],
         paused_gsmtc_tokens: Set[str],
         in_flight_targets: Dict[str, Tuple[float, float]],
+        in_flight_meta: Optional[Dict[str, Tuple[int, int, str, str]]] = None,
     ) -> List[str]:
-        """Atenúa sesiones Core Audio eRender activas externas con pico audible real."""
+        """Atenúa sesiones Core Audio eRender activas externas deduplicadas por endpoint/PID/grupo."""
         if sys.platform != "win32":
             return []
 
@@ -531,6 +612,15 @@ class MediaController:
             return []
 
         newly_ducked: List[str] = []
+        seen_pids: Set[Tuple[int, int]] = set()
+        seen_groups: Set[Tuple[int, str]] = set()
+        for existing_sid, meta in self._ducked_session_meta.items():
+            if existing_sid in self._ducked_sessions:
+                d_idx, e_pid, _, e_grp = meta
+                if e_pid > 0:
+                    seen_pids.add((d_idx, e_pid))
+                if e_grp:
+                    seen_groups.add((d_idx, e_grp))
         p_enum = ctypes.c_void_p()
         p_col = ctypes.c_void_p()
         try:
@@ -638,22 +728,16 @@ class MediaController:
                             if is_sys == 0:
                                 continue
 
-                            sid_ptr = ctypes.c_wchar_p()
-                            session_id = ""
-                            try:
-                                hr_sid = _com_vtable_call(
-                                    p_sc2, 13, ctypes.c_long, ctypes.POINTER(ctypes.c_wchar_p)
-                                )(p_sc2, ctypes.byref(sid_ptr))
-                                if hr_sid == 0 and sid_ptr.value:
-                                    session_id = str(sid_ptr.value).strip()
-                            finally:
-                                if getattr(sid_ptr, "value", None):
-                                    ole32.CoTaskMemFree(sid_ptr)
+                            session_id, base_sid, group_guid = _read_session_identity(
+                                ole32, p_sc, p_sc2, dev_idx, sess_idx, int(pid.value)
+                            )
+                            sess_meta = (dev_idx, int(pid.value), base_sid, group_guid)
 
-                            if not session_id:
-                                session_id = f"pid:{int(pid.value)}:dev:{dev_idx}:sess:{sess_idx}"
-
-                            if session_id in self._ducked_sessions:
+                            if (
+                                session_id in self._ducked_sessions
+                                or (dev_idx, int(pid.value)) in seen_pids
+                                or (group_guid and (dev_idx, group_guid) in seen_groups)
+                            ):
                                 continue
 
                             img_path = _get_process_image_path(int(pid.value))
@@ -727,8 +811,14 @@ class MediaController:
                                 continue
 
                             orig_vol = cur_vol
-                            if session_id in in_flight_targets:
-                                true_orig, last_fade_vol = in_flight_targets[session_id]
+                            matched_flight = in_flight_targets.get(session_id)
+                            if matched_flight is None and in_flight_meta:
+                                for f_sid, f_meta in in_flight_meta.items():
+                                    if f_sid in in_flight_targets and _meta_matches(sess_meta, f_meta):
+                                        matched_flight = in_flight_targets[f_sid]
+                                        break
+                            if matched_flight is not None:
+                                true_orig, last_fade_vol = matched_flight
                                 if abs(cur_vol - last_fade_vol) <= _DUCK_MANUAL_CHANGE_TOLERANCE:
                                     orig_vol = true_orig
 
@@ -741,6 +831,10 @@ class MediaController:
                             )(p_sav, ctypes.c_float(ducked_vol), None)
                             if hr == 0:
                                 self._ducked_sessions[session_id] = (orig_vol, ducked_vol, friendly)
+                                self._ducked_session_meta[session_id] = sess_meta
+                                seen_pids.add((dev_idx, int(pid.value)))
+                                if group_guid:
+                                    seen_groups.add((dev_idx, group_guid))
                                 newly_ducked.append(friendly)
                         finally:
                             _com_release(p_meter)
@@ -764,10 +858,13 @@ class MediaController:
         return newly_ducked
 
     @staticmethod
-    def _apply_volume_updates_to_sessions(updates: Dict[str, Tuple[float, float]]) -> Set[str]:
+    def _apply_volume_updates_to_sessions(
+        updates: Dict[str, Tuple[float, float]],
+        fallback_meta: Optional[Dict[str, Tuple[int, int, str, str]]] = None,
+    ) -> Set[str]:
         """
-        Aplica un diccionario {session_id: (expected_current_vol, target_vol)} en Core Audio eRender.
-        Retorna el conjunto de session_ids actualizados con éxito (respeta cambios manuales fuera de ±0.04).
+        Aplica `{session_id: (expected_current_vol, target_vol)}` en Core Audio eRender.
+        Si un `session_id` cambió de instancia, intenta respaldo por `(dev_idx, group/base_sid/pid)`.
         """
         if sys.platform != "win32" or not updates:
             return set()
@@ -795,144 +892,76 @@ class MediaController:
                 return set()
 
             hr = _com_vtable_call(
-                p_enum,
-                3,
-                ctypes.c_long,
-                ctypes.c_int,
-                wintypes.DWORD,
-                ctypes.POINTER(ctypes.c_void_p),
+                p_enum, 3, ctypes.c_long, ctypes.c_int, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p)
             )(p_enum, _E_RENDER, _DEVICE_STATE_ACTIVE, ctypes.byref(p_col))
             if hr != 0 or not p_col.value:
                 return set()
 
             dev_count = wintypes.UINT(0)
-            hr = _com_vtable_call(p_col, 3, ctypes.c_long, ctypes.POINTER(wintypes.UINT))(
-                p_col, ctypes.byref(dev_count)
-            )
-            if hr != 0:
+            if _com_vtable_call(p_col, 3, ctypes.c_long, ctypes.POINTER(wintypes.UINT))(p_col, ctypes.byref(dev_count)) != 0:
                 return set()
 
-            for dev_idx in range(dev_count.value):
+            for pass_idx in (0, 1):
                 if len(applied_sids) >= len(updates):
                     break
-                p_dev = ctypes.c_void_p()
-                p_mgr = ctypes.c_void_p()
-                p_se = ctypes.c_void_p()
-                try:
-                    hr = _com_vtable_call(
-                        p_col, 4, ctypes.c_long, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p)
-                    )(p_col, dev_idx, ctypes.byref(p_dev))
-                    if hr != 0 or not p_dev.value:
-                        continue
+                if pass_idx == 1 and not fallback_meta:
+                    break
+                for dev_idx in range(dev_count.value):
+                    if len(applied_sids) >= len(updates):
+                        break
+                    p_dev = ctypes.c_void_p()
+                    p_mgr = ctypes.c_void_p()
+                    p_se = ctypes.c_void_p()
+                    try:
+                        if _com_vtable_call(p_col, 4, ctypes.c_long, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p))(p_col, dev_idx, ctypes.byref(p_dev)) != 0 or not p_dev.value:
+                            continue
+                        if _com_vtable_call(p_dev, 3, ctypes.c_long, ctypes.POINTER(_COM_GUID), wintypes.DWORD, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))(
+                            p_dev, ctypes.byref(_IID_IAUDIO_SESSION_MANAGER2), _CLSCTX_ALL, None, ctypes.byref(p_mgr)
+                        ) != 0 or not p_mgr.value:
+                            continue
+                        if _com_vtable_call(p_mgr, 5, ctypes.c_long, ctypes.POINTER(ctypes.c_void_p))(p_mgr, ctypes.byref(p_se)) != 0 or not p_se.value:
+                            continue
+                        sess_count = ctypes.c_int(0)
+                        if _com_vtable_call(p_se, 3, ctypes.c_long, ctypes.POINTER(ctypes.c_int))(p_se, ctypes.byref(sess_count)) != 0:
+                            continue
 
-                    hr = _com_vtable_call(
-                        p_dev,
-                        3,
-                        ctypes.c_long,
-                        ctypes.POINTER(_COM_GUID),
-                        wintypes.DWORD,
-                        ctypes.c_void_p,
-                        ctypes.POINTER(ctypes.c_void_p),
-                    )(p_dev, ctypes.byref(_IID_IAUDIO_SESSION_MANAGER2), _CLSCTX_ALL, None, ctypes.byref(p_mgr))
-                    if hr != 0 or not p_mgr.value:
-                        continue
-
-                    hr = _com_vtable_call(
-                        p_mgr, 5, ctypes.c_long, ctypes.POINTER(ctypes.c_void_p)
-                    )(p_mgr, ctypes.byref(p_se))
-                    if hr != 0 or not p_se.value:
-                        continue
-
-                    sess_count = ctypes.c_int(0)
-                    hr = _com_vtable_call(p_se, 3, ctypes.c_long, ctypes.POINTER(ctypes.c_int))(
-                        p_se, ctypes.byref(sess_count)
-                    )
-                    if hr != 0:
-                        continue
-
-                    for sess_idx in range(sess_count.value):
-                        p_sc = ctypes.c_void_p()
-                        p_sc2 = ctypes.c_void_p()
-                        p_sav = ctypes.c_void_p()
-                        try:
-                            hr = _com_vtable_call(
-                                p_se, 4, ctypes.c_long, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)
-                            )(p_se, sess_idx, ctypes.byref(p_sc))
-                            if hr != 0 or not p_sc.value:
-                                continue
-
-                            hr = _com_vtable_call(
-                                p_sc,
-                                0,
-                                ctypes.c_long,
-                                ctypes.POINTER(_COM_GUID),
-                                ctypes.POINTER(ctypes.c_void_p),
-                            )(p_sc, ctypes.byref(_IID_IAUDIO_SESSION_CONTROL2), ctypes.byref(p_sc2))
-                            if hr != 0 or not p_sc2.value:
-                                continue
-
-                            pid = wintypes.DWORD(0)
-                            _com_vtable_call(p_sc2, 14, ctypes.c_long, ctypes.POINTER(wintypes.DWORD))(
-                                p_sc2, ctypes.byref(pid)
-                            )
-
-                            sid_ptr = ctypes.c_wchar_p()
-                            session_id = ""
+                        for sess_idx in range(sess_count.value):
+                            p_sc = ctypes.c_void_p()
+                            p_sc2 = ctypes.c_void_p()
                             try:
-                                hr_sid = _com_vtable_call(
-                                    p_sc2, 13, ctypes.c_long, ctypes.POINTER(ctypes.c_wchar_p)
-                                )(p_sc2, ctypes.byref(sid_ptr))
-                                if hr_sid == 0 and sid_ptr.value:
-                                    session_id = str(sid_ptr.value).strip()
-                            finally:
-                                if getattr(sid_ptr, "value", None):
-                                    ole32.CoTaskMemFree(sid_ptr)
-
-                            if not session_id:
-                                session_id = f"pid:{int(pid.value)}:dev:{dev_idx}:sess:{sess_idx}"
-
-                            if session_id not in updates or session_id in applied_sids:
-                                continue
-
-                            expected_cur, target_vol = updates[session_id]
-
-                            hr = _com_vtable_call(
-                                p_sc,
-                                0,
-                                ctypes.c_long,
-                                ctypes.POINTER(_COM_GUID),
-                                ctypes.POINTER(ctypes.c_void_p),
-                            )(p_sc, ctypes.byref(_IID_ISIMPLE_AUDIO_VOLUME), ctypes.byref(p_sav))
-                            if hr != 0 or not p_sav.value:
-                                continue
-
-                            cur_vol_c = ctypes.c_float(0.0)
-                            hr = _com_vtable_call(p_sav, 4, ctypes.c_long, ctypes.POINTER(ctypes.c_float))(
-                                p_sav, ctypes.byref(cur_vol_c)
-                            )
-                            if hr != 0:
-                                continue
-                            cur_vol = float(cur_vol_c.value)
-                            if abs(cur_vol - expected_cur) > _DUCK_MANUAL_CHANGE_TOLERANCE:
-                                logger.info(
-                                    f"[MediaLock] Cambio manual de volumen detectado ({cur_vol:.2f} vs {expected_cur:.2f}); respetando ajuste del usuario."
+                                if _com_vtable_call(p_se, 4, ctypes.c_long, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p))(p_se, sess_idx, ctypes.byref(p_sc)) != 0 or not p_sc.value:
+                                    continue
+                                if _com_vtable_call(p_sc, 0, ctypes.c_long, ctypes.POINTER(_COM_GUID), ctypes.POINTER(ctypes.c_void_p))(
+                                    p_sc, ctypes.byref(_IID_IAUDIO_SESSION_CONTROL2), ctypes.byref(p_sc2)
+                                ) != 0 or not p_sc2.value:
+                                    continue
+                                pid = wintypes.DWORD(0)
+                                _com_vtable_call(p_sc2, 14, ctypes.c_long, ctypes.POINTER(wintypes.DWORD))(p_sc2, ctypes.byref(pid))
+                                session_id, base_sid, group_guid = _read_session_identity(
+                                    ole32, p_sc, p_sc2, dev_idx, sess_idx, int(pid.value)
                                 )
-                                continue
-
-                            clamped_target = max(0.0, min(1.0, float(target_vol)))
-                            hr = _com_vtable_call(
-                                p_sav, 3, ctypes.c_long, ctypes.c_float, ctypes.c_void_p
-                            )(p_sav, ctypes.c_float(clamped_target), None)
-                            if hr == 0:
-                                applied_sids.add(session_id)
-                        finally:
-                            _com_release(p_sav)
-                            _com_release(p_sc2)
-                            _com_release(p_sc)
-                finally:
-                    _com_release(p_se)
-                    _com_release(p_mgr)
-                    _com_release(p_dev)
+                                if pass_idx == 0:
+                                    if session_id in updates and session_id not in applied_sids:
+                                        expected_cur, target_vol = updates[session_id]
+                                        if _set_session_volume_checked(p_sc, expected_cur, target_vol):
+                                            applied_sids.add(session_id)
+                                else:
+                                    cand_meta = (dev_idx, int(pid.value), base_sid, group_guid)
+                                    for orig_sid, (expected_cur, target_vol) in updates.items():
+                                        if orig_sid in applied_sids:
+                                            continue
+                                        orig_meta = (fallback_meta or {}).get(orig_sid)
+                                        if orig_meta and _meta_matches(cand_meta, orig_meta):
+                                            if _set_session_volume_checked(p_sc, expected_cur, target_vol):
+                                                applied_sids.add(orig_sid)
+                                                break
+                            finally:
+                                _com_release(p_sc2)
+                                _com_release(p_sc)
+                    finally:
+                        _com_release(p_se)
+                        _com_release(p_mgr)
+                        _com_release(p_dev)
         except Exception as exc:
             logger.debug(f"[MediaLock] Error restaurando volumen Core Audio eRender: {exc}")
         finally:
@@ -948,6 +977,7 @@ class MediaController:
     def _fade_in_worker(
         self,
         ducked_snapshot: Dict[str, Tuple[float, float, str]],
+        ducked_meta: Dict[str, Tuple[int, int, str, str]],
         fade_generation: int,
     ) -> None:
         expected_by_sid: Dict[str, float] = {
@@ -969,9 +999,12 @@ class MediaController:
                         )
                         updates[sid] = (expected_cur, target)
 
-                    applied_sids = self._apply_volume_updates_to_sessions(updates)
+                    applied_sids = self._apply_volume_updates_to_sessions(updates, fallback_meta=ducked_meta)
                     if self._fade_generation != fade_generation:
                         return
+                    if step == _FADE_IN_STEPS and len(applied_sids) < len(updates):
+                        missing = [ducked_snapshot[s][2] for s in updates if s not in applied_sids]
+                        logger.warning(f"[MediaLock] No se pudo restaurar volumen en fade-in final para: {missing}")
                     next_expected: Dict[str, float] = {}
                     for sid in applied_sids:
                         _, target = updates[sid]
@@ -981,6 +1014,7 @@ class MediaController:
                     for sid in list(self._in_flight_fade_targets.keys()):
                         if sid not in next_expected:
                             self._in_flight_fade_targets.pop(sid, None)
+                            self._in_flight_fade_meta.pop(sid, None)
                     expected_by_sid = next_expected
 
                 if step < _FADE_IN_STEPS and expected_by_sid:
@@ -989,6 +1023,7 @@ class MediaController:
             with self._lock:
                 if self._fade_generation == fade_generation:
                     self._in_flight_fade_targets.clear()
+                    self._in_flight_fade_meta.clear()
 
     def _recompute_hold_summary_locked(self) -> None:
         has_paused = len(self._paused_gsmtc_apps) > 0
@@ -1053,13 +1088,18 @@ class MediaController:
         with self._lock:
             changed = (self.enabled != clean_enabled)
             self.enabled = clean_enabled
-            if not clean_enabled and (self._hold_active or self._paused_gsmtc_apps or self._ducked_sessions):
+            if not clean_enabled and (
+                self._hold_active
+                or self._paused_gsmtc_apps
+                or self._ducked_sessions
+                or self._in_flight_fade_targets
+            ):
                 need_release = True
             elif changed:
                 snapshot_to_emit = self.get_state_snapshot()
 
         if need_release:
-            self.release_hold("disabled_by_user", immediate=False)
+            self.release_hold("disabled_by_user", immediate=True)
             return self.get_state_snapshot()
 
         if snapshot_to_emit is not None:
@@ -1079,7 +1119,9 @@ class MediaController:
             prev_snapshot = self.get_state_snapshot()
             self._fade_generation += 1
             in_flight_snapshot = dict(self._in_flight_fade_targets)
+            in_flight_meta = dict(self._in_flight_fade_meta)
             self._in_flight_fade_targets.clear()
+            self._in_flight_fade_meta.clear()
             self._hold_reason = reason or self._hold_reason
 
             newly_paused = self._pause_gsmtc_sessions()
@@ -1096,6 +1138,7 @@ class MediaController:
                 self_pids=self_pids,
                 paused_gsmtc_tokens=paused_tokens,
                 in_flight_targets=in_flight_snapshot,
+                in_flight_meta=in_flight_meta,
             )
 
             self._recompute_hold_summary_locked()
@@ -1119,33 +1162,44 @@ class MediaController:
         """
         Libera de forma idempotente toda retención multimedia activa:
         - Reanuda vía GSMTC únicamente sesiones pausadas por Akai que sigan en estado Paused (5).
-        - Restaura volumen Core Audio eRender con fade-in ~300 ms (o inmediato en shutdown), respetando cambios manuales.
+        - Restaura volumen Core Audio eRender con fade-in ~300 ms (o inmediato en shutdown/disable).
         """
         snapshot_to_emit: Optional[Dict[str, Any]] = None
         paused_apps: List[str] = []
         ducked_snapshot: Dict[str, Tuple[float, float, str]] = {}
+        ducked_meta: Dict[str, Tuple[int, int, str, str]] = {}
+        in_flight_snapshot: Dict[str, Tuple[float, float]] = {}
+        in_flight_meta: Dict[str, Tuple[int, int, str, str]] = {}
         fade_gen = 0
 
         with self._lock:
             prev_snapshot = self.get_state_snapshot()
             paused_apps = list(self._paused_gsmtc_apps)
             ducked_snapshot = dict(self._ducked_sessions)
+            ducked_meta = dict(self._ducked_session_meta)
+            in_flight_snapshot = dict(self._in_flight_fade_targets)
+            in_flight_meta = dict(self._in_flight_fade_meta)
 
             self._paused_gsmtc_apps.clear()
             self._paused_gsmtc_labels.clear()
             self._ducked_sessions.clear()
+            self._ducked_session_meta.clear()
             self._hold_active = False
             self._hold_mode = "none"
             self._hold_label = ""
             self._hold_reason = reason or ""
 
-            self._fade_generation += 1
-            fade_gen = self._fade_generation
-            self._in_flight_fade_targets.clear()
+            if immediate or ducked_snapshot:
+                self._fade_generation += 1
+                fade_gen = self._fade_generation
+                self._in_flight_fade_targets.clear()
+                self._in_flight_fade_meta.clear()
 
             if ducked_snapshot and not immediate:
                 for sid, (orig_vol, applied_vol, _) in ducked_snapshot.items():
                     self._in_flight_fade_targets[sid] = (orig_vol, applied_vol)
+                    if sid in ducked_meta:
+                        self._in_flight_fade_meta[sid] = ducked_meta[sid]
 
             cur_snapshot = self.get_state_snapshot()
             if cur_snapshot != prev_snapshot:
@@ -1155,17 +1209,23 @@ class MediaController:
         if paused_apps and sys.platform == "win32":
             resumed_names = self._resume_gsmtc_sessions(paused_apps)
 
-        if ducked_snapshot and sys.platform == "win32":
+        if (ducked_snapshot or (immediate and in_flight_snapshot)) and sys.platform == "win32":
             if immediate:
                 updates = {
                     sid: (applied_vol, orig_vol)
                     for sid, (orig_vol, applied_vol, _) in ducked_snapshot.items()
                 }
-                self._apply_volume_updates_to_sessions(updates)
+                for sid, (orig_vol, last_fade_vol) in in_flight_snapshot.items():
+                    if sid not in updates:
+                        updates[sid] = (last_fade_vol, orig_vol)
+                combined_meta = {**in_flight_meta, **ducked_meta}
+                applied = self._apply_volume_updates_to_sessions(updates, fallback_meta=combined_meta)
+                if len(applied) < len(updates):
+                    logger.warning(f"[MediaLock] Restauración inmediata incompleta ({len(applied)}/{len(updates)}).")
             else:
                 threading.Thread(
                     target=self._fade_in_worker,
-                    args=(ducked_snapshot, fade_gen),
+                    args=(ducked_snapshot, ducked_meta, fade_gen),
                     daemon=True,
                 ).start()
 
