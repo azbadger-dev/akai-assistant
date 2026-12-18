@@ -28,8 +28,8 @@
 *   **Punto Actual:** **Spec 035 (`Onboarding Portable, Presets de Consumo y Fail Gracefully` — Sección 13)** implementada (`16/16 PASA` + ajustes Sandbox UX: pausa `1.5s`, arrastre 120 FPS, `agy` obligatorio sin Groq/*Configurar después*, guía/link `antigravity.google`, rojo sobrio, `pystray`/`pillow`/`psutil` en `requirements.txt`, retry modelos `openwakeword` y `_deferred_media_warmup` anti-race `clr`), pendiente de validación final del usuario en Windows Sandbox antes de `/commit`. Historial previo archivado en `.git-archive-log.md`.
 *   **Qué estamos haciendo:** Avanzamos **secuencialmente spec por spec** en `docs/roadmap.md` con `tray_manager.py` intacto.
 *   **Cola de Próximas Specs (orden de ejecución):**
-    1. **Secciones 14 y 15 (Siguiente bloque prioritario — Portabilidad/Comercial):** Instalador Portable / Setup Guiado con Ventana de Progreso (`14`) y Framework Multi-Agente con Selector de Motor (`15`).
-    2. **Alto impacto y largo plazo (`16`, `17`, `21.4`, `22`):** Voz Full-Duplex (`16`), `AKAI Swarm & Station` (`17`), Conexión Móvil (`21.4`) y resto de Apps/SO (`22`: Wi-Fi/BT, Reloj, Calendario, Spotify).
+    1. **Secciones 14, 15 y 16 (Siguiente bloque prioritario — Pulido UX y Portabilidad):** Escala Proporcional Global `25%–175%` + auto-ajuste por pantalla (`14`), Onboarding Polish (`15`) e Instalador Portable / Setup Wizard (`16`).
+    2. **Alcance medio y largo plazo (`17`, `18`, `19`, `23.4`, `24`):** Multi-Agente (`17`), Voz Full-Duplex (`18`), `AKAI Swarm & Station` (`19`), Conexión Móvil (`23.4`) y resto de Apps/SO (`24`: Wi-Fi/BT, Reloj, Calendario, Spotify).
 *   **Estrategia de Cuota:** Abrir un **chat nuevo por cada spec**, usar `/sdd-lite` en specs de 3–6 archivos, `Model: "flash"` en `sdd-spec-writer`/`sdd-reviewer`/`sdd-qa`, y `/compact` en sesiones largas.
 
 ## Índice Resumido de Hitos (Detalle técnico en `docs/history.md` — On-Demand Only)
