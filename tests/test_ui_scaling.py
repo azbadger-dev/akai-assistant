@@ -5,6 +5,7 @@ Cubre la lógica pura de `src/backend/ui_scaling.py`, hidratación en `bootstrap
 la librería estándar de Python (`unittest` + `tempfile.TemporaryDirectory`).
 """
 
+import ast
 import json
 import math
 import os
@@ -379,6 +380,57 @@ class TestBlueprintAndTrayIntegration(unittest.TestCase):
                     _write_raw_atomic(target, '{"ok": true}\n')
 
             self.assertEqual(os.listdir(tmp_dir), [])
+
+    def test_dock_restores_to_primary_monitor_while_mini_keeps_secondary_monitor(self) -> None:
+        primary_work = (0, 0, 2560, 1356)
+        upper_work = (0, -1080, 1920, 0)
+        upper_mon = (0, -1080, 1920, 0)
+        mini_state = {"x": 1800, "y": -150, "has_custom_position": True}
+
+        # El Mini-Widget permanece en el monitor secundario superior donde se dejó
+        mini_geom = compute_mini_geometry(upper_work, upper_mon, False, 1.0, 1.0, mini_state, dock_effective_scale=1.0)
+        self.assertGreaterEqual(mini_geom.x_phys, upper_work[0])
+        self.assertLess(mini_geom.y_phys, 0)
+        self.assertGreaterEqual(mini_geom.y_phys, upper_work[1])
+
+        # Al desplegar, el Dock siempre se posiciona en el monitor principal (esquina inferior derecha)
+        dock_geom = compute_dock_geometry(primary_work, 1.75, 1.0, has_left_module=True, settings_open=True, constant_canvas=True)
+        self.assertGreaterEqual(dock_geom.x_phys, primary_work[0])
+        self.assertGreaterEqual(dock_geom.y_phys, primary_work[1])
+        self.assertEqual(dock_geom.x_phys + dock_geom.w_phys, primary_work[2] - int(round(DOCK_MARGIN_PX * 1.75 * dock_geom.effective_scale)))
+        self.assertEqual(dock_geom.y_phys + dock_geom.h_phys, primary_work[3] - int(round(DOCK_MARGIN_PX * 1.75 * dock_geom.effective_scale)))
+
+        # Verificación AST en core.py: ninguna función de Dock pasa `dock_window` a `_get_window_monitor_info`
+        core_path = os.path.join(_REPO_ROOT, "src", "backend", "core.py")
+        with open(core_path, "r", encoding="utf-8") as f:
+            tree = ast.parse(f.read(), filename=core_path)
+
+        guarded_funcs = {
+            "get_dock_physical_geometry",
+            "get_mini_physical_geometry",
+            "get_default_expanded_physical_geometry",
+            "_sync_all_windows_ui_scale",
+            "update_dock_hit_region",
+            "_show_expanded_window",
+            "get_ui_scale_state",
+            "on_expanded_before_show",
+        }
+        found = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name in guarded_funcs:
+                found.add(node.name)
+                for sub in ast.walk(node):
+                    if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name) and sub.func.id == "_get_window_monitor_info":
+                        for arg in sub.args:
+                            self.assertFalse(
+                                isinstance(arg, ast.Name) and arg.id == "dock_window",
+                                f"{node.name} no debe anclar el Dock al monitor actual de dock_window",
+                            )
+                            self.assertFalse(
+                                any(isinstance(n, ast.Name) and n.id == "dock_window" for n in ast.walk(arg)),
+                                f"{node.name} no debe depender de dock_window en _get_window_monitor_info",
+                            )
+        self.assertEqual(found, guarded_funcs)
 
 
 if __name__ == "__main__":

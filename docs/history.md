@@ -392,3 +392,13 @@
   - `src/backend/bootstrap.py` (`687/850` L): Retry acotado (`6` intentos, backoff `0.02s * n`) en `_write_raw_atomic()` ante bloqueos transitorios `[WinError 5]` / `[WinError 32]` en Windows.
   - `blueprints/config.blueprint.json` (`"scale": 1.0` dentro de `"ui"`) y `src/frontend/index.html` (carga de `ui_scale.*`, paginador actualizado a 4 páginas `Página N de 4` y Página 4 `data-page="3"`).
 - **Métricas QA (`13/13 PASA`):** `tools/qa_baseline.py --all` = `VEREDICTO: PASS` (`137/137 unittest` OK, `modularity` `PASS`, `0` dependencias nuevas), verificación real en PyWebView/Win32 (Onboarding `dpi=1.75` sin `ArgumentError`, ráfaga `0.50 -> 1.75` sin `[WinError 5]`, `GetWindowRgn` `16/16` sin recortes ni bloqueo de *click-through*, anti-salto confirmado, `0` procesos zombi y `scratch/` inexistente).
+
+
+---
+
+### Hotfix HF-028 — Anclaje Permanente del Dock al Monitor Principal al Desplegar desde Mini-Widget
+- **Fecha:** 2026-12-18 | **Estado:** VERIFICADO | **Documento:** `hotfixes/HF-028-dock-always-primary-monitor/hotfix.md`
+- **Archivos Afectados:** `src/backend/core.py` (`5007/5020` L Ratchet) y `tests/test_ui_scaling.py` (`24` pruebas `unittest`).
+- **Diagnóstico (RCA):** En Spec 036 (`ec88893`), `get_dock_physical_geometry()` y los helpers asociados de `src/backend/core.py` pasaron de consultar `get_work_area()` (monitor principal) a `_get_window_monitor_info(dock_window)`. Como el Dock y el Mini-Widget comparten el mismo HWND Win32, al arrastrar el Mini-Widget a un monitor secundario (ej. superior) y restaurarlo, `GetWindowRect(hwnd)` devolvía dicho monitor secundario y desplegaba el Dock allí en lugar de volver sobre la barra de tareas/reloj del monitor principal.
+- **Intervención:** Ancladas todas las consultas de monitor/DPI del Dock desplegado en `core.py` a `get_work_area()` / `_get_window_monitor_info(None)` (`get_dock_physical_geometry`, `get_mini_physical_geometry`, `get_default_expanded_physical_geometry`, `_sync_all_windows_ui_scale`, `update_dock_hit_region`, rama Dock de `set_dock_geometry_mode`, `_show_expanded_window`, `AkaiApi.get_ui_scale_state` y `on_expanded_before_show`), conservando intacta la rama `if is_minimized:` (`session_mini_state` + `get_monitor_geometry`) y añadiendo `test_dock_restores_to_primary_monitor_while_mini_keeps_secondary_monitor` (coordenadas + guardia AST).
+- **Verificación QA:** `tools/qa_baseline.py --all --strict-tray --strict-reqs` = `VEREDICTO: PASS` (`138/138 unittest` OK, `core.py` `5007/5020` L, `MEMORY.md <= 10 KB`, `scratch/` inexistente y `0` errores en `logs/akai.log`).

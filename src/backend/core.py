@@ -245,9 +245,9 @@ def _get_window_monitor_info(window=None, fallback_coords: Optional[Tuple[int, i
 
 
 def get_dock_physical_geometry(has_left_module: bool = False, scale: float = 1.0, settings_open: bool = False):
-    """Wrapper compatible hacia `ui_scaling.compute_dock_geometry`."""
+    """Wrapper compatible hacia `ui_scaling.compute_dock_geometry` (siempre monitor principal)."""
     global current_effective_dock_scale
-    work, _, _, _ = _get_window_monitor_info(dock_window)
+    work = get_work_area()
     res = _uis.compute_dock_geometry(work, scale, current_requested_ui_scale, has_left_module, settings_open, False)
     current_effective_dock_scale = res.effective_scale
     return res.x_phys, res.y_phys, res.w_phys, res.h_phys
@@ -261,7 +261,7 @@ def get_dock_constant_canvas_physical_geometry(scale: float = 1.0):
 def get_mini_physical_geometry(scale: float = 1.0):
     """Wrapper compatible hacia `ui_scaling.compute_mini_geometry` alineado al techo del Dock."""
     global current_effective_dock_scale, current_effective_mini_scale
-    dock_work, _, _, dock_dpi = _get_window_monitor_info(None if is_minimized else dock_window)
+    dock_work, _, _, dock_dpi = _get_window_monitor_info(None)
     dock_eff = _uis.resolve_dock_scale(current_requested_ui_scale, dock_work, dpi_scale=dock_dpi).effective_scale
     current_effective_dock_scale = dock_eff
     if session_mini_state.get("has_custom_position") and session_mini_state.get("x") is not None and session_mini_state.get("y") is not None:
@@ -276,7 +276,7 @@ def get_mini_physical_geometry(scale: float = 1.0):
 
 def get_default_expanded_physical_geometry(scale: float = 1.0):
     """Wrapper compatible hacia `ui_scaling.compute_expanded_geometry` (geometría por defecto)."""
-    dock_work, _, _, _ = _get_window_monitor_info(dock_window)
+    dock_work, _, _, _ = _get_window_monitor_info(None)
     exp_work, _, _, _ = _get_window_monitor_info(expanded_window)
     default_state = {"width": _uis.EXPANDED_DEFAULT_WIDTH, "height": _uis.EXPANDED_DEFAULT_HEIGHT, "has_custom_geometry": False}
     res = _uis.compute_expanded_geometry(exp_work, scale, current_requested_ui_scale, default_state, dock_work_right=dock_work[2])
@@ -423,7 +423,7 @@ def _sync_all_windows_ui_scale(push_to_ui: bool = True) -> Dict[str, Any]:
     global current_effective_dock_scale, current_effective_expanded_scale
     with _ui_scale_lock:
         req_scale = _uis.sanitize_ui_scale(current_requested_ui_scale)
-        dock_work, _, _, dock_dpi = _get_window_monitor_info(None if is_minimized else dock_window)
+        dock_work, _, _, dock_dpi = _get_window_monitor_info(None)
         dock_res = _uis.resolve_dock_scale(req_scale, dock_work, dpi_scale=dock_dpi)
         current_effective_dock_scale = dock_res.effective_scale
 
@@ -782,7 +782,7 @@ def update_dock_hit_region(has_left_module: bool, settings_open: bool):
             ctypes.windll.user32.SetWindowRgn(hwnd, 0, True)
             return
 
-        work, _, _, dpi = _get_window_monitor_info(dock_window)
+        work, _, _, dpi = _get_window_monitor_info(None)
         eff_scale = _uis.resolve_dock_scale(current_requested_ui_scale, work, dpi_scale=dpi).effective_scale
         current_effective_dock_scale = eff_scale
         phys_scale = dpi * eff_scale
@@ -841,9 +841,9 @@ def set_dock_geometry_mode(has_left_module: bool, update_region: bool = True):
         return
     with _dock_geometry_lock:
         try:
-            scale = get_window_scale(dock_window)
             hwnd = get_hwnd(dock_window)
             if is_minimized:
+                scale = get_window_scale(dock_window)
                 x_phys, y_phys, w_phys, h_phys = get_mini_physical_geometry(scale)
                 if hwnd:
                     try:
@@ -851,6 +851,7 @@ def set_dock_geometry_mode(has_left_module: bool, update_region: bool = True):
                     except Exception as ex_rgn:
                         logging.warning(f"[Win32] Error limpiando SetWindowRgn en mini: {ex_rgn}")
             else:
+                _, _, _, scale = _get_window_monitor_info(None)
                 x_phys, y_phys, w_phys, h_phys = get_dock_constant_canvas_physical_geometry(scale)
 
             needs_bounds_update = True
@@ -2053,7 +2054,7 @@ def _show_expanded_window() -> None:
     _schedule_dock_hit_region_sync(0.33)
 
     exp_hwnd = get_hwnd(expanded_window)
-    dock_work, _, _, _ = _get_window_monitor_info(dock_window)
+    dock_work, _, _, _ = _get_window_monitor_info(None)
     fb_xy = (
         (session_expanded_state["x"], session_expanded_state["y"])
         if session_expanded_state.get("has_custom_geometry")
@@ -2732,7 +2733,7 @@ class AkaiApi:
 
     def get_ui_scale_state(self) -> Dict[str, Any]:
         """Retorna el estado actual de escala global y tope efectivo sobre el monitor del Dock."""
-        dock_work, _, _, dock_dpi = _get_window_monitor_info(None if is_minimized else dock_window)
+        dock_work, _, _, dock_dpi = _get_window_monitor_info(None)
         return _uis.build_ui_scale_payload(_uis.resolve_dock_scale(current_requested_ui_scale, dock_work, dpi_scale=dock_dpi))
 
     def set_ui_scale(self, scale: float) -> Dict[str, Any]:
@@ -4866,7 +4867,7 @@ def main():
         global current_effective_expanded_scale
         try:
             scale = float(expanded_window.native._scale)
-            dock_work, _, _, _ = _get_window_monitor_info(dock_window)
+            dock_work, _, _, _ = _get_window_monitor_info(None)
             exp_work, _, _, _ = _get_window_monitor_info(expanded_window)
             geom = _uis.compute_expanded_geometry(exp_work, scale, current_requested_ui_scale, session_expanded_state, dock_work_right=dock_work[2])
             current_effective_expanded_scale = geom.effective_scale
