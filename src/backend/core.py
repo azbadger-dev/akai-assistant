@@ -96,6 +96,10 @@ from media_controller import (
     sanitize_media_duck_volume,
     sanitize_media_exclusions,
 )
+from onboarding_window import sync_onboarding_ui_scale
+import ui_scaling as _uis
+
+_REPO_ROOT = os.path.abspath(os.path.join(backend_dir, "..", ".."))
 
 # Configuración obligatoria para habilitar reproducción programática de audio en WebView2 sin interacción previa
 os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--autoplay-policy=no-user-gesture-required"
@@ -220,119 +224,84 @@ def get_window_scale(window) -> float:
         pass
     return 1.0
 
-DOCK_BASE_WIDTH_RIGHT = 242
-DOCK_BASE_WIDTH_SPLIT = 514
-DOCK_BASE_HEIGHT = 356
-DOCK_SETTINGS_PANEL_HEIGHT = 212
-DOCK_SETTINGS_GAP = 12
-DOCK_SETTINGS_EXTRA_HEIGHT = DOCK_SETTINGS_PANEL_HEIGHT + DOCK_SETTINGS_GAP  # 224
-DOCK_MAX_HEIGHT = DOCK_BASE_HEIGHT + DOCK_SETTINGS_EXTRA_HEIGHT  # 580
+def _get_window_monitor_info(window=None, fallback_coords: Optional[Tuple[int, int]] = None):
+    """Retorna `(work_rect, monitor_rect, is_primary, dpi_scale)` para una ventana o punto."""
+    if window is not None:
+        dpi_scale = get_window_scale(window)
+        hwnd = get_hwnd(window)
+        if hwnd:
+            rect = RECT()
+            if ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                work, mon, is_prim = get_monitor_geometry((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+                return work, mon, is_prim, dpi_scale
+    else:
+        try:
+            dpi_scale = ctypes.windll.user32.GetDpiForSystem() / 96.0
+        except Exception:
+            dpi_scale = 1.0
+    fx, fy = fallback_coords if fallback_coords is not None else (0, 0)
+    work, mon, is_prim = get_monitor_geometry(fx, fy)
+    return work, mon, is_prim, dpi_scale
 
 
 def get_dock_physical_geometry(has_left_module: bool = False, scale: float = 1.0, settings_open: bool = False):
-    """
-    Calcula la posición y dimensiones FÍSICAS exactas del contenedor del Dock Compacto
-    sobre el reloj de Windows (Spec 029: #status-module 102 px -> base 356 px).
-    - Modo solo columna derecha: 242x356 px lógicos (242x580 con panel modular abierto).
-    - Modo previsualizador activo: 514x356 px lógicos (514x580 con panel modular abierto).
-    Expande exclusivamente hacia arriba manteniendo fijo el borde inferior y acotando contra rcWork.top.
-    """
-    left, top, right, bottom = get_work_area()
-    margin_phys = int(16 * scale)
-    w_phys = int(DOCK_BASE_WIDTH_SPLIT * scale) if has_left_module else int(DOCK_BASE_WIDTH_RIGHT * scale)
-    base_h_phys = int(DOCK_BASE_HEIGHT * scale)
-    extra_h_phys = int(DOCK_SETTINGS_EXTRA_HEIGHT * scale) if settings_open else 0
-    bottom_anchor = bottom - margin_phys
-    available_h_phys = max(1, bottom_anchor - top)
-    h_phys = min(base_h_phys + extra_h_phys, available_h_phys)
-    x_phys = right - w_phys - margin_phys
-    y_phys = bottom_anchor - h_phys
-    return int(x_phys), int(y_phys), int(w_phys), int(h_phys)
+    """Wrapper compatible hacia `ui_scaling.compute_dock_geometry`."""
+    global current_effective_dock_scale
+    work, _, _, _ = _get_window_monitor_info(dock_window)
+    res = _uis.compute_dock_geometry(work, scale, current_requested_ui_scale, has_left_module, settings_open, False)
+    current_effective_dock_scale = res.effective_scale
+    return res.x_phys, res.y_phys, res.w_phys, res.h_phys
 
 
 def get_dock_constant_canvas_physical_geometry(scale: float = 1.0):
-    """
-    Retorna el lienzo físico constante de dock_window en modo Dock (514x580 px lógicos),
-    anclado al borde inferior derecho sobre el reloj de Windows (Spec 029 Zero-Resize).
-    """
+    """Retorna el lienzo físico constante de `dock_window` en modo Dock."""
     return get_dock_physical_geometry(has_left_module=True, scale=scale, settings_open=True)
 
+
 def get_mini_physical_geometry(scale: float = 1.0):
-    """
-    Calcula la posición y dimensiones FÍSICAS exactas del Mini-Visualizador.
-    Ventana: 120x120 px lógicos (88x88 de módulo visual + 16px de padding perimetral
-    para permitir que la sombra smoked-glass y el resplandor respiren sin recorte).
-    HF-007: Respeta con precisión la memoria multi-monitor en cualquiera de las 3 pantallas.
-    """
-    w_phys = int(120 * scale)
-    h_phys = int(120 * scale)
-    pad_phys = int(16 * scale)
-    box_phys = int(88 * scale)
-
-    # Margen visual deseado del cuadro (88px) respecto a los bordes de la pantalla
-    margin_x_box = int(24 * scale)  # ~42px físicos desde el borde derecho
-    margin_y_box = int(20 * scale)  # ~35px físicos sobre la barra de tareas o borde
-
-    if session_mini_state["has_custom_position"] and session_mini_state["x"] is not None and session_mini_state["y"] is not None:
-        raw_x = session_mini_state["x"]
-        raw_y = session_mini_state["y"]
-        center_x = raw_x + w_phys // 2
-        center_y = raw_y + h_phys // 2
-        work, mon, is_primary = get_monitor_geometry(center_x, center_y)
-
-        # Clamping defensivo dentro del monitor activo donde reside el widget
-        # En monitor primario: permitir posado libre sobre la taskbar si el usuario lo ubicó allí
-        bound_bottom = mon[3] if is_primary else work[3]
-
-        min_x = mon[0] - pad_phys + 10
-        max_x = mon[2] - w_phys + pad_phys - 10
-        min_y = mon[1] - pad_phys + 10
-        max_y = bound_bottom - h_phys + pad_phys - 10
-
-        x_phys = max(min_x, min(max_x, raw_x))
-        y_phys = max(min_y, min(max_y, raw_y))
+    """Wrapper compatible hacia `ui_scaling.compute_mini_geometry` alineado al techo del Dock."""
+    global current_effective_dock_scale, current_effective_mini_scale
+    dock_work, _, _, dock_dpi = _get_window_monitor_info(None if is_minimized else dock_window)
+    dock_eff = _uis.resolve_dock_scale(current_requested_ui_scale, dock_work, dpi_scale=dock_dpi).effective_scale
+    current_effective_dock_scale = dock_eff
+    if session_mini_state.get("has_custom_position") and session_mini_state.get("x") is not None and session_mini_state.get("y") is not None:
+        half = int(round(60 * scale * dock_eff))
+        work, mon, is_prim = get_monitor_geometry(session_mini_state["x"] + half, session_mini_state["y"] + half)
     else:
-        # Arranque por defecto: Monitor primario, esquina inferior derecha sobre la taskbar
-        work, mon, _ = get_monitor_geometry(0, 0)
-        x_phys = work[2] - box_phys - margin_x_box - pad_phys
-        y_phys = work[3] - box_phys - margin_y_box - pad_phys
+        work, mon, is_prim = get_monitor_geometry(0, 0)
+    res = _uis.compute_mini_geometry(work, mon, is_prim, scale, current_requested_ui_scale, session_mini_state, dock_effective_scale=dock_eff)
+    current_effective_mini_scale = res.effective_scale
+    return res.x_phys, res.y_phys, res.w_phys, res.h_phys
 
-    return int(x_phys), int(y_phys), int(w_phys), int(h_phys)
 
 def get_default_expanded_physical_geometry(scale: float = 1.0):
-    """Calcula la geometría FÍSICA por defecto de la Ventana Grande Desplegada (a la izquierda del Dock)."""
-    left, top, right, bottom = get_work_area()
-    w_phys = int(860 * scale)
-    h_phys = int(520 * scale)
-    margin_phys = int(16 * scale)
-    dock_col_w_phys = int(242 * scale)
-    gap_phys = int(24 * scale)
-    
-    x_phys = max(int(24 * scale), right - dock_col_w_phys - margin_phys - gap_phys - w_phys)
-    y_phys = max(int(24 * scale), bottom - h_phys - margin_phys)
-    return int(x_phys), int(y_phys), int(w_phys), int(h_phys)
+    """Wrapper compatible hacia `ui_scaling.compute_expanded_geometry` (geometría por defecto)."""
+    dock_work, _, _, _ = _get_window_monitor_info(dock_window)
+    exp_work, _, _, _ = _get_window_monitor_info(expanded_window)
+    default_state = {"width": _uis.EXPANDED_DEFAULT_WIDTH, "height": _uis.EXPANDED_DEFAULT_HEIGHT, "has_custom_geometry": False}
+    res = _uis.compute_expanded_geometry(exp_work, scale, current_requested_ui_scale, default_state, dock_work_right=dock_work[2])
+    return res.x_phys, res.y_phys, res.w_phys, res.h_phys
+
+
+def _system_dpi_scale() -> float:
+    try:
+        return ctypes.windll.user32.GetDpiForSystem() / 96.0
+    except Exception:
+        return 1.0
+
 
 def get_dock_geometry(has_left_module: bool = False, settings_open: bool = False):
     """Calcula las coordenadas lógicas para create_window."""
-    scale = 1.0
-    try:
-        scale = ctypes.windll.user32.GetDpiForSystem() / 96.0
-    except Exception:
-        pass
-    x_phys, y_phys, w_phys, h_phys = get_dock_physical_geometry(
-        has_left_module, scale, settings_open=settings_open
-    )
-    return int(x_phys / scale), int(y_phys / scale), int(w_phys / scale), int(h_phys / scale)
+    s = _system_dpi_scale()
+    x, y, w, h = get_dock_physical_geometry(has_left_module, s, settings_open=settings_open)
+    return int(x / s), int(y / s), int(w / s), int(h / s)
+
 
 def get_default_expanded_geometry():
     """Calcula las coordenadas lógicas para create_window."""
-    scale = 1.0
-    try:
-        scale = ctypes.windll.user32.GetDpiForSystem() / 96.0
-    except Exception:
-        pass
-    x_phys, y_phys, w_phys, h_phys = get_default_expanded_physical_geometry(scale)
-    return int(x_phys / scale), int(y_phys / scale), int(w_phys / scale), int(h_phys / scale)
+    s = _system_dpi_scale()
+    x, y, w, h = get_default_expanded_physical_geometry(s)
+    return int(x / s), int(y / s), int(w / s), int(h / s)
 
 def get_hwnd(window):
     """Obtiene de forma infalible el HWND Win32 de una ventana pywebview."""
@@ -388,6 +357,112 @@ def _get_webview2_controller(webview_ctrl):
     except Exception:
         pass
     return None
+
+
+def _invoke_winforms_ui(window, fn) -> bool:
+    """Ejecuta `fn(form)` en el hilo UI WinForms de `window` de forma silenciosa."""
+    if not window or not hasattr(window, "native") or not window.native:
+        return False
+    try:
+        from System import Action
+        form = window.native
+        if getattr(form, "InvokeRequired", False):
+            form.Invoke(Action(lambda: fn(form)))
+        else:
+            fn(form)
+        return True
+    except Exception as exc:
+        logging.warning(f"[WinForms] Error invocando en hilo UI: {exc}")
+        return False
+
+
+def _apply_winforms_bounds(window, x_phys: int, y_phys: int, w_phys: int, h_phys: int, hide_during_resize: bool = False) -> bool:
+    """Aplica `SetBounds` al Form nativo y su control WebView2; retorna `was_visible`."""
+    was_visible = False
+
+    def _apply(form):
+        nonlocal was_visible
+        from System.Drawing import Size
+        was_visible = bool(form.Visible)
+        if hide_during_resize and was_visible:
+            form.Hide()
+        form.SuspendLayout()
+        form.MinimumSize = Size(0, 0)
+        form.SetBounds(x_phys, y_phys, w_phys, h_phys)
+        if hasattr(form, "browser") and form.browser:
+            form.browser.Size = Size(w_phys, h_phys)
+            if hasattr(form.browser, "webview") and form.browser.webview:
+                form.browser.webview.Size = Size(w_phys, h_phys)
+        form.ResumeLayout(True)
+        if hide_during_resize and was_visible:
+            form.Show()
+            form.TopMost = True
+
+    _invoke_winforms_ui(window, _apply)
+    return was_visible
+
+
+def _apply_webview_zoom_factor(window, scale: float) -> bool:
+    """Asigna `CoreWebView2Controller.ZoomFactor` en el hilo UI WinForms de forma silenciosa."""
+    applied = False
+    def _apply(form):
+        nonlocal applied
+        try:
+            ctrl = _get_webview2_controller(getattr(getattr(form, "browser", None), "webview", None))
+            if ctrl is not None:
+                ctrl.ZoomFactor = float(scale)
+                applied = True
+        except Exception as zoom_err:
+            logging.warning(f"[UiScaling] ZoomFactor no disponible: {zoom_err}")
+    _invoke_winforms_ui(window, _apply)
+    return applied
+
+
+def _sync_all_windows_ui_scale(push_to_ui: bool = True) -> Dict[str, Any]:
+    """Sincroniza escala efectiva, geometría Win32 y `ZoomFactor` en todas las ventanas vivas."""
+    global current_effective_dock_scale, current_effective_expanded_scale
+    with _ui_scale_lock:
+        req_scale = _uis.sanitize_ui_scale(current_requested_ui_scale)
+        dock_work, _, _, dock_dpi = _get_window_monitor_info(None if is_minimized else dock_window)
+        dock_res = _uis.resolve_dock_scale(req_scale, dock_work, dpi_scale=dock_dpi)
+        current_effective_dock_scale = dock_res.effective_scale
+
+        if dock_window:
+            set_dock_geometry_mode(has_left_module=bool(current_left_module_html is not None and not is_expanded_open), update_region=not is_minimized)
+            _apply_webview_zoom_factor(dock_window, current_effective_mini_scale if is_minimized else current_effective_dock_scale)
+
+        if expanded_window:
+            fb_xy = (session_expanded_state["x"], session_expanded_state["y"]) if session_expanded_state.get("has_custom_geometry") else None
+            exp_work, _, _, exp_dpi = _get_window_monitor_info(expanded_window, fallback_coords=fb_xy)
+            exp_geom = _uis.compute_expanded_geometry(exp_work, exp_dpi, req_scale, session_expanded_state, dock_work_right=dock_work[2])
+            current_effective_expanded_scale = exp_geom.effective_scale
+            _apply_winforms_bounds(expanded_window, exp_geom.x_phys, exp_geom.y_phys, exp_geom.w_phys, exp_geom.h_phys)
+            exp_hwnd = get_hwnd(expanded_window)
+            if exp_hwnd:
+                ctypes.windll.user32.SetWindowPos(exp_hwnd, HWND_TOPMOST, exp_geom.x_phys, exp_geom.y_phys, exp_geom.w_phys, exp_geom.h_phys, SWP_NOACTIVATE | (SWP_SHOWWINDOW if is_expanded_open else SWP_HIDEWINDOW))
+            _apply_webview_zoom_factor(expanded_window, exp_geom.effective_scale)
+
+        try:
+            sync_onboarding_ui_scale(req_scale)
+        except Exception:
+            pass
+
+        payload = _uis.build_ui_scale_payload(dock_res)
+        if push_to_ui and dock_window:
+            try:
+                dock_window.evaluate_js(f"if(typeof window.setUiScaleState === 'function') window.setUiScaleState({json.dumps(payload)});")
+            except Exception:
+                pass
+        return payload
+
+
+def reset_ui_scale_from_tray() -> Dict[str, Any]:
+    """Restablece la escala global al 100% desde el System Tray (seguro en STANDBY)."""
+    global current_requested_ui_scale
+    current_requested_ui_scale, persisted = _uis.save_requested_ui_scale(_uis.DEFAULT_UI_SCALE, repo_root=_REPO_ROOT)
+    payload = _sync_all_windows_ui_scale(push_to_ui=True)
+    payload["persisted"] = persisted
+    return payload
 
 
 def _install_dwm_wndproc(hwnd: int, window) -> None:
@@ -509,10 +584,7 @@ def configure_window_transparency(window, force: bool = False, recommit_webview:
                                 pass
                 except Exception:
                     pass
-            if form.InvokeRequired:
-                form.Invoke(Action(_apply_form_colors))
-            else:
-                _apply_form_colors()
+            _invoke_winforms_ui(window, lambda _f: _apply_form_colors())
 
         # 1. Desactivar Mica incondicionalmente (DWMWA_SYSTEMBACKDROP_TYPE = 38 -> DWMSBT_NONE = 1)
         val_none = ctypes.c_int(1)
@@ -665,34 +737,23 @@ def set_window_visible(window, visible: bool):
     if not window:
         return
     try:
-        if hasattr(window, 'native') and window.native:
-            from System import Action
-            form = window.native
-            def _toggle():
-                if visible:
-                    if form.Opacity != 1.0:
-                        form.Opacity = 1.0
-                    form.Show()
-                    form.TopMost = True
-                else:
-                    # HF-019: Evitar alternar Opacity 0.0<->1.0 en caliente (WS_EX_LAYERED thrashing).
-                    # Hide() oculta el HWND y restaura Opacity=1.0 solo tras quedar oculto en el arranque.
-                    form.Hide()
-                    if form.Opacity != 1.0:
-                        form.Opacity = 1.0
-            if form.InvokeRequired:
-                form.Invoke(Action(_toggle))
+        def _toggle(form):
+            if visible:
+                if form.Opacity != 1.0:
+                    form.Opacity = 1.0
+                form.Show()
+                form.TopMost = True
             else:
-                _toggle()
+                form.Hide()
+                if form.Opacity != 1.0:
+                    form.Opacity = 1.0
+        if _invoke_winforms_ui(window, _toggle):
             hwnd = get_hwnd(window)
             if visible and hwnd:
                 configure_window_transparency(window, force=True, recommit_webview=True)
-                ctypes.windll.user32.SetWindowPos(
-                    hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
-                )
+                ctypes.windll.user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
                 if window is dock_window and not is_minimized:
-                    has_left = bool(current_left_module_html is not None and not is_expanded_open)
-                    update_dock_hit_region(has_left_module=has_left, settings_open=bool(is_settings_open))
+                    update_dock_hit_region(has_left_module=bool(current_left_module_html is not None and not is_expanded_open), settings_open=bool(is_settings_open))
                 tbl = get_taskbar_list()
                 if tbl:
                     tbl.contents.lpVtbl.contents.DeleteTab(tbl, hwnd)
@@ -700,21 +761,14 @@ def set_window_visible(window, visible: bool):
     except Exception:
         pass
     try:
-        if visible:
-            window.show()
-        else:
-            window.hide()
+        window.show() if visible else window.hide()
     except Exception:
         pass
 
 
 def update_dock_hit_region(has_left_module: bool, settings_open: bool):
-    """
-    Actualiza la región Win32 click-through de dock_window mediante SetWindowRgn
-    sobre el lienzo constante 514x580 (Spec 029 T1/T2).
-    - En modo Mini (120x120), limpia la región (SetWindowRgn(hwnd, 0, True)).
-    - En modo Dock, une rectángulos BR + [TR si settings_open] + [BL si has_left_module].
-    """
+    """Actualiza la región Win32 click-through de `dock_window` delegando a `ui_scaling.compute_dock_hit_rectangles`."""
+    global current_effective_dock_scale
     if not dock_window:
         return
     hwnd = get_hwnd(dock_window)
@@ -728,57 +782,40 @@ def update_dock_hit_region(has_left_module: bool, settings_open: bool):
             ctypes.windll.user32.SetWindowRgn(hwnd, 0, True)
             return
 
-        scale = get_window_scale(dock_window)
+        work, _, _, dpi = _get_window_monitor_info(dock_window)
+        eff_scale = _uis.resolve_dock_scale(current_requested_ui_scale, work, dpi_scale=dpi).effective_scale
+        current_effective_dock_scale = eff_scale
+        phys_scale = dpi * eff_scale
+
         rect = RECT()
         if ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-            w_phys = max(1, rect.right - rect.left)
-            h_phys = max(1, rect.bottom - rect.top)
+            w_phys, h_phys = max(1, rect.right - rect.left), max(1, rect.bottom - rect.top)
         else:
-            _, _, w_phys, h_phys = get_dock_constant_canvas_physical_geometry(scale)
+            _, _, w_phys, h_phys = get_dock_constant_canvas_physical_geometry(dpi)
 
-        pad_phys = int(16 * scale)
-        right_col_w = int(DOCK_BASE_WIDTH_RIGHT * scale)
-        base_h = int(DOCK_BASE_HEIGHT * scale)
-        gap_phys = int(DOCK_SETTINGS_GAP * scale)
-        left_w = int(260 * scale) + 2 * pad_phys
+        rects = _uis.compute_dock_hit_rectangles(w_phys, h_phys, phys_scale, has_left_module, settings_open)
+        h_final = None
+        for l_r, t_r, r_r, b_r in rects:
+            rgn = gdi32.CreateRectRgn(l_r, t_r, r_r, b_r)
+            if not rgn:
+                continue
+            created_rgns.append(rgn)
+            if h_final is None:
+                h_final = rgn
+                continue
+            rgn_comb = gdi32.CreateRectRgn(0, 0, 0, 0)
+            if rgn_comb:
+                gdi32.CombineRgn(rgn_comb, h_final, rgn, RGN_OR)
+                h_final = rgn_comb
+                created_rgns.append(rgn_comb)
 
-        br_left = max(0, w_phys - right_col_w)
-        br_top = max(0, h_phys - base_h)
-
-        rgn_br = gdi32.CreateRectRgn(br_left, br_top, w_phys, h_phys)
-        if not rgn_br:
+        if not h_final:
             return
-        created_rgns.append(rgn_br)
-        h_final = rgn_br
-
-        if settings_open and br_top > 0:
-            rgn_tr = gdi32.CreateRectRgn(br_left, 0, w_phys, min(h_phys, br_top + gap_phys))
-            if rgn_tr:
-                created_rgns.append(rgn_tr)
-                rgn_comb = gdi32.CreateRectRgn(0, 0, 0, 0)
-                if rgn_comb:
-                    gdi32.CombineRgn(rgn_comb, h_final, rgn_tr, RGN_OR)
-                    h_final = rgn_comb
-                    created_rgns.append(rgn_comb)
-
-        if has_left_module:
-            rgn_bl = gdi32.CreateRectRgn(0, br_top, min(w_phys, left_w), h_phys)
-            if rgn_bl:
-                created_rgns.append(rgn_bl)
-                rgn_comb2 = gdi32.CreateRectRgn(0, 0, 0, 0)
-                if rgn_comb2:
-                    gdi32.CombineRgn(rgn_comb2, h_final, rgn_bl, RGN_OR)
-                    h_final = rgn_comb2
-                    created_rgns.append(rgn_comb2)
-
-        # Liberar todas las regiones intermedias excepto h_final antes de transferir propiedad a Win32
         for rgn in created_rgns:
             if rgn != h_final:
                 gdi32.DeleteObject(rgn)
         created_rgns = [h_final]
-
-        res = ctypes.windll.user32.SetWindowRgn(hwnd, h_final, True)
-        if res == 0:
+        if ctypes.windll.user32.SetWindowRgn(hwnd, h_final, True) == 0:
             gdi32.DeleteObject(h_final)
             logging.warning(f"[Win32] SetWindowRgn retornó 0 en HWND {hwnd}")
         else:
@@ -831,36 +868,7 @@ def set_dock_geometry_mode(has_left_module: bool, update_region: bool = True):
                         needs_bounds_update = False
 
             if needs_bounds_update:
-                was_visible = False
-                if hasattr(dock_window, 'native') and dock_window.native:
-                    from System.Drawing import Size
-                    from System import Action
-                    form = dock_window.native
-                    def _update_native():
-                        nonlocal was_visible
-                        try:
-                            was_visible = bool(form.Visible)
-                            # HF-019: Detach/re-mount visual DWM + WebView2 al mutar bounds Dock<->Mini
-                            # mientras el contenedor DOM está oculto (opacity: 0), evitando el cuadro blanco en el 1er Mini.
-                            if was_visible:
-                                form.Hide()
-                            form.SuspendLayout()
-                            form.MinimumSize = Size(0, 0)
-                            form.SetBounds(x_phys, y_phys, w_phys, h_phys)
-                            if hasattr(form, 'browser') and form.browser:
-                                form.browser.Size = Size(w_phys, h_phys)
-                                if hasattr(form.browser, 'webview') and form.browser.webview:
-                                    form.browser.webview.Size = Size(w_phys, h_phys)
-                            form.ResumeLayout(True)
-                            if was_visible:
-                                form.Show()
-                                form.TopMost = True
-                        except Exception as ex:
-                            logging.warning(f"[Backend] Error actualizando Form nativo: {ex}")
-                    if form.InvokeRequired:
-                        form.Invoke(Action(_update_native))
-                    else:
-                        _update_native()
+                was_visible = _apply_winforms_bounds(dock_window, x_phys, y_phys, w_phys, h_phys, hide_during_resize=True)
 
                 if hwnd:
                     SWP_FRAMECHANGED = 0x0020
@@ -1236,6 +1244,11 @@ _voice_volume_lock = threading.Lock()
 _mic_lock_config_lock = threading.Lock()
 _media_lock_config_lock = threading.Lock()
 _dock_geometry_lock = threading.Lock()
+_ui_scale_lock = threading.Lock()
+current_requested_ui_scale: float = _uis.DEFAULT_UI_SCALE
+current_effective_dock_scale: float = _uis.DEFAULT_UI_SCALE
+current_effective_mini_scale: float = _uis.DEFAULT_UI_SCALE
+current_effective_expanded_scale: float = _uis.DEFAULT_UI_SCALE
 _transition_lock = threading.Lock()
 _transition_epoch: int = 0
 _committed_mini_epoch: int = 0
@@ -1781,9 +1794,8 @@ def _drag_expanded_thread():
 
     session_expanded_state["x"] = current_x
     session_expanded_state["y"] = current_y
-    session_expanded_state["width"] = win_w
-    session_expanded_state["height"] = win_h
     session_expanded_state["has_custom_geometry"] = True
+    _uis.save_expanded_spatial_memory(session_expanded_state, repo_root=_REPO_ROOT)
     _is_dragging = False
 
 def _resize_expanded_thread(direction: str):
@@ -1808,9 +1820,11 @@ def _resize_expanded_thread(direction: str):
     start_w = rect.right - rect.left
     start_h = rect.bottom - rect.top
 
-    scale = get_window_scale(expanded_window)
-    min_w = int(480 * scale)
-    min_h = int(320 * scale)
+    dpi_scale = get_window_scale(expanded_window)
+    eff_scale = current_effective_expanded_scale
+    phys_scale = dpi_scale * eff_scale
+    min_w = max(1, int(round(480 * phys_scale)))
+    min_h = max(1, int(round(320 * phys_scale)))
 
     current_x, current_y, current_w, current_h = start_x, start_y, start_w, start_h
 
@@ -1854,11 +1868,13 @@ def _resize_expanded_thread(direction: str):
 
         time.sleep(0.008)
 
+    base_w, base_h = _uis.normalize_expanded_logical_size(current_w, current_h, dpi_scale, eff_scale)
     session_expanded_state["x"] = current_x
     session_expanded_state["y"] = current_y
-    session_expanded_state["width"] = current_w
-    session_expanded_state["height"] = current_h
+    session_expanded_state["width"] = base_w
+    session_expanded_state["height"] = base_h
     session_expanded_state["has_custom_geometry"] = True
+    _uis.save_expanded_spatial_memory(session_expanded_state, repo_root=_REPO_ROOT)
     _is_resizing = False
 
 def _drag_mini_thread():
@@ -1903,14 +1919,7 @@ def _drag_mini_thread():
     min_y = v_top
     max_y = v_bottom - win_h
 
-    scale = get_window_scale(dock_window)
-    pad_phys = int(16 * scale)
-    box_phys = int(88 * scale)
-    margin_x_box = int(24 * scale)
-    margin_y_box = int(20 * scale)
-    snap_radius = int(40 * scale)
-    break_distance = int(22 * scale)
-
+    phys_scale = get_window_scale(dock_window) * (current_effective_mini_scale or current_effective_dock_scale)
     active_snap_corner = None
     snap_anchor_x = 0
     snap_anchor_y = 0
@@ -1919,73 +1928,20 @@ def _drag_mini_thread():
     while (ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000) and not _drag_cancelled:
         pt_curr = POINT()
         ctypes.windll.user32.GetCursorPos(ctypes.byref(pt_curr))
-        dx = pt_curr.x - pt_start.x
-        dy = pt_curr.y - pt_start.y
-        raw_x = win_start_x + dx
-        raw_y = win_start_y + dy
-
-        # Clamping global contra el escritorio virtual multi-monitor
-        raw_x = max(min_x, min(max_x, raw_x))
-        raw_y = max(min_y, min(max_y, raw_y))
-
-        # Determinar monitor activo según el centro del widget
-        center_x = raw_x + win_w // 2
-        center_y = raw_y + win_h // 2
-        work, mon, is_primary = get_monitor_geometry(center_x, center_y)
-        wl, wt, wr, wb = work
-
-        # Esquinas magnéticas calculadas sobre rcWork de la pantalla activa (HF-007)
-        corners = {
-            "br": (wr - box_phys - margin_x_box - pad_phys, wb - box_phys - margin_y_box - pad_phys),
-            "bl": (wl + margin_x_box - pad_phys, wb - box_phys - margin_y_box - pad_phys),
-            "tr": (wr - box_phys - margin_x_box - pad_phys, wt + margin_y_box - pad_phys),
-            "tl": (wl + margin_x_box - pad_phys, wt + margin_y_box - pad_phys),
-        }
-
-        # Lógica de Snap Magnético con Histéresis y desacoplamiento
-        if active_snap_corner is not None:
-            # Comprobar si el usuario movió el cursor más allá de break_distance para romper el imán
-            cursor_dist = math.hypot(pt_curr.x - snap_anchor_x, pt_curr.y - snap_anchor_y)
-            if cursor_dist > break_distance:
-                # Desacoplamiento del imán para permitir micro-ajustes
-                suppressed_corner = active_snap_corner
-                active_snap_corner = None
-                new_x = raw_x
-                new_y = raw_y
-            else:
-                # Retención magnética en la esquina
-                new_x, new_y = corners[active_snap_corner]
-        else:
-            # Buscar la esquina más cercana dentro del radio de atracción
-            closest_corner = None
-            min_dist = 999999.0
-            for c_name, (cx, cy) in corners.items():
-                d = math.hypot(raw_x - cx, raw_y - cy)
-                if d < min_dist:
-                    min_dist = d
-                    closest_corner = (c_name, cx, cy)
-
-            if closest_corner and min_dist <= snap_radius:
-                c_name, cx, cy = closest_corner
-                if c_name != suppressed_corner:
-                    active_snap_corner = c_name
-                    snap_anchor_x = pt_curr.x
-                    snap_anchor_y = pt_curr.y
-                    new_x = cx
-                    new_y = cy
-                else:
-                    new_x = raw_x
-                    new_y = raw_y
-            else:
-                # Fuera de la zona de atracción, rearmar si el usuario se alejó
-                if suppressed_corner is not None and min_dist > snap_radius + 15:
-                    suppressed_corner = None
-                new_x = raw_x
-                new_y = raw_y
+        raw_x = max(min_x, min(max_x, win_start_x + (pt_curr.x - pt_start.x)))
+        raw_y = max(min_y, min(max_y, win_start_y + (pt_curr.y - pt_start.y)))
+        work, _, _ = get_monitor_geometry(raw_x + win_w // 2, raw_y + win_h // 2)
+        snap_res = _uis.compute_mini_snap_position(
+            raw_x, raw_y, pt_curr.x, pt_curr.y, work, phys_scale,
+            active_snap_corner, snap_anchor_x, snap_anchor_y, suppressed_corner,
+        )
+        new_x, new_y = snap_res.new_x, snap_res.new_y
+        active_snap_corner = snap_res.active_snap_corner
+        snap_anchor_x, snap_anchor_y = snap_res.snap_anchor_x, snap_res.snap_anchor_y
+        suppressed_corner = snap_res.suppressed_corner
 
         if new_x != current_x or new_y != current_y:
-            current_x = new_x
-            current_y = new_y
+            current_x, current_y = new_x, new_y
             ctypes.windll.user32.SetWindowPos(
                 hwnd, HWND_TOPMOST, new_x, new_y, win_w, win_h,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW
@@ -1995,27 +1951,21 @@ def _drag_mini_thread():
     session_mini_state["x"] = current_x
     session_mini_state["y"] = current_y
     session_mini_state["has_custom_position"] = True
+    _uis.save_mini_spatial_memory(session_mini_state, repo_root=_REPO_ROOT)
     _is_dragging_mini = False
     _last_drag_mini_time = time.time()
 
-    if hasattr(dock_window, 'native') and dock_window.native:
-        from System.Drawing import Point, Size
-        from System import Action
-        form = dock_window.native
-        def _sync_loc():
-            try:
-                form.MinimumSize = Size(0, 0)
-                form.Location = Point(current_x, current_y)
-                if hasattr(form, 'browser') and form.browser and hasattr(form.browser, 'webview'):
-                    ctrl = _get_webview2_controller(form.browser.webview)
-                    if ctrl:
-                        ctrl.NotifyParentWindowPositionChanged()
-            except Exception:
-                pass
-        if form.InvokeRequired:
-            form.Invoke(Action(_sync_loc))
-        else:
-            _sync_loc()
+    def _sync_loc(form):
+        try:
+            from System.Drawing import Point as _SysPt, Size as _SysSz
+            form.MinimumSize = _SysSz(0, 0)
+            form.Location = _SysPt(current_x, current_y)
+            ctrl = _get_webview2_controller(getattr(getattr(form, "browser", None), "webview", None))
+            if ctrl:
+                ctrl.NotifyParentWindowPositionChanged()
+        except Exception:
+            pass
+    _invoke_winforms_ui(dock_window, _sync_loc)
 
 _CLIPBOARD_KERNEL32 = None
 _CLIPBOARD_USER32 = None
@@ -2096,24 +2046,30 @@ def _copy_unicode_to_win32_clipboard(text: str) -> bool:
 
 
 def _show_expanded_window() -> None:
-    """Muestra expanded_window restaurando su geometría de sesión y despejando el split del Dock."""
+    """Muestra expanded_window restaurando su geometría base 1.0x y despejando el split del Dock."""
+    global current_effective_expanded_scale
     if dock_window:
         dock_window.evaluate_js("if(typeof window.clearSplitView === 'function') window.clearSplitView();")
     _schedule_dock_hit_region_sync(0.33)
 
     exp_hwnd = get_hwnd(expanded_window)
-    scale = get_window_scale(expanded_window)
-    if session_expanded_state["has_custom_geometry"] and exp_hwnd:
-        exp_x = session_expanded_state["x"]
-        exp_y = session_expanded_state["y"]
-        exp_w = session_expanded_state["width"]
-        exp_h = session_expanded_state["height"]
-    else:
-        exp_x, exp_y, exp_w, exp_h = get_default_expanded_physical_geometry(scale)
+    dock_work, _, _, _ = _get_window_monitor_info(dock_window)
+    fb_xy = (
+        (session_expanded_state["x"], session_expanded_state["y"])
+        if session_expanded_state.get("has_custom_geometry")
+        and session_expanded_state.get("x") is not None
+        and session_expanded_state.get("y") is not None
+        else None
+    )
+    exp_work, _, _, exp_dpi = _get_window_monitor_info(expanded_window, fallback_coords=fb_xy)
+    geom = _uis.compute_expanded_geometry(
+        exp_work, exp_dpi, current_requested_ui_scale, session_expanded_state, dock_work_right=dock_work[2]
+    )
+    current_effective_expanded_scale = geom.effective_scale
+    exp_x, exp_y, exp_w, exp_h = geom.x_phys, geom.y_phys, geom.w_phys, geom.h_phys
+    if not session_expanded_state.get("has_custom_geometry"):
         session_expanded_state["x"] = exp_x
         session_expanded_state["y"] = exp_y
-        session_expanded_state["width"] = exp_w
-        session_expanded_state["height"] = exp_h
 
     if expanded_window:
         try:
@@ -2121,6 +2077,8 @@ def _show_expanded_window() -> None:
         except Exception:
             pass
 
+    _apply_winforms_bounds(expanded_window, exp_x, exp_y, exp_w, exp_h)
+    _apply_webview_zoom_factor(expanded_window, current_effective_expanded_scale)
     if exp_hwnd:
         ctypes.windll.user32.SetWindowPos(
             exp_hwnd, HWND_TOPMOST, exp_x, exp_y, exp_w, exp_h,
@@ -2772,6 +2730,24 @@ class AkaiApi:
                 pass
         return res
 
+    def get_ui_scale_state(self) -> Dict[str, Any]:
+        """Retorna el estado actual de escala global y tope efectivo sobre el monitor del Dock."""
+        dock_work, _, _, dock_dpi = _get_window_monitor_info(None if is_minimized else dock_window)
+        return _uis.build_ui_scale_payload(_uis.resolve_dock_scale(current_requested_ui_scale, dock_work, dpi_scale=dock_dpi))
+
+    def set_ui_scale(self, scale: float) -> Dict[str, Any]:
+        """Normaliza, persiste `ui.scale` y sincroniza ventanas vivas en tiempo real."""
+        global current_requested_ui_scale
+        sanitized, persisted = _uis.save_requested_ui_scale(scale, repo_root=_REPO_ROOT)
+        current_requested_ui_scale = sanitized
+        payload = _sync_all_windows_ui_scale(push_to_ui=True)
+        payload["persisted"] = persisted
+        return payload
+
+    def reset_ui_scale(self) -> Dict[str, Any]:
+        """Restablece la escala deseada al 100% (`1.0`)."""
+        return self.set_ui_scale(_uis.DEFAULT_UI_SCALE)
+
     def expand_to_large(self):
         """Transición de Previsualizador Compacto a Ventana Grande (RF-12, Spec 029)."""
         global is_expanded_open, expanded_window_mode
@@ -2801,16 +2777,26 @@ class AkaiApi:
         live_console_buffer.set_ui_active(False)
         print("[Backend] Colapsando Ventana Grande a Dock Compacto...")
 
-        # 1. Guardar coordenadas físicas actuales de expanded_window en memoria de sesión
+        # 1. Guardar coordenadas físicas y tamaño lógico base 1.0x sin deriva acumulativa (CL-07)
         exp_hwnd = get_hwnd(expanded_window)
         if exp_hwnd:
             rect = RECT()
             if ctypes.windll.user32.GetWindowRect(exp_hwnd, ctypes.byref(rect)):
+                dpi = get_window_scale(expanded_window)
+                base_w, base_h = _uis.preserve_or_normalize_expanded_size(
+                    rect.right - rect.left,
+                    rect.bottom - rect.top,
+                    session_expanded_state.get("width", _uis.EXPANDED_DEFAULT_WIDTH),
+                    session_expanded_state.get("height", _uis.EXPANDED_DEFAULT_HEIGHT),
+                    dpi,
+                    current_effective_expanded_scale,
+                )
                 session_expanded_state["x"] = rect.left
                 session_expanded_state["y"] = rect.top
-                session_expanded_state["width"] = rect.right - rect.left
-                session_expanded_state["height"] = rect.bottom - rect.top
+                session_expanded_state["width"] = base_w
+                session_expanded_state["height"] = base_h
                 session_expanded_state["has_custom_geometry"] = True
+                _uis.save_expanded_spatial_memory(session_expanded_state, repo_root=_REPO_ROOT)
 
         if expanded_window:
             try:
@@ -2996,6 +2982,7 @@ class AkaiApi:
             except Exception as ex:
                 logging.warning(f"[Transition] Error en enterMiniMode: {ex}")
         set_dock_geometry_mode(has_left_module=False, update_region=False)
+        _apply_webview_zoom_factor(dock_window, current_effective_mini_scale)
         if dock_window:
             try:
                 dock_window.evaluate_js(
@@ -3062,6 +3049,7 @@ class AkaiApi:
                 logging.warning(f"[Transition] Error preparando exitMiniMode: {ex}")
 
         set_dock_geometry_mode(has_left_module=has_left, update_region=True)
+        _apply_webview_zoom_factor(dock_window, current_effective_dock_scale)
         if dock_window:
             try:
                 dock_window.evaluate_js(
@@ -3235,6 +3223,7 @@ def on_wake_word_detected() -> bool:
             if dock_window:
                 dock_window.evaluate_js("if(typeof window.enterMiniMode === 'function') window.enterMiniMode(false);")
             set_dock_geometry_mode(has_left_module=False, update_region=False)
+            _apply_webview_zoom_factor(dock_window, current_effective_mini_scale)
             set_window_visible(dock_window, True)
             if dock_window:
                 dock_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
@@ -3246,6 +3235,7 @@ def on_wake_word_detected() -> bool:
             else:
                 dock_window.evaluate_js("if(typeof window.clearSplitView === 'function') window.clearSplitView(true);")
             set_dock_hit_region(has_left_module=has_left)
+            _apply_webview_zoom_factor(dock_window, current_effective_dock_scale)
             set_window_visible(dock_window, True)
             dock_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
 
@@ -4433,6 +4423,7 @@ def deploy_akai_idle(preserve_split: bool = True) -> bool:
 
         set_dock_geometry_mode(has_left_module=has_left, update_region=False)
         set_dock_hit_region(has_left_module=has_left)
+        _apply_webview_zoom_factor(dock_window, current_effective_dock_scale)
         set_window_visible(dock_window, True)
         if was_standby or was_minimized:
             dock_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
@@ -4580,6 +4571,7 @@ def main():
     global is_standby, fast_path_router, cached_acks_manager, onboarding_pending, current_voice_volume
     global current_mic_lock_enabled, current_mic_lock_exclusions
     global media_controller_instance, current_media_lock_enabled, current_media_duck_volume, current_media_exclusions
+    global current_requested_ui_scale, current_effective_dock_scale, current_effective_mini_scale, current_effective_expanded_scale
 
     parser = argparse.ArgumentParser(description="Akai OS Assistant")
     parser.add_argument("--startup", action="store_true", help="Inicia Akai silenciosamente en reposo (STANDBY)")
@@ -4614,6 +4606,13 @@ def main():
     )
 
     cfg = load_config(repo_root=repo_root)
+    current_requested_ui_scale, ui_scale_dirty = _uis.load_requested_ui_scale(repo_root=repo_root)
+    if ui_scale_dirty:
+        _uis.save_requested_ui_scale(current_requested_ui_scale, repo_root=repo_root)
+    spatial_mem = _uis.load_spatial_memory(repo_root=repo_root)
+    session_expanded_state.update(spatial_mem["expanded_window"])
+    session_mini_state.update(spatial_mem["mini_widget"])
+    logging.info(f"[UiScaling] Escala inicial solicitada: {int(round(current_requested_ui_scale * 100))}% ({current_requested_ui_scale:.2f}).")
     has_raw_vol = "voice_volume" in cfg
     raw_cfg_vol = cfg.get("voice_volume", 1.0)
     current_voice_volume = sanitize_voice_volume(raw_cfg_vol, apply_startup_floor=True)
@@ -4747,6 +4746,7 @@ def main():
         on_wake_cb=wake_up_to_listening,
         on_deploy_cb=deploy_akai_idle,
         on_open_console_cb=open_console_from_tray,
+        on_reset_ui_scale_cb=reset_ui_scale_from_tray,
         on_restart_cb=restart_akai,
         on_exit_cb=exit_akai
     )
@@ -4807,10 +4807,25 @@ def main():
         hidden=False
     )
 
+    def _init_before_show(win, x_phys: int, y_phys: int, w_phys: int, h_phys: int):
+        from System.Drawing import Size, Point, Color, Icon
+        win.native.MinimumSize = Size(0, 0)
+        win.native.Opacity = 0.0
+        win.native.BackColor = Color.Black
+        if hasattr(win.native, 'browser') and win.native.browser and hasattr(win.native.browser, 'webview'):
+            win.native.browser.webview.BackColor = Color.Black
+            win.native.browser.webview.DefaultBackgroundColor = Color.FromArgb(0, 0, 0, 0)
+        win.native.Size = Size(w_phys, h_phys)
+        win.native.Location = Point(x_phys, y_phys)
+        if os.path.exists(icon_path):
+            try:
+                win.native.Icon = Icon(icon_path)
+            except Exception:
+                pass
+
     # Garantizar arranque 100% invisible en Standby, supresión de barra de tareas e inyección de icono oficial
     def on_dock_before_show():
         try:
-            from System.Drawing import Size, Point, Color, Icon
             from System.Windows.Forms import Application, UnhandledExceptionMode
             from System.Threading import ThreadExceptionEventHandler
             try:
@@ -4820,19 +4835,7 @@ def main():
                 pass
             scale = float(dock_window.native._scale)
             x_phys, y_phys, w_phys, h_phys = get_dock_constant_canvas_physical_geometry(scale)
-            dock_window.native.MinimumSize = Size(0, 0)
-            dock_window.native.Opacity = 0.0
-            dock_window.native.BackColor = Color.Black
-            if hasattr(dock_window.native, 'browser') and dock_window.native.browser and hasattr(dock_window.native.browser, 'webview'):
-                dock_window.native.browser.webview.BackColor = Color.Black
-                dock_window.native.browser.webview.DefaultBackgroundColor = Color.FromArgb(0, 0, 0, 0)
-            dock_window.native.Size = Size(w_phys, h_phys)
-            dock_window.native.Location = Point(x_phys, y_phys)
-            if os.path.exists(icon_path):
-                try:
-                    dock_window.native.Icon = Icon(icon_path)
-                except Exception:
-                    pass
+            _init_before_show(dock_window, x_phys, y_phys, w_phys, h_phys)
         except Exception as e:
             print(f"[Backend] Error en on_dock_before_show: {e}")
 
@@ -4843,43 +4846,31 @@ def main():
             remove_from_taskbar(hwnd)
             apply_win32_icon(hwnd, icon_path)
             update_dock_hit_region(has_left_module=False, settings_open=False)
+            _apply_webview_zoom_factor(dock_window, current_effective_dock_scale)
             if dock_window:
-                vol_js = f"if(typeof window.setVoiceVolumeState === 'function') window.setVoiceVolumeState({json.dumps(current_voice_volume)});"
-                dock_window.evaluate_js(vol_js)
+                dock_window.evaluate_js(f"if(typeof window.setVoiceVolumeState === 'function') window.setVoiceVolumeState({json.dumps(current_voice_volume)});")
                 _push_mic_lock_state_to_ui()
                 _push_media_lock_state_to_ui()
                 _push_fastpath_state_to_ui()
-                preset_js = (
-                    "if(typeof window.setConsumptionPresetState === 'function') "
-                    f"window.setConsumptionPresetState({json.dumps(get_active_preset(repo_root))});"
-                )
-                dock_window.evaluate_js(preset_js)
+                dock_window.evaluate_js(f"if(typeof window.setConsumptionPresetState === 'function') window.setConsumptionPresetState({json.dumps(get_active_preset(repo_root))});")
+                dock_window.evaluate_js(f"if(typeof window.setUiScaleState === 'function') window.setUiScaleState({json.dumps(api.get_ui_scale_state())});")
             if is_standby:
                 set_window_visible(dock_window, False)
             if is_audio_fallback and dock_window:
-                js = f"if(typeof window.setFallbackStatus === 'function') window.setFallbackStatus({json.dumps(is_audio_fallback)}, {json.dumps(audio_fallback_reason)});"
-                dock_window.evaluate_js(js)
+                dock_window.evaluate_js(f"if(typeof window.setFallbackStatus === 'function') window.setFallbackStatus({json.dumps(is_audio_fallback)}, {json.dumps(audio_fallback_reason)});")
                 announce_fallback_voice()
         finally:
             _dock_loaded_event.set()
 
     def on_expanded_before_show():
+        global current_effective_expanded_scale
         try:
-            from System.Drawing import Size, Point, Color, Icon
             scale = float(expanded_window.native._scale)
-            x_phys, y_phys, w_phys, h_phys = get_default_expanded_physical_geometry(scale)
-            expanded_window.native.Opacity = 0.0
-            expanded_window.native.BackColor = Color.Black
-            if hasattr(expanded_window.native, 'browser') and expanded_window.native.browser and hasattr(expanded_window.native.browser, 'webview'):
-                expanded_window.native.browser.webview.BackColor = Color.Black
-                expanded_window.native.browser.webview.DefaultBackgroundColor = Color.FromArgb(0, 0, 0, 0)
-            expanded_window.native.Size = Size(w_phys, h_phys)
-            expanded_window.native.Location = Point(x_phys, y_phys)
-            if os.path.exists(icon_path):
-                try:
-                    expanded_window.native.Icon = Icon(icon_path)
-                except Exception:
-                    pass
+            dock_work, _, _, _ = _get_window_monitor_info(dock_window)
+            exp_work, _, _, _ = _get_window_monitor_info(expanded_window)
+            geom = _uis.compute_expanded_geometry(exp_work, scale, current_requested_ui_scale, session_expanded_state, dock_work_right=dock_work[2])
+            current_effective_expanded_scale = geom.effective_scale
+            _init_before_show(expanded_window, geom.x_phys, geom.y_phys, geom.w_phys, geom.h_phys)
         except Exception as e:
             print(f"[Backend] Error en on_expanded_before_show: {e}")
 
@@ -4888,6 +4879,7 @@ def main():
         configure_window_transparency(expanded_window)
         remove_from_taskbar(hwnd)
         apply_win32_icon(hwnd, icon_path)
+        _apply_webview_zoom_factor(expanded_window, current_effective_expanded_scale)
         if not is_expanded_open:
             set_window_visible(expanded_window, False)
 

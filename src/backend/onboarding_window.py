@@ -17,7 +17,7 @@ import os
 import threading
 import time
 import webbrowser
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from agy_auth_session import (
     cancel_login,
@@ -31,6 +31,11 @@ from agy_auth_session import (
 from bootstrap import resolve_repo_root
 from fail_gracefully import log_technical_error, mask_secret_value
 from presets_manager import get_active_preset
+from ui_scaling import (
+    compute_onboarding_geometry,
+    load_requested_ui_scale,
+    sanitize_ui_scale,
+)
 from user_profile import get_user_profile
 
 
@@ -110,6 +115,162 @@ def _focus_existing_window(win: Any) -> None:
             ctypes.windll.user32.SetForegroundWindow(hwnd_val)
     except Exception:
         pass
+
+
+class _MONITORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", wintypes.RECT),
+        ("rcWork", wintypes.RECT),
+        ("dwFlags", wintypes.DWORD),
+    ]
+
+
+_OB_USER32 = None
+_OB_SHCORE: Any = None
+
+
+def _get_ob_win32_dlls():
+    """Instancias WinDLL aisladas para no colisionar con `argtypes` globales de `core.py`."""
+    global _OB_USER32, _OB_SHCORE
+    if _OB_USER32 is None:
+        u32 = ctypes.WinDLL("user32", use_last_error=True)
+        u32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+        u32.GetCursorPos.restype = wintypes.BOOL
+        u32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+        u32.MonitorFromPoint.restype = wintypes.HMONITOR
+        u32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        u32.MonitorFromWindow.restype = wintypes.HMONITOR
+        u32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(_MONITORINFO)]
+        u32.GetMonitorInfoW.restype = wintypes.BOOL
+        u32.GetDpiForWindow.argtypes = [wintypes.HWND]
+        u32.GetDpiForWindow.restype = wintypes.UINT
+        u32.GetDpiForSystem.argtypes = []
+        u32.GetDpiForSystem.restype = wintypes.UINT
+        u32.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
+        u32.SystemParametersInfoW.restype = wintypes.BOOL
+        _OB_USER32 = u32
+    if _OB_SHCORE is None:
+        try:
+            shc = ctypes.WinDLL("shcore", use_last_error=True)
+            shc.GetDpiForMonitor.argtypes = [
+                wintypes.HMONITOR, ctypes.c_int, ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint)
+            ]
+            shc.GetDpiForMonitor.restype = ctypes.c_long
+            _OB_SHCORE = shc
+        except Exception:
+            _OB_SHCORE = False
+    return _OB_USER32, (_OB_SHCORE if _OB_SHCORE else None)
+
+
+def _get_monitor_work_and_dpi(hwnd: int = 0) -> Tuple[Tuple[int, int, int, int], float]:
+    """Obtiene `(rcWork, dpi_scale)` del monitor del HWND dado o del monitor bajo el cursor/primario."""
+    user32, shcore = _get_ob_win32_dlls()
+    try:
+        hmon = user32.MonitorFromWindow(wintypes.HWND(hwnd), 2) if hwnd else None
+        if not hmon:
+            pt = wintypes.POINT()
+            if not user32.GetCursorPos(ctypes.byref(pt)):
+                pt = wintypes.POINT(0, 0)
+            hmon = user32.MonitorFromPoint(pt, 2)
+        if hmon:
+            mi = _MONITORINFO()
+            mi.cbSize = ctypes.sizeof(_MONITORINFO)
+            if user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+                w = mi.rcWork
+                dpi_scale = 1.0
+                try:
+                    if hwnd:
+                        dpi_win = user32.GetDpiForWindow(wintypes.HWND(hwnd))
+                        if dpi_win > 0:
+                            dpi_scale = dpi_win / 96.0
+                    elif shcore is not None:
+                        dpi_x = ctypes.c_uint(96)
+                        dpi_y = ctypes.c_uint(96)
+                        if shcore.GetDpiForMonitor(hmon, 0, ctypes.byref(dpi_x), ctypes.byref(dpi_y)) == 0 and dpi_x.value > 0:
+                            dpi_scale = dpi_x.value / 96.0
+                except Exception:
+                    try:
+                        dpi_sys = user32.GetDpiForSystem()
+                        if dpi_sys > 0:
+                            dpi_scale = dpi_sys / 96.0
+                    except Exception:
+                        pass
+                return (int(w.left), int(w.top), int(w.right), int(w.bottom)), float(dpi_scale)
+    except Exception:
+        pass
+
+    try:
+        rect = wintypes.RECT()
+        user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0)
+        return (int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)), 1.0
+    except Exception:
+        return (0, 0, 1920, 1080), 1.0
+
+
+def _apply_onboarding_zoom_and_bounds(win: Any, requested_scale: float) -> bool:
+    """Aplica `SetBounds` físico centrado en `rcWork` y `ZoomFactor` en el hilo UI de WinForms."""
+    if win is None:
+        return False
+    try:
+        form = getattr(win, "native", None)
+        if form is None:
+            return False
+        from System import Action
+        from System.Drawing import Size
+        from System.Reflection import BindingFlags
+
+        applied = False
+
+        def _apply() -> None:
+            nonlocal applied
+            try:
+                handle = getattr(form, "Handle", None)
+                hwnd = int(handle.ToInt64()) if handle is not None and hasattr(handle, "ToInt64") else int(handle or 0)
+                work_rect, dpi_scale = _get_monitor_work_and_dpi(hwnd)
+                try:
+                    native_scale = float(getattr(form, "_scale", 0.0) or 0.0)
+                    if native_scale > 0.0:
+                        dpi_scale = native_scale
+                except Exception:
+                    pass
+                geom = compute_onboarding_geometry(work_rect, dpi_scale, sanitize_ui_scale(requested_scale))
+                form.SuspendLayout()
+                form.MinimumSize = Size(0, 0)
+                form.SetBounds(geom.x_phys, geom.y_phys, geom.w_phys, geom.h_phys)
+                if hasattr(form, "browser") and form.browser:
+                    form.browser.Size = Size(geom.w_phys, geom.h_phys)
+                    if hasattr(form.browser, "webview") and form.browser.webview:
+                        form.browser.webview.Size = Size(geom.w_phys, geom.h_phys)
+                        try:
+                            flags = BindingFlags.NonPublic | BindingFlags.Instance
+                            fi = form.browser.webview.GetType().GetField("_coreWebView2Controller", flags)
+                            ctrl = fi.GetValue(form.browser.webview) if fi else None
+                            if ctrl is not None:
+                                ctrl.ZoomFactor = float(geom.effective_scale)
+                        except Exception as zoom_err:
+                            logging.warning(f"[Onboarding] ZoomFactor no disponible aún: {zoom_err}")
+                form.ResumeLayout(True)
+                applied = True
+            except Exception as ui_err:
+                logging.warning(f"[Onboarding] Error aplicando escala/geometría: {ui_err}")
+
+        if getattr(form, "InvokeRequired", False):
+            form.Invoke(Action(_apply))
+        else:
+            _apply()
+        return applied
+    except Exception:
+        return False
+
+
+def sync_onboarding_ui_scale(requested_scale: float) -> bool:
+    """Sincroniza en vivo geometría y `ZoomFactor` de Onboarding si está abierto."""
+    with _WINDOW_LOCK:
+        win = _onboarding_window
+    if win is None:
+        return False
+    return _apply_onboarding_zoom_and_bounds(win, requested_scale)
 
 
 def destroy_onboarding_window() -> None:
@@ -350,12 +511,22 @@ def open_onboarding_window(
             on_preset_changed=on_preset_changed,
             on_completed_restart=on_completed_restart,
         )
+        requested_scale, _ = load_requested_ui_scale(resolved)
+        init_work, init_dpi = _get_monitor_work_and_dpi(0)
+        init_geom = compute_onboarding_geometry(init_work, init_dpi, requested_scale)
+        init_x = int(round(init_geom.x_phys / init_dpi))
+        init_y = int(round(init_geom.y_phys / init_dpi))
+        init_w = max(1, int(round(init_geom.w_phys / init_dpi)))
+        init_h = max(1, int(round(init_geom.h_phys / init_dpi)))
+
         win = webview.create_window(
             title="Akai OS Assistant - Asistente Inicial",
             url=html_path,
             js_api=api,
-            width=760,
-            height=620,
+            x=init_x,
+            y=init_y,
+            width=init_w,
+            height=init_h,
             frameless=True,
             on_top=False,
             transparent=False,
@@ -373,6 +544,8 @@ def open_onboarding_window(
                     win.native.Icon = Icon(icon_path)
                 except Exception:
                     pass
+            latest_scale, _ = load_requested_ui_scale(resolved)
+            _apply_onboarding_zoom_and_bounds(win, latest_scale)
 
         def _on_closing() -> None:
             global _onboarding_window

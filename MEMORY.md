@@ -25,14 +25,15 @@
 
 ## Estado Actual del Proyecto
 *   **Fase:** Desarrollo activo en rama pública `develop` (`azbadger-dev/akai-assistant`); rama `main` pública en modo "Próximamente" (solo `README.md`) hasta primera release estable.
-*   **Punto Actual:** **Spec 035 (`Onboarding Portable, Presets de Consumo y Fail Gracefully` — Sección 13)** implementada (`16/16 PASA` + ajustes Sandbox UX: pausa `1.5s`, arrastre 120 FPS, `agy` obligatorio sin Groq/*Configurar después*, guía/link `antigravity.google`, rojo sobrio, `pystray`/`pillow`/`psutil` en `requirements.txt`, retry modelos `openwakeword` y `_deferred_media_warmup` anti-race `clr`), pendiente de validación final del usuario en Windows Sandbox antes de `/commit`. Historial previo archivado en `.git-archive-log.md`.
-*   **Qué estamos haciendo:** Avanzamos **secuencialmente spec por spec** en `docs/roadmap.md` con `tray_manager.py` intacto.
+*   **Punto Actual:** **Spec 036 (`Escala Proporcional Global de Interfaz 50%–175% + Auto-Ajuste por Pantalla` — Sección 14)** implementada y certificada (`13/13 PASA`, `137/137 unittest`, `qa_baseline --all PASS`), pendiente de validación final del usuario antes de `/commit`. Historial previo archivado en `.git-archive-log.md`.
+*   **Qué estamos haciendo:** Avanzamos **secuencialmente spec por spec** en `docs/roadmap.md` preservando ítems base del Tray.
 *   **Cola de Próximas Specs (orden de ejecución):**
-    1. **Secciones 14, 15 y 16 (Siguiente bloque prioritario — Pulido UX y Portabilidad):** Escala Proporcional Global `25%–175%` + auto-ajuste por pantalla (`14`), Onboarding Polish (`15`) e Instalador Portable / Setup Wizard (`16`).
+    1. **Secciones 15 y 16 (Siguiente bloque prioritario — Pulido UX y Portabilidad):** Revisión UX del Onboarding (`15`, `/sdd-lite`) e Instalador Portable / Setup Wizard (`16`, `/sdd-team`).
     2. **Alcance medio y largo plazo (`17`, `18`, `19`, `23.4`, `24`):** Multi-Agente (`17`), Voz Full-Duplex (`18`), `AKAI Swarm & Station` (`19`), Conexión Móvil (`23.4`) y resto de Apps/SO (`24`: Wi-Fi/BT, Reloj, Calendario, Spotify).
 *   **Estrategia de Cuota:** Abrir un **chat nuevo por cada spec**, usar `/sdd-lite` en specs de 3–6 archivos, `Model: "flash"` en `sdd-spec-writer`/`sdd-reviewer`/`sdd-qa`, y `/compact` en sesiones largas.
 
 ## Índice Resumido de Hitos (Detalle técnico en `docs/history.md` — On-Demand Only)
+*   **Spec 036 (`13/13 PASA`):** `ui_scaling.py` (810L, 6 niveles `50%–175%`), `ZoomFactor` + geometría física Win32/`SetWindowRgn` en todas las ventanas, auto-ajuste `rcWork` con margen `>=24 px` sin sobrescribir `ui.scale`, Pág. 4 anti-salto (`ui_scale.*`), normalización `1.0x` sin deriva en Expandida, Tray `"Restablecer escala (100%)"` y fixes en `onboarding_window.py` (`WinDLL` aislado) + `bootstrap.py` (retry `WinError 5`). (`137/137 unittest`).
 *   **Spec 035 (`16/16 PASA`):** Onboarding PyWebView independiente en 2 partes (`onboarding_*`), `fail_gracefully.py` (9 códigos + fallback `Neon -> Hydrogen`), `presets_manager.py` (`efficient`/`maximum` + blueprints recortados sin tocar LTM), `quota_monitor.py` `is_weekly_only` (oculta `5h` en Consola) y Pág. 2 `⚙` con reinicio validado (`105/105 unittest`).
 *   **Spec 034 (`7/7 PASA`):** `fastpath_display.py` (442L) para `set`/`adjust` (`±20%`)/`get`/`power-off` directo (`1.5s` daemon) + `clarify_power_off`, guardas luz/PC/volumen, módulo `"display"` v1 retrocompatible, `#btn-fp-display` Pág. 3 y paso `"display"` en rutinas/Consola (`94/94 unittest`).
 *   **Spec 033 (`7/7 PASA`):** `display_control.py` DDC/CI + fallback WMI + `power-off` síncrono 64-bit (`SendMessageTimeoutW`/`PostMessageW`), éxito parcial, `SKILL.md`/`AGENTS.md` y `tests/test_display_control.py` (`11/11`; `87/87 unittest`).

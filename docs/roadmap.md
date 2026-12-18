@@ -416,13 +416,13 @@ Presentar dos perfiles orientados al objetivo del usuario (sin etiquetarlos como
 
 ---
 
-## 14. `[ ]` Escala Proporcional Global de Interfaz (25%–175% + Auto-Ajuste por Pantalla)
+## 14. `[x]` Escala Proporcional Global de Interfaz (50%–175% + Auto-Ajuste por Pantalla — Completado — Spec 036, `13/13 PASA`)
 
-> **Visión y Objetivo:** Permitir que cualquier persona ajuste proporcionalmente el tamaño completo de Akai mediante niveles discretos de escala (**25%, 50%, 75%, 100% por defecto, 125%, 150% y 175%**), logrando una experiencia consistente tanto en monitores grandes/alta densidad como en pantallas pequeñas de portátil sin que la interfaz choque con el borde superior de la pantalla.
+> **Visión y Objetivo:** Permitir que cualquier persona ajuste proporcionalmente el tamaño completo de Akai mediante niveles discretos de escala (**50%, 75%, 100% por defecto, 125%, 150% y 175%**), logrando una experiencia consistente tanto en monitores grandes/alta densidad como en pantallas pequeñas de portátil sin que la interfaz choque con el borde superior de la pantalla.
 
 ### 14.1. Arquitectura Híbrida (`WebView2 ZoomFactor` + Geometría Física Win32)
 1. **Módulo Puro Dedicado (`src/backend/ui_scaling.py`):**
-   * Centralizar los niveles discretos permitidos (`0.25` a `1.75`), validación/snap, persistencia atómica en `config.json` (`ui.scale`, reflejada en `blueprints/config.blueprint.json`), cálculos de geometría física (`effective_scale = dpi_scale * user_scale`) y delegación limpia desde `src/backend/core.py` (preservando el techo *Ratchet* anti-monolito).
+   * Centralizar los niveles discretos permitidos (`0.50` a `1.75`), validación/snap, persistencia atómica en `config.json` (`ui.scale`, reflejada en `blueprints/config.blueprint.json`), cálculos de geometría física (`effective_scale = dpi_scale * user_scale`) y delegación limpia desde `src/backend/core.py` (preservando el techo *Ratchet* anti-monolito).
 2. **Alcance Global en Todas las Ventanas de Akai:**
    * Aplicar `CoreWebView2Controller.ZoomFactor = user_scale` junto con el escalado físico de ventana y rectángulos click-through (`SetWindowRgn` con tolerancia de redondeo) de forma unificada en **Dock Compacto, Previsualizador, Panel de Configuración, Mini-Widget** (incluyendo radios de *snap* magnético) y **Ventana Expandida / Consola** (y ventana de **Onboarding** si `ui.scale` está configurado).
 3. **Auto-Ajuste Resiliente por Pantalla (`rcWork` + Margen Superior):**
@@ -430,10 +430,10 @@ Presentar dos perfiles orientados al objetivo del usuario (sin etiquetarlos como
 
 ### 14.2. Control en `#settings-module` (Página 4) y Salvaguardas UX
 1. **Nueva Página 4 en el Panel `⚙` (`src/frontend/ui_scale.js` + `ui_scale.css`):**
-   * Añadir una 4.ª página (`data-page="3"`) al paginador modular de `#settings-module` con una fila `26 px` que integre icono de escala (clic rápido para restablecer a `100%`), **slider discreto por saltos** (`25%` a `175%`, paso `25%`) y badge numérico (`100%`).
+   * Añadir una 4.ª página (`data-page="3"`) al paginador modular de `#settings-module` con una fila `26 px` que integre icono de escala (clic rápido para restablecer a `100%`), **slider discreto por saltos** (`50%` a `175%`, paso `25%`) y badge numérico (`100%`).
    * **Anti-salto al arrastrar:** Previsualizar el porcentaje en el badge durante `input` y ejecutar el redimensionado físico (`SetBounds` + `SetWindowRgn` + `ZoomFactor`) al confirmar (`change` / clic / teclado) para evitar que el Dock crezca/encoja bajo el puntero mientras se arrastra.
-2. **Rescate Seguro para Escalas Mínimas (`25%`):**
-   * Mantener habilitado el nivel `25%` para pruebas reales en pantallas pequeñas/especiales, acompañado de mecanismo de restablecimiento rápido a `100%` (clic en icono de fila / menú de bandeja del sistema) en caso de que el control resulte demasiado pequeño en pantalla.
+2. **Rescate Seguro para Escalas Mínimas (`50%`):**
+   * Mantener habilitado el nivel mínimo `50%` para pantallas pequeñas/especiales, acompañado de mecanismo de restablecimiento rápido a `100%` (clic en icono de fila / menú de bandeja del sistema).
 
 ---
 

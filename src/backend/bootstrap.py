@@ -223,14 +223,23 @@ def _validate_payload_structure(data: Any, entry: BlueprintEntry) -> bool:
 
 
 def _write_raw_atomic(target_path: str, raw_text: str) -> None:
-    """Escribe texto UTF-8 de forma atómica usando `.tmp` + `os.replace`."""
+    """Escribe texto UTF-8 de forma atómica usando `.tmp` + `os.replace` con reintento ante contención Win32."""
     tmp_path = f"{target_path}.{os.getpid()}.{threading.get_ident()}.tmp"
     replaced = False
     try:
         with open(tmp_path, "w", encoding="utf-8") as f:
             f.write(raw_text)
-        os.replace(tmp_path, target_path)
-        replaced = True
+        max_attempts = 6
+        for attempt in range(max_attempts):
+            try:
+                os.replace(tmp_path, target_path)
+                replaced = True
+                break
+            except OSError as exc:
+                is_transient = isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (5, 32)
+                if not is_transient or attempt >= (max_attempts - 1):
+                    raise
+                time.sleep(0.02 * (attempt + 1))
     finally:
         if not replaced and os.path.exists(tmp_path):
             try:

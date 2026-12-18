@@ -1,0 +1,169 @@
+/* ==========================================================================
+   AKAI OS ASSISTANT — ESCALA PROPORCIONAL GLOBAL EN PANEL ⚙ (Spec 036)
+   Estética Flat Matte Dark Surface Elevation + Regla del Rojo Puro
+   (monocromático en reposo; rojo puro solo en interacción activa/arrastre/foco)
+   ========================================================================== */
+
+.ui-scale-row {
+  width: 100%;
+  height: 26px;
+  min-height: 26px;
+  max-height: 26px;
+  padding: 0 7px;
+  border-radius: 8px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-elevated);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: background var(--duration-micro) var(--ease-cinematic),
+              border-color var(--duration-micro) var(--ease-cinematic);
+}
+
+.ui-scale-row:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+}
+
+.ui-scale-row.is-dragging,
+.ui-scale-row:focus-within {
+  border-color: var(--accent-crimson-border);
+}
+
+#dock-container.dock-deep-focus .ui-scale-row {
+  background: var(--surface-recessed);
+  border-color: var(--border-default);
+}
+
+#dock-container.dock-deep-focus .ui-scale-row.is-dragging,
+#dock-container.dock-deep-focus .ui-scale-row:focus-within {
+  border-color: var(--accent-crimson-border);
+}
+
+.ui-scale-reset-btn {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-platinum);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: color var(--duration-micro) var(--ease-cinematic),
+              background var(--duration-micro) var(--ease-cinematic),
+              transform var(--duration-micro) var(--ease-cinematic);
+}
+
+.ui-scale-reset-btn:hover {
+  color: var(--text-white);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.ui-scale-reset-btn:active {
+  color: var(--accent-crimson-bright);
+  background: var(--accent-crimson-tint);
+  transform: scale(0.92);
+}
+
+.ui-scale-reset-btn:focus-visible {
+  outline: 1.5px solid var(--accent-crimson-bright);
+  outline-offset: 1px;
+}
+
+#ui-scale-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: 4px;
+  margin: 0;
+  border-radius: 999px;
+  outline: none;
+  cursor: pointer;
+  background: linear-gradient(
+    to right,
+    rgba(229, 228, 226, 0.48) var(--scale-pct, 40%),
+    rgba(255, 255, 255, 0.14) var(--scale-pct, 40%)
+  );
+  transition: background var(--duration-micro) var(--ease-cinematic);
+}
+
+.ui-scale-row.is-dragging #ui-scale-slider,
+#ui-scale-slider:focus-visible {
+  background: linear-gradient(
+    to right,
+    var(--accent-crimson) var(--scale-pct, 40%),
+    rgba(255, 255, 255, 0.16) var(--scale-pct, 40%)
+  );
+}
+
+#ui-scale-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--text-platinum);
+  border: 1.5px solid var(--text-white);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+  transition: transform 140ms var(--ease-cinematic),
+              background 140ms var(--ease-cinematic),
+              border-color 140ms var(--ease-cinematic);
+}
+
+#ui-scale-slider:hover::-webkit-slider-thumb {
+  background: var(--text-white);
+  transform: scale(1.08);
+}
+
+.ui-scale-row.is-dragging #ui-scale-slider::-webkit-slider-thumb,
+#ui-scale-slider:active::-webkit-slider-thumb,
+#ui-scale-slider:focus-visible::-webkit-slider-thumb {
+  background: var(--accent-crimson-bright);
+  border-color: var(--text-white);
+  transform: scale(1.12);
+}
+
+#ui-scale-slider:focus-visible {
+  outline: 1.5px solid var(--accent-crimson-bright);
+  outline-offset: 3px;
+}
+
+#ui-scale-badge {
+  font-family: var(--font-mono);
+  font-size: 0.61rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  min-width: 30px;
+  text-align: right;
+  color: var(--text-platinum);
+  line-height: 1;
+  flex-shrink: 0;
+  transition: color var(--duration-micro) var(--ease-cinematic);
+}
+
+.ui-scale-row.is-dragging #ui-scale-badge {
+  color: var(--text-white);
+}
+
+.ui-scale-row.is-clamped #ui-scale-badge {
+  color: var(--text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-scale-row,
+  .ui-scale-reset-btn,
+  #ui-scale-slider,
+  #ui-scale-slider::-webkit-slider-thumb,
+  #ui-scale-badge {
+    transition: none;
+  }
+}

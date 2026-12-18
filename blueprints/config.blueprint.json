@@ -10,6 +10,7 @@
   "media_duck_volume": 0.15,
   "media_exclusions": [],
   "ui": {
+    "scale": 1.0,
     "spatial_memory": {
       "expanded_window": {
         "x": null,

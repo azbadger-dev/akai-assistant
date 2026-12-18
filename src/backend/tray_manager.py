@@ -217,6 +217,7 @@ class TrayManager:
         on_wake_cb: Optional[Callable[[], None]] = None,
         on_deploy_cb: Optional[Callable[[], None]] = None,
         on_open_console_cb: Optional[Callable[[], None]] = None,
+        on_reset_ui_scale_cb: Optional[Callable[[], None]] = None,
         on_restart_cb: Optional[Callable[[], None]] = None,
         on_exit_cb: Optional[Callable[[], None]] = None
     ):
@@ -224,6 +225,7 @@ class TrayManager:
         self.on_wake_cb = on_wake_cb
         self.on_deploy_cb = on_deploy_cb
         self.on_open_console_cb = on_open_console_cb
+        self.on_reset_ui_scale_cb = on_reset_ui_scale_cb
         self.on_restart_cb = on_restart_cb
         self.on_exit_cb = on_exit_cb
         self.icon: Optional[pystray.Icon] = None
@@ -271,6 +273,12 @@ class TrayManager:
         if self.on_open_console_cb:
             threading.Thread(target=self.on_open_console_cb, daemon=True).start()
 
+    def _handle_reset_ui_scale(self, icon=None, item=None):
+        if not self._can_trigger_action("reset_ui_scale"):
+            return
+        if self.on_reset_ui_scale_cb:
+            threading.Thread(target=self.on_reset_ui_scale_cb, daemon=True).start()
+
     def _handle_restart(self, icon=None, item=None):
         if self.on_restart_cb:
             threading.Thread(target=self.on_restart_cb, daemon=True).start()
@@ -290,6 +298,7 @@ class TrayManager:
         menu = pystray.Menu(
             pystray.MenuItem("Desplegar Akai", self._handle_deploy, default=True),
             pystray.MenuItem("Abrir consola", self._handle_open_console),
+            pystray.MenuItem("Restablecer escala (100%)", self._handle_reset_ui_scale),
             pystray.MenuItem("Reiniciar Akai", self._handle_restart),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Salir de Akai", self._handle_exit)
