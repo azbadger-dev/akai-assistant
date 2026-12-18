@@ -29,7 +29,7 @@
 *   **Qué estamos haciendo:** Avanzamos **secuencialmente spec por spec** en `docs/roadmap.md` preservando ítems base del Tray.
 *   **Cola de Próximas Specs (orden de ejecución):**
     1. **Secciones 15 y 16 (Siguiente bloque prioritario — Pulido UX y Portabilidad):** Revisión UX del Onboarding (`15`, `/sdd-lite`) e Instalador Portable / Setup Wizard (`16`, `/sdd-team`).
-    2. **Alcance medio y largo plazo (`17`, `18`, `19`, `23.4`, `24`):** Multi-Agente (`17`), Voz Full-Duplex (`18`), `AKAI Swarm & Station` (`19`), Conexión Móvil (`23.4`) y resto de Apps/SO (`24`: Wi-Fi/BT, Reloj, Calendario, Spotify).
+    2. **Alcance medio y largo plazo (`17`–`21` — solo Antigravity hasta `20`):** Controles SO/Apps (`17`: Wi-Fi/BT, Reloj, Calendario, Spotify), Voz Full-Duplex (`18`), Conexión Móvil (`19`), Framework Multi-Agente (`20`, muy largo plazo) y `AKAI Swarm & Station` (`21`, último hito).
 *   **Estrategia de Cuota:** Abrir un **chat nuevo por cada spec**, usar `/sdd-lite` en specs de 3–6 archivos, `Model: "flash"` en `sdd-spec-writer`/`sdd-reviewer`/`sdd-qa`, y `/compact` en sesiones largas.
 
 ## Índice Resumido de Hitos (Detalle técnico en `docs/history.md` — On-Demand Only)
