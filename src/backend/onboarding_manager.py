@@ -21,6 +21,17 @@ import urllib.error
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
+from agy_auth_session import (
+    build_refreshed_env,
+    cancel_login,
+    install_agy_cli_windows,
+    is_allowed_dynamic_url,
+    poll_login_status,
+    resolve_agy_bin_live,
+    retry_login_verification,
+    start_interactive_login,
+    submit_login_code,
+)
 from akai_logger import log_akai_message
 from bootstrap import load_config, mark_onboarding_completed, resolve_repo_root, update_config_atomic
 from fail_gracefully import (
@@ -34,10 +45,12 @@ from fastpath_config import FASTPATH_MODULES, validate_fastpath_config
 from onboarding_window import (
     OnboardingApi,
     build_onboarding_payload,
+    build_post_onboarding_payload,
     cancel_onboarding_tts_watchdog,
     destroy_onboarding_window,
     open_onboarding_window,
     run_first_run_sequence,
+    run_post_onboarding_welcome,
     schedule_open_onboarding_after_pause,
 )
 from presets_manager import (
@@ -61,20 +74,31 @@ __all__ = [
     "CREATE_NO_WINDOW",
     "OnboardingApi",
     "build_onboarding_payload",
+    "build_post_onboarding_payload",
+    "build_refreshed_env",
+    "cancel_login",
     "cancel_onboarding_tts_watchdog",
     "check_internet_fast",
     "complete_onboarding",
     "defer_onboarding",
     "destroy_onboarding_window",
     "detect_windows_apps",
+    "install_agy_cli_windows",
+    "is_allowed_dynamic_url",
     "open_onboarding_window",
+    "poll_login_status",
     "read_env_vars",
+    "resolve_agy_bin_live",
+    "retry_login_verification",
     "run_environment_audit",
     "run_first_run_sequence",
+    "run_post_onboarding_welcome",
     "save_fastpath_preferences",
     "save_user_name_to_ltm",
     "schedule_open_onboarding_after_pause",
     "start_agy_login",
+    "start_interactive_login",
+    "submit_login_code",
     "validate_and_save_groq_key",
     "verify_agy_connection",
     "write_env_atomic",
@@ -98,7 +122,7 @@ def check_internet_fast(timeout_seconds: float = 1.5) -> bool:
 
 
 def _resolve_agy_bin() -> Optional[str]:
-    return shutil.which("agy.exe") or shutil.which("agy")
+    return resolve_agy_bin_live()
 
 
 def _write_json_atomic(target_path: str, payload: Dict[str, Any], indent: int = 2) -> None:

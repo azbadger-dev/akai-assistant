@@ -39,7 +39,7 @@
       <section id="step-1" class="ob-step is-active" aria-labelledby="tab-step-1">
         <div class="ob-hero">
           <h1>Prepara tu entorno en dos minutos</h1>
-          <p>Akai verificará tu conexión con Google Antigravity y tu entorno local sin tocar archivos manualmente.</p>
+          <p>Akai instalará y verificará Google Antigravity CLI desde aquí, sin que tengas que editar variables ni archivos manualmente.</p>
         </div>
 
         <div class="ob-card">
@@ -54,9 +54,9 @@
           </div>
 
           <ol class="ob-prereq-list">
-            <li><strong>Google Antigravity CLI (<code>agy</code>):</strong> requisito obligatorio; es el motor inteligente que da vida a las respuestas, archivos y rutinas de Akai.</li>
-            <li><strong>Cuenta Google vinculada:</strong> sesión activa en <code>agy</code> para acceder a los modelos Gemini sin costos ocultos.</li>
-            <li><strong>Conectividad a internet:</strong> necesaria para validar tu cuenta y usar los modelos en la nube.</li>
+            <li><strong>Google Antigravity CLI (<code>agy</code>):</strong> requisito obligatorio; es el motor inteligente para respuestas, búsqueda profunda y rutinas.</li>
+            <li><strong>Cuenta Google vinculada (gratuita o Pro):</strong> si usas una cuenta nueva, Google puede pedirte una <em>verificación gratuita</em> única mediante enlace; aquí mismo te mostraremos el botón para hacerlo.</li>
+            <li><strong>Conectividad a internet:</strong> necesaria para validar tu sesión y consultar los modelos en la nube.</li>
             <li><strong>Stack de voz local:</strong> OpenWakeWord (<code>oye_akai.onnx</code>) y Edge-TTS incluidos en el proyecto.</li>
           </ol>
         </div>
@@ -68,21 +68,22 @@
           </div>
           <div id="audit-list" class="ob-audit-list" aria-live="polite"></div>
 
-          <!-- Guía directa de descarga/instalación cuando falta agy -->
+          <!-- Guía e instalación directa cuando falta agy -->
           <div id="step1-install-box" class="ob-install-box" hidden>
-            <div class="ob-install-title">Cómo instalar Google Antigravity CLI (<code>agy</code>)</div>
+            <div class="ob-install-title">Falta Google Antigravity CLI (<code>agy</code>) — Instálalo con un clic</div>
             <ol class="ob-install-steps">
-              <li>Abre la página oficial o copia el comando de instalación para Windows PowerShell.</li>
-              <li>Ejecuta el comando en PowerShell y espera a que finalice la instalación.</li>
-              <li>Pulsa <strong>Re-auditar</strong> arriba (o avanza a <strong>Conexión y Perfil</strong>) para iniciar sesión con Google.</li>
+              <li>Pulsa <strong>Instalar Antigravity CLI automáticamente</strong> (no abre ventanas negras y Akai lo detectará al instante al terminar).</li>
+              <li>Si prefieres instalarlo manualmente, usa el comando de PowerShell o abre la web oficial.</li>
             </ol>
+            <div class="ob-btn-row">
+              <button id="btn-install-agy-1" class="ob-btn ob-btn-primary" type="button">Instalar Antigravity CLI automáticamente</button>
+              <button class="ob-btn ob-btn-secondary ob-btn-open-url" type="button" data-url="https://antigravity.google">Abrir antigravity.google</button>
+              <button class="ob-btn ob-btn-ghost ob-btn-open-url" type="button" data-url="https://github.com/google-antigravity/antigravity-cli">Guía GitHub</button>
+            </div>
+            <div id="install-status-1" class="ob-install-status" hidden></div>
             <div class="ob-cmd-row">
               <code id="agy-install-cmd-1" class="ob-cmd-code">irm https://antigravity.google/cli/install.ps1 | iex</code>
               <button class="ob-btn ob-btn-secondary ob-btn-copy-cmd" type="button" data-copy-target="agy-install-cmd-1">Copiar</button>
-            </div>
-            <div class="ob-btn-row">
-              <button class="ob-btn ob-btn-secondary ob-btn-open-url" type="button" data-url="https://antigravity.google">Abrir página oficial (antigravity.google)</button>
-              <button class="ob-btn ob-btn-ghost ob-btn-open-url" type="button" data-url="https://github.com/google-antigravity/antigravity-cli">Ver guía en GitHub</button>
             </div>
           </div>
 
@@ -97,26 +98,22 @@
           <div class="ob-card-header">
             <div>
               <h2>1. Conexión con Antigravity <span class="ob-req-tag">Obligatorio</span></h2>
-              <p class="ob-muted">Instala <code>agy</code>, vincula tu cuenta Google y verifica la cuota con <strong>0 tokens consumidos</strong>.</p>
+              <p class="ob-muted">Instala <code>agy</code>, inicia sesión con Google (sin consolas) y verifica tu cuota con <strong>0 tokens</strong>.</p>
             </div>
             <span id="agy-status-badge" class="ob-badge ob-badge-neutral">Sin verificar</span>
           </div>
 
           <details id="agy-install-details" class="ob-install-details">
-            <summary class="ob-install-summary">¿Aún no tienes Antigravity CLI? Ver descarga y pasos rápidos</summary>
+            <summary class="ob-install-summary">¿Aún no tienes Antigravity CLI? Instalar desde aquí o ver pasos</summary>
             <div class="ob-install-box ob-install-box-inner">
-              <ol class="ob-install-steps">
-                <li>Descarga desde la web oficial o ejecuta el instalador oficial en PowerShell:</li>
-                <li>Si acabas de instalarlo, pulsa <strong>Re-auditar</strong> o <strong>Verificar conexión</strong> para detectarlo en tu <code>PATH</code>.</li>
-                <li>Luego pulsa <strong>Iniciar sesión con Google</strong> y confirma con <strong>Verificar conexión (0 tokens)</strong>.</li>
-              </ol>
+              <div class="ob-btn-row">
+                <button id="btn-install-agy-2" class="ob-btn ob-btn-primary" type="button">Instalar Antigravity CLI automáticamente</button>
+                <button class="ob-btn ob-btn-secondary ob-btn-open-url" type="button" data-url="https://antigravity.google">Abrir antigravity.google</button>
+              </div>
+              <div id="install-status-2" class="ob-install-status" hidden></div>
               <div class="ob-cmd-row">
                 <code id="agy-install-cmd-2" class="ob-cmd-code">irm https://antigravity.google/cli/install.ps1 | iex</code>
                 <button class="ob-btn ob-btn-secondary ob-btn-copy-cmd" type="button" data-copy-target="agy-install-cmd-2">Copiar</button>
-              </div>
-              <div class="ob-btn-row">
-                <button class="ob-btn ob-btn-secondary ob-btn-open-url" type="button" data-url="https://antigravity.google">Abrir página oficial (antigravity.google)</button>
-                <button class="ob-btn ob-btn-ghost ob-btn-open-url" type="button" data-url="https://github.com/google-antigravity/antigravity-cli">Ver guía en GitHub</button>
               </div>
             </div>
           </details>
@@ -124,11 +121,35 @@
           <div class="ob-btn-row">
             <button id="btn-agy-login" class="ob-btn ob-btn-secondary" type="button">Iniciar sesión con Google</button>
             <button id="btn-agy-verify" class="ob-btn ob-btn-primary" type="button">Verificar conexión (0 tokens)</button>
-            <label class="ob-inline-check" title="Usar modo sin apertura automática de navegador">
+            <label class="ob-inline-check" title="Usar modo con código manual si el navegador no regresa solo">
               <input id="chk-no-browser" type="checkbox">
               <span>Modo enlace manual</span>
             </label>
           </div>
+
+          <!-- Panel interactivo de código OAuth y verificación de cuenta Google -->
+          <div id="agy-interactive-panel" class="ob-interactive-panel" hidden>
+            <div id="agy-interactive-msg" class="ob-interactive-msg">Iniciando autenticación con Google...</div>
+
+            <div id="agy-code-box" class="ob-interactive-sub" hidden>
+              <div class="ob-btn-row">
+                <button id="btn-open-auth-url" class="ob-btn ob-btn-secondary" type="button">Abrir enlace de Google en navegador</button>
+              </div>
+              <div class="ob-input-group">
+                <input id="input-agy-code" class="ob-input" type="text" placeholder="Pega aquí el código de autorización (o URL callback)" autocomplete="off" spellcheck="false">
+                <button id="btn-submit-agy-code" class="ob-btn ob-btn-primary" type="button">Enviar código</button>
+              </div>
+            </div>
+
+            <div id="agy-verify-box" class="ob-interactive-sub" hidden>
+              <p class="ob-muted">Google solicita verificar tu cuenta gratuitamente antes de activar tu plan personal. Ábrelo, complétalo y luego pulsa Reintentar:</p>
+              <div class="ob-btn-row">
+                <button id="btn-open-verify-url" class="ob-btn ob-btn-primary" type="button">Verificar mi cuenta en Google</button>
+                <button id="btn-retry-verify" class="ob-btn ob-btn-secondary" type="button">Ya verifiqué — Reintentar</button>
+              </div>
+            </div>
+          </div>
+
           <div id="agy-result-box" class="ob-status-box" hidden></div>
           <div id="agy-error-slot" class="ob-error-slot"></div>
         </div>
@@ -185,6 +206,7 @@
           </div>
         </details>
 
+        <div id="complete-status-box" class="ob-status-box" hidden></div>
         <div id="complete-error-slot" class="ob-error-slot"></div>
       </section>
     </main>

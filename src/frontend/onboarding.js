@@ -16,14 +16,12 @@
     preset: 'efficient',
     agyInstalled: false,
     agyVerified: false,
+    dynamicAuthUrl: null,
+    dynamicVerifyUrl: null,
+    loginPollTimer: null,
     enabledModules: {
-      apps: true,
-      datetime: true,
-      weather: true,
-      telemetry: true,
-      lighting: true,
-      display: true,
-      routines: true,
+      apps: true, datetime: true, weather: true, telemetry: true,
+      lighting: true, display: true, routines: true,
     },
     suggestedApps: [],
     customApps: [],
@@ -36,6 +34,13 @@
 
   function hasApi(name) {
     return Boolean(window.pywebview && window.pywebview.api && typeof window.pywebview.api[name] === 'function');
+  }
+
+  function stopLoginPolling() {
+    if (state.loginPollTimer) {
+      clearInterval(state.loginPollTimer);
+      state.loginPollTimer = null;
+    }
   }
 
   function syncAgyControls() {
@@ -66,17 +71,14 @@
   function setStep(stepNum) {
     state.step = stepNum === 2 ? 2 : 1;
     const isStep1 = state.step === 1;
-
     el('step-1').hidden = !isStep1;
     el('step-1').classList.toggle('is-active', isStep1);
     el('step-2').hidden = isStep1;
     el('step-2').classList.toggle('is-active', !isStep1);
-
     el('tab-step-1').classList.toggle('is-active', isStep1);
     el('tab-step-1').setAttribute('aria-selected', String(isStep1));
     el('tab-step-2').classList.toggle('is-active', !isStep1);
     el('tab-step-2').setAttribute('aria-selected', String(!isStep1));
-
     el('btn-back-step1').hidden = isStep1;
     el('btn-next-step2').hidden = !isStep1;
     el('btn-finish-onboarding').hidden = isStep1;
@@ -114,7 +116,6 @@
 
     const wrap = document.createElement('div');
     wrap.className = 'ob-error-card';
-
     const title = document.createElement('div');
     title.className = 'ob-error-card-title';
     const dot = document.createElement('span');
@@ -144,17 +145,12 @@
       const btnRow = document.createElement('div');
       btnRow.className = 'ob-error-card-actions';
       actions.forEach(function (act) {
-        if (act === 'login_google' && handlers.onLogin) {
-          btnRow.appendChild(makeMiniBtn('Iniciar sesión con Google', handlers.onLogin));
-        } else if (act === 'retry' && handlers.onRetry) {
-          btnRow.appendChild(makeMiniBtn('Reintentar', handlers.onRetry));
-        } else if (act === 'show_guide' && handlers.onGuide) {
-          btnRow.appendChild(makeMiniBtn('Ver guía', handlers.onGuide));
-        }
+        if (act === 'login_google' && handlers.onLogin) btnRow.appendChild(makeMiniBtn('Iniciar sesión con Google', handlers.onLogin));
+        else if (act === 'retry' && handlers.onRetry) btnRow.appendChild(makeMiniBtn('Reintentar', handlers.onRetry));
+        else if (act === 'show_guide' && handlers.onGuide) btnRow.appendChild(makeMiniBtn('Ver guía', handlers.onGuide));
       });
       if (btnRow.childElementCount > 0) wrap.appendChild(btnRow);
     }
-
     slot.appendChild(wrap);
   }
 
@@ -175,7 +171,6 @@
 
       const row = document.createElement('div');
       row.className = 'ob-audit-item';
-
       const left = document.createElement('div');
       const title = document.createElement('div');
       title.className = 'ob-audit-item-title';
@@ -198,7 +193,6 @@
       } else {
         badge.textContent = 'Opcional';
       }
-
       row.appendChild(left);
       row.appendChild(badge);
       list.appendChild(row);
@@ -263,8 +257,7 @@
     const grid = el('ob-apps-grid');
     if (!grid) return;
     grid.innerHTML = '';
-    const allApps = state.suggestedApps.concat(state.customApps);
-    allApps.forEach(function (appItem) {
+    state.suggestedApps.concat(state.customApps).forEach(function (appItem) {
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'ob-chip' + (appItem.selected ? ' is-active' : '');
@@ -288,35 +281,119 @@
     }
   }
 
-  async function startAgyLogin() {
-    if (!hasApi('start_agy_login') || state.busy) return;
+  async function installAgyCli(statusId) {
+    if (!hasApi('install_agy_cli') || state.busy) return;
     state.busy = true;
+    const statusBox = el(statusId);
+    if (statusBox) {
+      statusBox.hidden = false;
+      statusBox.textContent = 'Instalando Antigravity CLI automáticamente... esto puede tardar 15–30 segundos.';
+    }
+    clearErrorCard('audit-error-slot');
     clearErrorCard('agy-error-slot');
-    const box = el('agy-result-box');
-    box.hidden = false;
-    box.textContent = 'Abriendo inicio de sesión con Google en Antigravity...';
-    setBadge('agy-status-badge', 'Iniciando sesión...', 'neutral');
     try {
-      const noBrowser = Boolean(el('chk-no-browser') && el('chk-no-browser').checked);
-      const res = await window.pywebview.api.start_agy_login({ no_browser: noBrowser });
+      const res = await window.pywebview.api.install_agy_cli();
       if (res && res.ok) {
-        box.textContent = 'Sesión iniciada. Pulsa "Verificar conexión (0 tokens)" para confirmar.';
-        setBadge('agy-status-badge', 'Sesión iniciada', 'ready');
+        if (statusBox) statusBox.textContent = 'Antigravity CLI instalado y detectado en vivo. Actualizando auditoría...';
         await runAudit();
       } else {
-        state.agyVerified = false;
-        box.hidden = true;
-        setBadge('agy-status-badge', 'Pendiente', 'pending');
-        renderErrorCard('agy-error-slot', res && res.error, {
-          onLogin: startAgyLogin,
-          onRetry: verifyAgyConnection,
-          onGuide: function () { setStep(1); },
+        if (statusBox) statusBox.hidden = true;
+        renderErrorCard(statusId === 'install-status-1' ? 'audit-error-slot' : 'agy-error-slot', res && res.error, {
+          onRetry: function () { installAgyCli(statusId); },
         });
       }
     } finally {
       state.busy = false;
       syncAgyControls();
     }
+  }
+
+  async function renderInteractiveLoginState(res) {
+    const panel = el('agy-interactive-panel');
+    const msg = el('agy-interactive-msg');
+    const codeBox = el('agy-code-box');
+    const verifyBox = el('agy-verify-box');
+    if (!res || !panel) return;
+
+    if (res.status === 'authenticated') {
+      stopLoginPolling();
+      panel.hidden = true;
+      codeBox.hidden = true;
+      verifyBox.hidden = true;
+      setBadge('agy-status-badge', 'Sesión iniciada', 'ready');
+      await verifyAgyConnection();
+      return;
+    }
+
+    if (res.status === 'error') {
+      stopLoginPolling();
+      panel.hidden = true;
+      state.agyVerified = false;
+      setBadge('agy-status-badge', 'Pendiente', 'pending');
+      renderErrorCard('agy-error-slot', res.error, {
+        onLogin: startAgyLogin,
+        onRetry: verifyAgyConnection,
+        onGuide: function () { setStep(1); },
+      });
+      syncAgyControls();
+      return;
+    }
+
+    panel.hidden = false;
+    codeBox.hidden = true;
+    verifyBox.hidden = true;
+
+    if (res.status === 'needs_code') {
+      state.dynamicAuthUrl = res.auth_url || null;
+      msg.textContent = 'Completa el acceso en Google y pega aquí el código de autorización:';
+      codeBox.hidden = false;
+      if (el('btn-open-auth-url')) el('btn-open-auth-url').hidden = !state.dynamicAuthUrl;
+      setBadge('agy-status-badge', 'Esperando código', 'neutral');
+    } else if (res.status === 'needs_verification') {
+      state.dynamicVerifyUrl = res.verify_url || null;
+      msg.textContent = 'Verificación gratuita de cuenta Google requerida';
+      verifyBox.hidden = false;
+      if (el('btn-open-verify-url')) el('btn-open-verify-url').hidden = !state.dynamicVerifyUrl;
+      setBadge('agy-status-badge', 'Verificar cuenta', 'pending');
+    } else if (res.status === 'submitting_code') {
+      msg.textContent = 'Validando código con Google...';
+      setBadge('agy-status-badge', 'Validando...', 'neutral');
+    } else {
+      msg.textContent = 'Abriendo inicio de sesión en tu navegador... complétalo y regresa aquí.';
+      setBadge('agy-status-badge', 'Esperando Google...', 'neutral');
+    }
+  }
+
+  async function startAgyLogin() {
+    if (!hasApi('start_agy_login_interactive') || state.busy) return;
+    stopLoginPolling();
+    clearErrorCard('agy-error-slot');
+    el('agy-result-box').hidden = true;
+    const noBrowser = Boolean(el('chk-no-browser') && el('chk-no-browser').checked);
+    const res = await window.pywebview.api.start_agy_login_interactive({ no_browser: noBrowser });
+    await renderInteractiveLoginState(res);
+    if (res && res.ok && res.status !== 'authenticated') {
+      state.loginPollTimer = setInterval(async function () {
+        if (!hasApi('poll_agy_login_status')) return;
+        const pollRes = await window.pywebview.api.poll_agy_login_status();
+        await renderInteractiveLoginState(pollRes);
+      }, 900);
+    }
+  }
+
+  async function submitAgyCode() {
+    if (!hasApi('submit_agy_login_code')) return;
+    const input = el('input-agy-code');
+    const code = input ? input.value.trim() : '';
+    const res = await window.pywebview.api.submit_agy_login_code(code);
+    if (res && res.ok && input) input.value = '';
+    await renderInteractiveLoginState(res);
+  }
+
+  async function retryVerifyAccount() {
+    if (!hasApi('retry_agy_login_verification')) return;
+    const res = await window.pywebview.api.retry_agy_login_verification();
+    await renderInteractiveLoginState(res);
   }
 
   async function verifyAgyConnection() {
@@ -367,7 +444,16 @@
         enabled_modules: state.enabledModules,
         selected_apps: selectedApps,
       });
-      if (!res || !res.ok) {
+      if (res && res.ok) {
+        stopLoginPolling();
+        if (el('btn-finish-onboarding')) el('btn-finish-onboarding').disabled = true;
+        if (el('finish-requirement-hint')) el('finish-requirement-hint').textContent = 'Guardado. Reiniciando Akai para comenzar...';
+        const doneBox = el('complete-status-box');
+        if (doneBox) {
+          doneBox.hidden = false;
+          doneBox.textContent = '¡Listo! Reiniciando Akai con tu nueva conexión...';
+        }
+      } else {
         renderErrorCard('complete-error-slot', (res && res.error) || {
           title: 'No se pudo completar el asistente',
           cause: 'Verifica que Antigravity CLI esté instalado y autenticado antes de finalizar.',
@@ -387,12 +473,8 @@
     const target = pathIn ? pathIn.value.trim() : '';
     if (!label || !target) return;
     state.customApps.push({
-      id: 'custom_' + Date.now(),
-      label: label,
-      exe_or_path: target,
-      launch_type: 'path',
-      detected: true,
-      selected: true,
+      id: 'custom_' + Date.now(), label: label, exe_or_path: target,
+      launch_type: 'path', detected: true, selected: true,
     });
     if (nameIn) nameIn.value = '';
     if (pathIn) pathIn.value = '';
@@ -408,27 +490,17 @@
       if (init && init.audit) renderAuditReport(init.audit);
       if (init && init.preset) selectPreset(init.preset);
       if (init && init.profile) {
-        if (init.profile.name && el('input-user-name')) {
-          el('input-user-name').value = String(init.profile.name);
-        }
+        if (init.profile.name && el('input-user-name')) el('input-user-name').value = String(init.profile.name);
         if (init.profile.enabled_modules && Object.keys(init.profile.enabled_modules).length) {
           state.enabledModules = Object.assign({}, state.enabledModules, init.profile.enabled_modules);
           renderModulesChips();
         }
-        if (Array.isArray(init.profile.suggested_apps)) {
-          state.suggestedApps = init.profile.suggested_apps;
-        }
+        if (Array.isArray(init.profile.suggested_apps)) state.suggestedApps = init.profile.suggested_apps;
         if (Array.isArray(init.profile.apps)) {
-          const sugLabels = new Set(state.suggestedApps.map(function (a) {
-            return String(a.label || '').trim().toLowerCase();
-          }));
-          const regLabels = new Set(init.profile.apps.map(function (a) {
-            return String(a.label || '').trim().toLowerCase();
-          }));
+          const sugLabels = new Set(state.suggestedApps.map(function (a) { return String(a.label || '').trim().toLowerCase(); }));
+          const regLabels = new Set(init.profile.apps.map(function (a) { return String(a.label || '').trim().toLowerCase(); }));
           state.suggestedApps.forEach(function (a) {
-            if (regLabels.has(String(a.label || '').trim().toLowerCase())) {
-              a.selected = true;
-            }
+            if (regLabels.has(String(a.label || '').trim().toLowerCase())) a.selected = true;
           });
           state.customApps = init.profile.apps.filter(function (a) {
             return !sugLabels.has(String(a.label || '').trim().toLowerCase());
@@ -446,11 +518,24 @@
     el('btn-next-step2').addEventListener('click', function () { setStep(2); });
     el('btn-back-step1').addEventListener('click', function () { setStep(1); });
     el('btn-reaudit').addEventListener('click', runAudit);
+    el('btn-install-agy-1').addEventListener('click', function () { installAgyCli('install-status-1'); });
+    el('btn-install-agy-2').addEventListener('click', function () { installAgyCli('install-status-2'); });
     el('btn-agy-login').addEventListener('click', startAgyLogin);
     el('btn-agy-verify').addEventListener('click', verifyAgyConnection);
+    el('btn-submit-agy-code').addEventListener('click', submitAgyCode);
+    el('btn-retry-verify').addEventListener('click', retryVerifyAccount);
     el('btn-add-custom-app').addEventListener('click', addCustomApp);
     el('btn-finish-onboarding').addEventListener('click', finishOnboarding);
 
+    el('input-agy-code').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') submitAgyCode();
+    });
+    el('btn-open-auth-url').addEventListener('click', function () {
+      if (state.dynamicAuthUrl && hasApi('open_external_url')) window.pywebview.api.open_external_url(state.dynamicAuthUrl);
+    });
+    el('btn-open-verify-url').addEventListener('click', function () {
+      if (state.dynamicVerifyUrl && hasApi('open_external_url')) window.pywebview.api.open_external_url(state.dynamicVerifyUrl);
+    });
     el('preset-card-efficient').addEventListener('click', function () { selectPreset('efficient'); });
     el('preset-card-maximum').addEventListener('click', function () { selectPreset('maximum'); });
 
@@ -475,6 +560,7 @@
     });
 
     el('btn-close-abrupt').addEventListener('click', function () {
+      stopLoginPolling();
       if (hasApi('close_abrupt')) window.pywebview.api.close_abrupt();
     });
 

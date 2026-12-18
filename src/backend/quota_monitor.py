@@ -233,7 +233,17 @@ def parse_resets_in_duration(
 
 
 def _resolve_agy_executable() -> str:
-    return shutil.which("agy.exe") or shutil.which("agy") or "agy"
+    direct = shutil.which("agy.exe") or shutil.which("agy")
+    if direct:
+        return direct
+    try:
+        from agy_auth_session import resolve_agy_bin_live
+        found = resolve_agy_bin_live()
+        if found:
+            return found
+    except Exception:
+        pass
+    return "agy"
 
 
 class QuotaMonitor:

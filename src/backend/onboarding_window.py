@@ -19,6 +19,15 @@ import time
 import webbrowser
 from typing import Any, Callable, Dict, Optional
 
+from agy_auth_session import (
+    cancel_login,
+    install_agy_cli_windows,
+    is_allowed_dynamic_url,
+    poll_login_status,
+    retry_login_verification,
+    start_interactive_login,
+    submit_login_code,
+)
 from bootstrap import resolve_repo_root
 from fail_gracefully import log_technical_error, mask_secret_value
 from presets_manager import get_active_preset
@@ -66,6 +75,31 @@ def build_onboarding_payload() -> Dict[str, Any]:
     }
 
 
+def build_post_onboarding_payload() -> Dict[str, Any]:
+    """Guión determinista tras completar el Onboarding para personalizar memoria LTM y rutas."""
+    voz = (
+        "¡Listo! Ya estoy conectada y lista para ayudarte. "
+        "Antes de empezar, cuéntame un poco sobre ti: ¿cómo prefieres que te llame, "
+        "en qué carpetas sueles guardar tus proyectos o archivos para buscarlos más rápido, "
+        "y qué aplicaciones o rutinas usas todos los días? Te escucho."
+    )
+    modulo_izquierdo = (
+        "### ✨ ¡Conexión lista! Personalicemos tu entorno\n"
+        "[1] **Tu nombre y trato**\n"
+        "• Dime cómo llamarte para recordarlo siempre.\n"
+        "[2] **Carpetas frecuentes**\n"
+        "• Cuéntame tus rutas clave para búsquedas instantáneas.\n"
+        "[3] **Rutinas y apps**\n"
+        "• Indica tus hábitos o herramientas diarias."
+    )
+    return {
+        "voz": voz,
+        "texto_orbe": "¡Lista para empezar!",
+        "modulo_izquierdo": modulo_izquierdo,
+        "espera_respuesta": True,
+    }
+
+
 def _focus_existing_window(win: Any) -> None:
     try:
         hwnd = getattr(getattr(win, "native", None), "Handle", None)
@@ -81,6 +115,7 @@ def _focus_existing_window(win: Any) -> None:
 def destroy_onboarding_window() -> None:
     """Destruye de forma segura la 3.ª ventana PyWebView evitando errores COM RCW."""
     global _onboarding_window
+    cancel_login()
     with _WINDOW_LOCK:
         win = _onboarding_window
         _onboarding_window = None
@@ -100,9 +135,15 @@ def _schedule_destroy_onboarding_window(delay: float = 0.08) -> None:
 class OnboardingApi:
     """API IPC exclusiva para la ventana independiente de Onboarding."""
 
-    def __init__(self, repo_root: Optional[str] = None, on_preset_changed: Optional[Callable[[str], None]] = None):
+    def __init__(
+        self,
+        repo_root: Optional[str] = None,
+        on_preset_changed: Optional[Callable[[str], None]] = None,
+        on_completed_restart: Optional[Callable[[], None]] = None,
+    ):
         self.repo_root = resolve_repo_root(repo_root)
         self._on_preset_changed = on_preset_changed
+        self._on_completed_restart = on_completed_restart
 
     def get_initial_state(self) -> Dict[str, Any]:
         import onboarding_manager as om
@@ -163,6 +204,26 @@ class OnboardingApi:
         import onboarding_manager as om
         return om.run_environment_audit(self.repo_root)
 
+    def install_agy_cli(self) -> Dict[str, Any]:
+        return install_agy_cli_windows(repo_root=self.repo_root)
+
+    def start_agy_login_interactive(self, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        no_browser = bool((params or {}).get("no_browser", False)) if isinstance(params, dict) else False
+        return start_interactive_login(no_browser=no_browser, repo_root=self.repo_root)
+
+    def poll_agy_login_status(self) -> Dict[str, Any]:
+        return poll_login_status()
+
+    def submit_agy_login_code(self, code: str = "") -> Dict[str, Any]:
+        return submit_login_code(code)
+
+    def retry_agy_login_verification(self) -> Dict[str, Any]:
+        return retry_login_verification()
+
+    def cancel_agy_login(self) -> Dict[str, Any]:
+        cancel_login()
+        return {"ok": True}
+
     def start_agy_login(self, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         import onboarding_manager as om
         no_browser = bool((params or {}).get("no_browser", False)) if isinstance(params, dict) else False
@@ -190,6 +251,11 @@ class OnboardingApi:
                 except Exception:
                     pass
             _schedule_destroy_onboarding_window()
+            if self._on_completed_restart:
+                res["restarting"] = True
+                t = threading.Timer(0.22, self._on_completed_restart)
+                t.daemon = True
+                t.start()
         return res
 
     def defer_onboarding(self) -> Dict[str, Any]:
@@ -249,9 +315,10 @@ class OnboardingApi:
         return True
 
     def open_external_url(self, url: str = "") -> Dict[str, Any]:
-        """Abre exclusivamente URLs oficiales en el navegador predeterminado."""
+        """Abre exclusivamente URLs oficiales o enlaces dinámicos de login Google autorizados."""
         clean = str(url or "").strip()
-        if not any(clean == base or clean.startswith(base + "/") for base in _ALLOWED_EXTERNAL_URLS):
+        is_static_ok = any(clean == base or clean.startswith(base + "/") for base in _ALLOWED_EXTERNAL_URLS)
+        if not is_static_ok and not is_allowed_dynamic_url(clean):
             return {"ok": False, "error": "URL externa no permitida."}
         try:
             webbrowser.open(clean)
@@ -265,6 +332,7 @@ def open_onboarding_window(
     repo_root: Optional[str] = None,
     icon_path: Optional[str] = None,
     on_preset_changed: Optional[Callable[[str], None]] = None,
+    on_completed_restart: Optional[Callable[[], None]] = None,
 ) -> Dict[str, Any]:
     """Abre o enfoca la ventana singleton independiente de Onboarding en PyWebView."""
     global _onboarding_window
@@ -277,7 +345,11 @@ def open_onboarding_window(
         import webview
 
         html_path = os.path.join(resolved, "src", "frontend", "onboarding.html")
-        api = OnboardingApi(repo_root=resolved, on_preset_changed=on_preset_changed)
+        api = OnboardingApi(
+            repo_root=resolved,
+            on_preset_changed=on_preset_changed,
+            on_completed_restart=on_completed_restart,
+        )
         win = webview.create_window(
             title="Akai OS Assistant - Asistente Inicial",
             url=html_path,
@@ -304,6 +376,7 @@ def open_onboarding_window(
 
         def _on_closing() -> None:
             global _onboarding_window
+            cancel_login()
             with _WINDOW_LOCK:
                 if _onboarding_window is win:
                     _onboarding_window = None
@@ -339,6 +412,91 @@ def cancel_onboarding_tts_watchdog() -> None:
         _tts_watchdog_timer = None
 
 
+def _synthesize_dock_payload_audio(
+    payload: Dict[str, Any],
+    synthesize_tts_fn: Callable[[str], Any],
+    backend_loop: Any,
+) -> Optional[str]:
+    for _ in range(20):
+        if backend_loop.loop.is_running():
+            break
+        time.sleep(0.05)
+    if not backend_loop.loop.is_running():
+        return None
+    try:
+        fut = asyncio.run_coroutine_threadsafe(synthesize_tts_fn(payload["voz"]), backend_loop.loop)
+        audio_bytes = fut.result(timeout=25.0)
+        return base64.b64encode(audio_bytes).decode("utf-8") if audio_bytes else None
+    except Exception as exc:
+        logging.warning(f"[Onboarding] Fallo TTS en secuencia visual: {exc}")
+        return None
+
+
+def _dispatch_dock_tts_card(
+    payload: Dict[str, Any],
+    b64_audio: str,
+    audio_type: str,
+    dock_window: Any,
+    audio_engine: Any,
+    tray_manager: Any,
+    acquire_media_hold_fn: Callable[[str], None],
+    set_dock_hit_region_fn: Callable[[bool], None],
+    set_window_visible_fn: Callable[[Any, bool], None],
+    parse_markdown_fn: Callable[[str], str],
+    sanitize_orb_fn: Callable[[str], str],
+    on_speaking_started_fn: Callable[[Optional[str]], None],
+) -> None:
+    html_rendered = parse_markdown_fn(payload["modulo_izquierdo"])
+    texto_orbe = sanitize_orb_fn(payload["texto_orbe"])
+    espera = bool(payload.get("espera_respuesta", False))
+    if audio_engine:
+        audio_engine.is_processing_locked = True
+    on_speaking_started_fn(html_rendered)
+    set_dock_hit_region_fn(True)
+    set_window_visible_fn(dock_window, True)
+    if tray_manager:
+        tray_manager.update_status("SPEAKING")
+    dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
+    dock_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
+    acquire_media_hold_fn(audio_type)
+    dock_window.evaluate_js(
+        f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice("
+        f"{json.dumps(b64_audio)}, {json.dumps(texto_orbe)}, {json.dumps(html_rendered)}, "
+        f"{'true' if espera else 'false'}, {json.dumps(audio_type)});"
+    )
+
+
+def run_post_onboarding_welcome(
+    synthesize_tts_fn: Callable[[str], Any],
+    backend_loop: Any,
+    dock_loaded_event: threading.Event,
+    dock_window: Any,
+    audio_engine: Any,
+    tray_manager: Any,
+    acquire_media_hold_fn: Callable[[str], None],
+    set_dock_hit_region_fn: Callable[[bool], None],
+    set_window_visible_fn: Callable[[Any, bool], None],
+    parse_markdown_fn: Callable[[str], str],
+    sanitize_orb_fn: Callable[[str], str],
+    on_speaking_started_fn: Callable[[Optional[str]], None],
+    on_fallback_wake_fn: Callable[[], None],
+) -> None:
+    """Tras reiniciar post-onboarding, emerge Akai invitando a personalizar memoria y rutas."""
+    payload = build_post_onboarding_payload()
+    if not dock_loaded_event.wait(timeout=8.0) or not dock_window:
+        on_fallback_wake_fn()
+        return
+    b64_audio = _synthesize_dock_payload_audio(payload, synthesize_tts_fn, backend_loop)
+    if not b64_audio:
+        on_fallback_wake_fn()
+        return
+    _dispatch_dock_tts_card(
+        payload, b64_audio, "final", dock_window, audio_engine, tray_manager,
+        acquire_media_hold_fn, set_dock_hit_region_fn, set_window_visible_fn,
+        parse_markdown_fn, sanitize_orb_fn, on_speaking_started_fn,
+    )
+
+
 def run_first_run_sequence(
     repo_root: str,
     synthesize_tts_fn: Callable[[str], Any],
@@ -368,50 +526,20 @@ def run_first_run_sequence(
 
     try:
         has_internet = om.check_internet_fast(timeout_seconds=2.0)
-        b64_audio: Optional[str] = None
         payload = build_onboarding_payload()
-        if has_internet:
-            for _ in range(20):
-                if backend_loop.loop.is_running():
-                    break
-                time.sleep(0.05)
-            if backend_loop.loop.is_running():
-                try:
-                    fut = asyncio.run_coroutine_threadsafe(synthesize_tts_fn(payload["voz"]), backend_loop.loop)
-                    audio_bytes = fut.result(timeout=25.0)
-                    if audio_bytes:
-                        b64_audio = base64.b64encode(audio_bytes).decode("utf-8")
-                except Exception as exc:
-                    logging.warning(f"[Onboarding] Fallo TTS en primer arranque: {exc}")
+        b64_audio = _synthesize_dock_payload_audio(payload, synthesize_tts_fn, backend_loop) if has_internet else None
 
-        if not has_internet or not b64_audio:
-            logging.info("[Onboarding] Sin red o TTS disponible; abriendo asistente directo (sin Dock vacío).")
+        if not has_internet or not b64_audio or not dock_loaded_event.wait(timeout=8.0) or not dock_window:
+            logging.info("[Onboarding] Sin red/TTS o Dock; abriendo asistente directo (sin Dock vacío).")
             dock_loaded_event.wait(timeout=3.0)
             on_fallback_standby_fn()
             open_window_fn()
             return
 
-        if not dock_loaded_event.wait(timeout=8.0) or not dock_window:
-            on_fallback_standby_fn()
-            open_window_fn()
-            return
-
-        html_rendered = parse_markdown_fn(payload["modulo_izquierdo"])
-        texto_orbe = sanitize_orb_fn(payload["texto_orbe"])
-        if audio_engine:
-            audio_engine.is_processing_locked = True
-        on_speaking_started_fn(html_rendered)
-        set_dock_hit_region_fn(True)
-        set_window_visible_fn(dock_window, True)
-        if tray_manager:
-            tray_manager.update_status("SPEAKING")
-
-        dock_window.evaluate_js("if(typeof window.setSettingsPanelOpen === 'function') window.setSettingsPanelOpen(false);")
-        dock_window.evaluate_js("if(typeof window.emergeFromTaskbar === 'function') window.emergeFromTaskbar();")
-        acquire_media_hold_fn("onboarding")
-        dock_window.evaluate_js(
-            f"if(typeof window.playAkaiVoice === 'function') window.playAkaiVoice("
-            f"{json.dumps(b64_audio)}, {json.dumps(texto_orbe)}, {json.dumps(html_rendered)}, false, 'onboarding');"
+        _dispatch_dock_tts_card(
+            payload, b64_audio, "onboarding", dock_window, audio_engine, tray_manager,
+            acquire_media_hold_fn, set_dock_hit_region_fn, set_window_visible_fn,
+            parse_markdown_fn, sanitize_orb_fn, on_speaking_started_fn,
         )
 
         def _watchdog() -> None:
