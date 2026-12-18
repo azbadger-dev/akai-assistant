@@ -1,6 +1,7 @@
 """Deterministic unit tests for Spec 035: Onboarding, Presets, Free-Tier Quota & Fail Gracefully."""
 
 import asyncio
+import base64
 import hashlib
 import io
 import json
@@ -9,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import urllib.error
 from datetime import datetime, timedelta, timezone
@@ -368,6 +370,56 @@ class TestOnboardingManager(unittest.TestCase):
         for call_obj in run_mock.call_args_list:
             self.assertEqual(call_obj.kwargs.get("stdin"), subprocess.DEVNULL)
             self.assertEqual(call_obj.kwargs.get("creationflags"), 0x08000000)
+
+    def test_first_run_tts_watchdog_scales_above_audio_duration(self) -> None:
+        from onboarding_window import _compute_tts_watchdog_timeout, cancel_onboarding_tts_watchdog, run_first_run_sequence
+
+        # 126288 bytes (~21s Edge-TTS MP3) debe superar ampliamente 45s para no cortar el cierre vocal
+        long_audio = b"\x00" * 126288
+        b64_long = base64.b64encode(long_audio).decode("ascii")
+        timeout = _compute_tts_watchdog_timeout(b64_long)
+        self.assertGreaterEqual(timeout, 45.0)
+        self.assertGreaterEqual(_compute_tts_watchdog_timeout(None), 35.0)
+
+        captured_timeouts: list[float] = []
+
+        class _FakeTimer:
+            def __init__(self, interval, fn):
+                captured_timeouts.append(interval)
+                self.daemon = False
+            def start(self): pass
+            def cancel(self): pass
+
+        class _FakeDock:
+            def evaluate_js(self, _js): return None
+
+        loaded = threading.Event()
+        loaded.set()
+
+        with mock.patch("onboarding_manager.check_internet_fast", return_value=True), \
+             mock.patch("onboarding_window._synthesize_dock_payload_audio", return_value=b64_long), \
+             mock.patch("onboarding_window.threading.Timer", side_effect=_FakeTimer):
+            run_first_run_sequence(
+                repo_root=str(self.root),
+                synthesize_tts_fn=lambda _t: None,
+                backend_loop=None,
+                dock_loaded_event=loaded,
+                dock_window=_FakeDock(),
+                audio_engine=None,
+                tray_manager=None,
+                acquire_media_hold_fn=lambda _k: None,
+                release_media_hold_fn=lambda _k: None,
+                set_dock_hit_region_fn=lambda _v: None,
+                set_window_visible_fn=lambda _w, _v: None,
+                parse_markdown_fn=lambda s: s,
+                sanitize_orb_fn=lambda s: s,
+                on_speaking_started_fn=lambda _h: None,
+                on_fallback_standby_fn=lambda: None,
+                open_window_fn=lambda: None,
+            )
+        cancel_onboarding_tts_watchdog()
+        self.assertEqual(len(captured_timeouts), 1)
+        self.assertEqual(captured_timeouts[0], timeout)
 
 
 class TestQuotaFreeTierAndDaemonFallback(unittest.TestCase):

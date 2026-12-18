@@ -412,6 +412,15 @@ def cancel_onboarding_tts_watchdog() -> None:
         _tts_watchdog_timer = None
 
 
+def _compute_tts_watchdog_timeout(b64_audio: Optional[str]) -> float:
+    """Calcula un timeout holgado para el watchdog TTS según la duración estimada del MP3 (~48 kbps)."""
+    if not b64_audio:
+        return 35.0
+    approx_bytes = (len(b64_audio) * 3.0) / 4.0
+    estimated_seconds = approx_bytes / 3500.0
+    return max(35.0, round(estimated_seconds + 15.0, 1))
+
+
 def _synthesize_dock_payload_audio(
     payload: Dict[str, Any],
     synthesize_tts_fn: Callable[[str], Any],
@@ -549,7 +558,8 @@ def run_first_run_sequence(
             open_window_fn()
 
         cancel_onboarding_tts_watchdog()
-        _tts_watchdog_timer = threading.Timer(18.0, _watchdog)
+        watchdog_timeout = _compute_tts_watchdog_timeout(b64_audio)
+        _tts_watchdog_timer = threading.Timer(watchdog_timeout, _watchdog)
         _tts_watchdog_timer.daemon = True
         _tts_watchdog_timer.start()
     except Exception as exc:
