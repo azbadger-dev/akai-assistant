@@ -437,7 +437,7 @@ Presentar dos perfiles orientados al objetivo del usuario (sin etiquetarlos como
 
 ---
 
-## 15. `[ ]` Revisión Integral de UX, Orden del Flujo y Usabilidad del Menú de Primer Inicio (Onboarding Polish — Post-Spec 035)
+## 15. `[x]` Revisión Integral de UX, Orden del Flujo y Usabilidad del Menú de Primer Inicio (Onboarding Polish — Spec 037)
 
 > **Visión y Objetivo:** Manteniendo intacta toda la lógica funcional validada en la **Sección 13 (Spec 035)**, realizar una auditoría y reorganización visual centrada en usuarios no técnicos: simplificar el orden de pasos y jerarquía de controles, reducir fricción cognitiva durante la instalación/vinculación de `agy`, depurar textos y ayudas contextuales, y dejar una experiencia de bienvenida aún más intuitiva antes de empaquetar el instalador portable (**Sección 16**).
 

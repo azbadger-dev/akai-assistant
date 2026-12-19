@@ -11,9 +11,10 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from fail_gracefully import build_error_card, classify_agy_error, log_technical_error
 
@@ -94,13 +95,12 @@ def build_refreshed_env() -> Dict[str, str]:
     return env
 
 
-def install_agy_cli_windows(repo_root: Optional[str] = None) -> Dict[str, Any]:
-    """Ejecuta el instalador oficial de Google Antigravity CLI en Windows sin consola visible."""
-    if sys.platform != "win32":
-        return {"ok": False, "agy_path": None, "error": build_error_card("AGY_NOT_FOUND")}
-    existing = resolve_agy_bin_live()
-    if existing:
-        return {"ok": True, "agy_path": existing, "already_installed": True, "error": None}
+def _execute_agy_install_ps1(
+    logger_tag: str,
+    repo_root: Optional[str] = None,
+    require_zero_rc: bool = False,
+) -> Tuple[Optional[str], Optional[str], str]:
+    """Ejecuta `install.ps1` en Windows sin consola visible y retorna `(agy_path, error_code, output)`."""
     cmd = [
         "powershell.exe",
         "-NoProfile",
@@ -120,19 +120,99 @@ def install_agy_cli_windows(repo_root: Optional[str] = None) -> Dict[str, Any]:
             timeout=120.0,
             creationflags=CREATE_NO_WINDOW,
         )
-        agy_path = resolve_agy_bin_live()
-        if agy_path:
-            return {"ok": True, "agy_path": agy_path, "already_installed": False, "error": None}
         combined = "\n".join(p for p in (proc.stdout, proc.stderr) if p).strip()
-        code = "NETWORK_OFFLINE" if "network" in combined.lower() or "resolve" in combined.lower() else "AGY_NOT_FOUND"
-        log_technical_error("AgyInstaller", code, combined or f"rc={proc.returncode}", repo_root=repo_root)
-        return {"ok": False, "agy_path": None, "error": build_error_card(code, combined)}
+        agy_path = resolve_agy_bin_live()
+        if agy_path and (not require_zero_rc or proc.returncode == 0):
+            return agy_path, None, combined
+        low = combined.lower()
+        code = (
+            "NETWORK_OFFLINE"
+            if any(tok in low for tok in ("network", "resolve", "connect", "timed out", "timeout"))
+            else "AGY_NOT_FOUND"
+        )
+        log_technical_error(logger_tag, code, combined or f"rc={proc.returncode}", repo_root=repo_root)
+        return None, code, combined
     except subprocess.TimeoutExpired:
-        log_technical_error("AgyInstaller", "NETWORK_OFFLINE", "install.ps1 timeout 120s", repo_root=repo_root)
-        return {"ok": False, "agy_path": None, "error": build_error_card("NETWORK_OFFLINE")}
+        log_technical_error(logger_tag, "NETWORK_OFFLINE", "install.ps1 timeout 120s", repo_root=repo_root)
+        return None, "NETWORK_OFFLINE", ""
     except Exception as exc:
-        log_technical_error("AgyInstaller", "AGY_NOT_FOUND", str(exc), repo_root=repo_root)
+        log_technical_error(logger_tag, "AGY_NOT_FOUND", str(exc), repo_root=repo_root)
+        return None, "AGY_NOT_FOUND", str(exc)
+
+
+def install_agy_cli_windows(repo_root: Optional[str] = None) -> Dict[str, Any]:
+    """Ejecuta el instalador oficial de Google Antigravity CLI en Windows sin consola visible."""
+    if sys.platform != "win32":
         return {"ok": False, "agy_path": None, "error": build_error_card("AGY_NOT_FOUND")}
+    existing = resolve_agy_bin_live()
+    if existing:
+        return {"ok": True, "agy_path": existing, "already_installed": True, "error": None}
+    agy_path, code, combined = _execute_agy_install_ps1("AgyInstaller", repo_root=repo_root)
+    if agy_path:
+        return {"ok": True, "agy_path": agy_path, "already_installed": False, "error": None}
+    return {"ok": False, "agy_path": None, "error": build_error_card(code or "AGY_NOT_FOUND", combined)}
+
+
+def reinstall_agy_cli_windows(repo_root: Optional[str] = None) -> Dict[str, Any]:
+    """Reinstala Antigravity CLI con respaldo temporal del binario previo y rollback automático."""
+    if sys.platform != "win32":
+        return {
+            "ok": False,
+            "agy_path": None,
+            "reinstalled": False,
+            "restored_previous": False,
+            "error": build_error_card("AGY_NOT_FOUND"),
+        }
+    existing = resolve_agy_bin_live()
+    if not existing or not os.path.isfile(existing):
+        log_technical_error("AgyReinstaller", "AGY_NOT_FOUND", "No previous agy binary found", repo_root=repo_root)
+        return {
+            "ok": False,
+            "agy_path": None,
+            "reinstalled": False,
+            "restored_previous": False,
+            "error": build_error_card("AGY_NOT_FOUND"),
+        }
+
+    with tempfile.TemporaryDirectory(prefix="akai_agy_backup_") as tmp_dir:
+        backup_file = os.path.join(tmp_dir, os.path.basename(existing))
+        shutil.copy2(existing, backup_file)
+        try:
+            os.remove(existing)
+        except OSError:
+            pass
+
+        agy_path, code, combined = _execute_agy_install_ps1(
+            "AgyReinstaller",
+            repo_root=repo_root,
+            require_zero_rc=True,
+        )
+        if agy_path:
+            return {
+                "ok": True,
+                "agy_path": agy_path,
+                "reinstalled": True,
+                "restored_previous": False,
+                "error": None,
+            }
+
+        restored_previous = False
+        try:
+            parent_dir = os.path.dirname(existing)
+            if parent_dir:
+                os.makedirs(parent_dir, exist_ok=True)
+            shutil.copy2(backup_file, existing)
+            restored_previous = os.path.isfile(existing)
+        except OSError as restore_exc:
+            log_technical_error("AgyReinstaller", "AGY_NOT_FOUND", f"rollback failed: {restore_exc}", repo_root=repo_root)
+
+        return {
+            "ok": False,
+            "agy_path": existing if restored_previous else None,
+            "reinstalled": False,
+            "restored_previous": restored_previous,
+            "error": build_error_card(code or "AGY_NOT_FOUND", combined),
+        }
 
 
 class AgyInteractiveLoginSession:

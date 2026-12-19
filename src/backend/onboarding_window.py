@@ -24,11 +24,12 @@ from agy_auth_session import (
     install_agy_cli_windows,
     is_allowed_dynamic_url,
     poll_login_status,
+    reinstall_agy_cli_windows,
     retry_login_verification,
     start_interactive_login,
     submit_login_code,
 )
-from bootstrap import resolve_repo_root
+from bootstrap import load_config, resolve_repo_root
 from fail_gracefully import log_technical_error, mask_secret_value
 from presets_manager import get_active_preset
 from ui_scaling import (
@@ -347,10 +348,16 @@ class OnboardingApi:
             if str(app_item.get("label") or "").strip().lower() in custom_names_lower:
                 app_item["selected"] = True
 
+        cfg = load_config(self.repo_root)
+        onboarding_completed = bool(cfg.get("onboarding_completed", False)) if isinstance(cfg, dict) else False
+        has_saved_config = bool(onboarding_completed or bool(user_name) or bool(registered_apps))
+
         return {
             "ok": True,
             "audit": audit,
             "preset": preset,
+            "onboarding_completed": onboarding_completed,
+            "has_saved_config": has_saved_config,
             "groq_configured": bool(groq_val),
             "groq_masked": mask_secret_value(groq_val),
             "profile": {
@@ -367,6 +374,9 @@ class OnboardingApi:
 
     def install_agy_cli(self) -> Dict[str, Any]:
         return install_agy_cli_windows(repo_root=self.repo_root)
+
+    def reinstall_agy_cli(self) -> Dict[str, Any]:
+        return reinstall_agy_cli_windows(repo_root=self.repo_root)
 
     def start_agy_login_interactive(self, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         no_browser = bool((params or {}).get("no_browser", False)) if isinstance(params, dict) else False
