@@ -382,6 +382,13 @@
     }, 2400);
   }
 
+  function setInstallStatusLoading(statusBox, loading) {
+    if (!statusBox) return;
+    statusBox.classList.toggle('is-loading', loading);
+    if (loading) statusBox.setAttribute('aria-busy', 'true');
+    else statusBox.removeAttribute('aria-busy');
+  }
+
   async function runAgyCliAction(apiName, busyMsg, okMsg, onRetry) {
     if (!hasApi(apiName) || state.busy) return;
     state.busy = true;
@@ -389,6 +396,7 @@
     if (statusBox) {
       statusBox.hidden = false;
       statusBox.textContent = busyMsg;
+      setInstallStatusLoading(statusBox, true);
     }
     clearErrorCard('audit-error-slot');
     clearErrorCard('agy-cli-error-slot');
@@ -398,13 +406,16 @@
       if (res && res.ok) {
         if (statusBox) statusBox.textContent = okMsg;
         await runAudit();
+        setInstallStatusLoading(statusBox, false);
         scheduleHideStatus(statusBox);
       } else {
+        setInstallStatusLoading(statusBox, false);
         if (statusBox) statusBox.hidden = true;
         renderErrorCard('agy-cli-error-slot', res && res.error, { onRetry: onRetry });
         if (res && res.restored_previous) await runAudit();
       }
     } finally {
+      setInstallStatusLoading(statusBox, false);
       state.busy = false;
       syncAgyControls();
     }

@@ -43,4 +43,11 @@ src/akai_brain/mcp_config.json
 # Perfil personal del desarrollador y mapa de historial archivado (solo locales)
 USER.md
 .git-archive-log.md
+
+# Spec 038: Instalador Portable / Setup Wizard (artefactos pesados de build)
+installer/dist/
+installer/cache/
+installer/build/
+*.exe
+
 
