@@ -82,92 +82,122 @@ class AkaiVisualizer {
     this.smoothedMid = 0;
     this.noiseTime = 0;
 
+    this._vq = window.AkaiVisualizerQuality || null;
+    this.qualityMode = this._vq ? this._vq.getConfiguredMode() : 'auto';
+    this.effectiveQuality = 'high';
+    this.qualityReason = 'gpu_unknown';
+    this._sessionDegradedReason = null;
+    this._detectedGpu = { profile: 'high', reason: 'gpu_unknown' };
+    this._hadDeformation = false;
+    this._colorsDirty = true;
+    this._lastCrownActive = false;
+    this._lastFrameTime = 0;
+    this._stats = { framesRendered: 0, positionUploads: 0, colorUploads: 0, composerRenders: 0, directRenders: 0 };
+    this._fpsMonitor = this._vq ? this._vq.createFpsMonitor({ onDegrade: (r) => this._handleAutoDegrade(r) }) : null;
+    this.composer = null;
+    this.renderPass = null;
+    this.bloomPass = null;
+    this.activeParticleCount = 1200;
+    this.qualityProfile = this._vq ? this._vq.getProfile('high') : { useBloom: true, bloomScale: 1.0, normalDetail: 16, miniDetail: 6, maxDpr: 2, showParticles: true, particleCount: 1200, idleFpsCap: 0, speakingFpsCap: 0, pointsSizeNormal: 0.08, pointsSizeMini: 0.095 };
+
     this.initScene();
     this.initGeometry();
     this.initNoise();
     this.initParticles();
     this.initAudio();
+    this._syncContainerVisualState();
+    if (this._vq) this._vq.syncDomState(this.getQualityDiagnostics());
 
     console.log('[AkaiVisualizer] Inicializado en modo 3D WebGL.');
   }
 
   initScene() {
     this.scene = new THREE.Scene();
-    // Canal alfa transparente sin fondo sólido
     this.scene.background = null;
-
     this.camera = new THREE.PerspectiveCamera(45, this.width / this.height, 0.1, 1000);
     this.camera.position.set(0, 0, 13.5);
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.renderer = new THREE.WebGLRenderer({
-      alpha: true,
-      antialias: true,
-      powerPreference: 'high-performance'
-    });
-    // IMPORTANTE: setPixelRatio DEBE llamarse antes de setSize para que el drawingBuffer coincida en monitores HiDPI (175%)
-    this.renderer.setPixelRatio(dpr);
-    this.renderer.setSize(this.width, this.height);
+    this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
-    this.renderer.setClearColor(0x000000, 0); // Fondo totalmente transparente
-    if (this.renderer.domElement) {
-      this.renderer.domElement.style.background = 'transparent';
-    }
-
+    this.renderer.setClearColor(0x000000, 0);
+    if (this.renderer.domElement) this.renderer.domElement.style.background = 'transparent';
     this.container.innerHTML = '';
     this.container.appendChild(this.renderer.domElement);
 
-    // Post-procesado con UnrealBloomPass
-    this.composer = new EffectComposer(this.renderer);
+    const d = this._vq ? this._vq.detectGpuProfile(this.renderer.getContext()) : { profile: 'high', reason: 'gpu_unknown' };
+    this._detectedGpu = d;
+    if (this._vq) {
+      const r = this._vq.resolveEffectiveProfile(this.qualityMode, d, this._sessionDegradedReason);
+      this.qualityMode = r.mode; this.effectiveQuality = r.effectiveQuality; this.qualityReason = r.reason; this.qualityProfile = r.profile;
+    }
+
+    const dpr = Math.min(window.devicePixelRatio || 1, this.qualityProfile.maxDpr);
+    // setPixelRatio DEBE llamarse antes de setSize en monitores HiDPI
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(this.width, this.height);
+    if (this.qualityProfile.useBloom) this._ensureBloomComposer(dpr);
+  }
+
+  _ensureBloomComposer(dpr) {
+    if (this.composer) return true;
+    try {
+      const ratio = dpr || Math.min(window.devicePixelRatio || 1, this.qualityProfile.maxDpr);
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.setPixelRatio(ratio);
+      this.composer.setSize(this.width, this.height);
+      this.renderPass = new RenderPass(this.scene, this.camera, null, new THREE.Color(0, 0, 0), 0);
+      this.renderPass.clearAlpha = 0;
+      this.composer.addPass(this.renderPass);
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(this.width, this.height), this.targetBloom, 0.4, 0.08);
+      if (this.bloomPass.basic) this.bloomPass.basic.transparent = true;
+      if (this.bloomPass.blendMaterial) {
+        this.bloomPass.blendMaterial.blending = THREE.CustomBlending;
+        this.bloomPass.blendMaterial.blendSrc = THREE.OneFactor;
+        this.bloomPass.blendMaterial.blendDst = THREE.OneFactor;
+        this.bloomPass.blendMaterial.blendSrcAlpha = THREE.OneFactor;
+        this.bloomPass.blendMaterial.blendDstAlpha = THREE.OneFactor;
+        this.bloomPass.blendMaterial.fragmentShader = `
+          uniform float opacity;
+          uniform sampler2D tDiffuse;
+          varying vec2 vUv;
+          void main() {
+              vec4 texel = texture2D( tDiffuse, vUv );
+              float bloomAlpha = clamp(max(texel.r, max(texel.g, texel.b)), 0.0, 1.0);
+              gl_FragColor = vec4( texel.rgb, bloomAlpha );
+          }
+        `;
+        this.bloomPass.blendMaterial.transparent = true;
+        this.bloomPass.blendMaterial.needsUpdate = true;
+      }
+      this.composer.addPass(this.bloomPass);
+      this._applyComposerSize(ratio);
+      return true;
+    } catch (err) {
+      console.warn('[AkaiVisualizer] Fallback a render directo sin Bloom:', err);
+      this.composer = null;
+      this.renderPass = null;
+      this.bloomPass = null;
+      return false;
+    }
+  }
+
+  _applyComposerSize(dpr) {
+    if (!this.composer) return;
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(this.width, this.height);
-
-    this.renderPass = new RenderPass(this.scene, this.camera, null, new THREE.Color(0, 0, 0), 0);
-    this.renderPass.clearAlpha = 0;
-    this.composer.addPass(this.renderPass);
-
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(this.width, this.height),
-      0.55, // Intensidad inicial (calibrada para evitar burnout)
-      0.4,  // Radio
-      0.08  // Umbral
-    );
-    // Habilitar transparencia en el material básico de pantalla para que el fondo del canvas
-    // sea 100% translúcido y deje visible la superficie mate (flat-matte) de la interfaz de Akai
-    if (this.bloomPass.basic) {
-      this.bloomPass.basic.transparent = true;
+    if (this.bloomPass) {
+      const bs = this.qualityProfile.bloomScale || 1.0;
+      this.bloomPass.setSize(
+        Math.max(16, Math.round(this.width * dpr * bs)),
+        Math.max(16, Math.round(this.height * dpr * bs))
+      );
     }
-
-    // T1: Parche de Transparencia Real para UnrealBloomPass
-    // Reemplaza el shader de blendMaterial y utiliza CustomBlending (OneFactor) para sumar
-    // el resplandor con alfa proporcional a su luminancia sin forzar alpha = 1.0 en píxeles vacíos
-    if (this.bloomPass.blendMaterial) {
-      this.bloomPass.blendMaterial.blending = THREE.CustomBlending;
-      this.bloomPass.blendMaterial.blendSrc = THREE.OneFactor;
-      this.bloomPass.blendMaterial.blendDst = THREE.OneFactor;
-      this.bloomPass.blendMaterial.blendSrcAlpha = THREE.OneFactor;
-      this.bloomPass.blendMaterial.blendDstAlpha = THREE.OneFactor;
-      this.bloomPass.blendMaterial.fragmentShader = `
-        uniform float opacity;
-        uniform sampler2D tDiffuse;
-        varying vec2 vUv;
-        void main() {
-            vec4 texel = texture2D( tDiffuse, vUv );
-            float bloomAlpha = clamp(max(texel.r, max(texel.g, texel.b)), 0.0, 1.0);
-            gl_FragColor = vec4( texel.rgb, bloomAlpha );
-        }
-      `;
-      this.bloomPass.blendMaterial.transparent = true;
-      this.bloomPass.blendMaterial.needsUpdate = true;
-    }
-
-    this.composer.addPass(this.bloomPass);
   }
 
   initGeometry() {
     this.baseRadius = 4;
-    this.baseDetail = 16;
+    this.baseDetail = this.isMini ? this.qualityProfile.miniDetail : this.qualityProfile.normalDetail;
     this.geometry = new THREE.IcosahedronGeometry(this.baseRadius, this.baseDetail);
 
     this.originalPositions = this.geometry.attributes.position.array.slice();
@@ -178,37 +208,13 @@ class AkaiVisualizer {
 
     this.visualizerGroup = new THREE.Group();
 
-    // Capa 1: Núcleo oscuro (Core) en obsidiana neutra mate (Spec 029)
-    this.coreMaterial = new THREE.MeshBasicMaterial({
-      color: 0x0c0c0e,
-      transparent: true,
-      opacity: 0.88,
-      depthWrite: true,
-      polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1
-    });
+    this.coreMaterial = new THREE.MeshBasicMaterial({ color: 0x0c0c0e, transparent: true, opacity: 0.88, depthWrite: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     this.coreMesh = new THREE.Mesh(this.geometry, this.coreMaterial);
-    this.coreMesh.visible = true;
     this.visualizerGroup.add(this.coreMesh);
-
-    // Capa 2: Wireframe Neón
-    this.wireframeMaterial = new THREE.MeshBasicMaterial({
-      wireframe: true,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.95
-    });
+    this.wireframeMaterial = new THREE.MeshBasicMaterial({ wireframe: true, vertexColors: true, transparent: true, opacity: 0.95 });
     this.wireframeMesh = new THREE.Mesh(this.geometry, this.wireframeMaterial);
     this.visualizerGroup.add(this.wireframeMesh);
-
-    // Capa 3: Puntos de vértices
-    this.pointsMaterial = new THREE.PointsMaterial({
-      size: 0.08,
-      vertexColors: true,
-      transparent: true,
-      blending: THREE.AdditiveBlending
-    });
+    this.pointsMaterial = new THREE.PointsMaterial({ size: this.isMini ? this.qualityProfile.pointsSizeMini : this.qualityProfile.pointsSizeNormal, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending });
     this.pointsMesh = new THREE.Points(this.geometry, this.pointsMaterial);
     this.visualizerGroup.add(this.pointsMesh);
 
@@ -247,15 +253,12 @@ class AkaiVisualizer {
     this.particleGeometry.setAttribute('position', new THREE.BufferAttribute(this.particlePositions, 3));
     this.particleGeometry.setAttribute('color', new THREE.BufferAttribute(this.particleColors, 3));
 
-    this.particleMaterial = new THREE.PointsMaterial({
-      size: 0.045,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.85,
-      blending: THREE.AdditiveBlending
-    });
+    this.particleMaterial = new THREE.PointsMaterial({ size: 0.045, vertexColors: true, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending });
 
     this.ambientParticles = new THREE.Points(this.particleGeometry, this.particleMaterial);
+    this.activeParticleCount = Math.min(this.particleCount, this.qualityProfile.particleCount || this.particleCount);
+    this.particleGeometry.setDrawRange(0, this.activeParticleCount);
+    this.ambientParticles.visible = !this.isMini && !!this.qualityProfile.showParticles;
     this.scene.add(this.ambientParticles);
 
     this.updateParticleColors();
@@ -359,6 +362,7 @@ class AkaiVisualizer {
 
   setState(newState, options = {}) {
     this.state = newState;
+    this._syncContainerVisualState();
 
     if (newState === 'STANDBY') {
       this.stopAnimation();
@@ -397,7 +401,8 @@ class AkaiVisualizer {
 
   updateParticleColors() {
     const colors = this.particleGeometry.attributes.color.array;
-    for (let i = 0; i < this.particleCount; i++) {
+    const count = this.activeParticleCount || this.particleCount;
+    for (let i = 0; i < count; i++) {
       const i3 = i * 3;
       const normY = this.particleNormalizedY[i];
       this.tempColor.lerpColors(this.currentColorBottom, this.currentColorTop, normY);
@@ -412,9 +417,20 @@ class AkaiVisualizer {
   startAnimation() {
     if (this.isRunning) return;
     this.isRunning = true;
+    this._lastFrameTime = 0;
     this.clock.start();
-    const loop = () => {
+    const loop = (now) => {
       if (!this.isRunning) return;
+      const cap = this.state === 'SPEAKING' ? this.qualityProfile.speakingFpsCap : this.qualityProfile.idleFpsCap;
+      if (cap > 0 && this._lastFrameTime > 0 && (now - this._lastFrameTime) < (1000 / cap - 1)) {
+        this.rafId = requestAnimationFrame(loop);
+        return;
+      }
+      const rawDtMs = this._lastFrameTime > 0 ? (now - this._lastFrameTime) : 0;
+      this._lastFrameTime = now;
+      if (this._fpsMonitor && this.qualityMode === 'auto' && this.effectiveQuality === 'high' && !document.hidden && rawDtMs > 0) {
+        this._fpsMonitor.recordFrame(rawDtMs);
+      }
       this.renderFrame();
       this.rafId = requestAnimationFrame(loop);
     };
@@ -427,7 +443,6 @@ class AkaiVisualizer {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
-    // Dejar la geometría esférica limpia al pausar
     this.resetSpherePositions();
     this.renderer.clear();
   }
@@ -438,113 +453,115 @@ class AkaiVisualizer {
       positions[i] = this.originalPositions[i];
     }
     this.geometry.attributes.position.needsUpdate = true;
+    this._hadDeformation = false;
   }
 
   renderFrame() {
     const delta = Math.min(this.clock.getDelta(), 0.1);
+    const pTopR = this.currentColorTop.r, pTopG = this.currentColorTop.g, pTopB = this.currentColorTop.b;
+    const pBotR = this.currentColorBottom.r, pBotG = this.currentColorBottom.g, pBotB = this.currentColorBottom.b;
 
-    // Suavizado lerp para transición cromática
     this.currentColorTop.lerp(this.targetColorTop, 0.08);
     this.currentColorBottom.lerp(this.targetColorBottom, 0.08);
     this.currentRotSpeed = THREE.MathUtils.lerp(this.currentRotSpeed, this.targetRotSpeed, 0.08);
 
-    // Audio frequencies
-    const freqs = this.getAudioFrequencies();
-    const lerpFactor = 0.14;
-    this.smoothedBass = THREE.MathUtils.lerp(this.smoothedBass, freqs.bass, lerpFactor);
-    this.smoothedMid = THREE.MathUtils.lerp(this.smoothedMid, freqs.mid, lerpFactor);
+    const colorDelta = Math.abs(this.currentColorTop.r - pTopR) + Math.abs(this.currentColorTop.g - pTopG) + Math.abs(this.currentColorTop.b - pTopB)
+      + Math.abs(this.currentColorBottom.r - pBotR) + Math.abs(this.currentColorBottom.g - pBotG) + Math.abs(this.currentColorBottom.b - pBotB);
+    let colorMoved = colorDelta >= 0.0008;
+    if (!colorMoved && colorDelta > 0) {
+      this.currentColorTop.copy(this.targetColorTop);
+      this.currentColorBottom.copy(this.targetColorBottom);
+      colorMoved = true;
+    }
 
+    const freqs = this.getAudioFrequencies();
+    this.smoothedBass = THREE.MathUtils.lerp(this.smoothedBass, freqs.bass, 0.14);
+    this.smoothedMid = THREE.MathUtils.lerp(this.smoothedMid, freqs.mid, 0.14);
     if (this.smoothedBass < 0.001) this.smoothedBass = 0;
     if (this.smoothedMid < 0.001) this.smoothedMid = 0;
-
     this.noiseTime += (0.2 + this.smoothedMid * 1.5) * delta;
 
-    // Modulación lumínica y cromática calibrada según estado (RF-5, RF-6, RF-7, Spec 014)
     if (this.state === 'THINKING') {
       this.bloomPulseTimer += delta * 4;
       const basePulse = this.isDeepFocus ? 0.92 : 0.75;
       const ampPulse = this.isDeepFocus ? 0.12 : 0.20;
-      const pulse = basePulse + Math.sin(this.bloomPulseTimer) * ampPulse;
-      this.bloomPass.strength = pulse;
+      if (this.bloomPass) this.bloomPass.strength = basePulse + Math.sin(this.bloomPulseTimer) * ampPulse;
     } else if (this.state === 'SPEAKING') {
       const speechIntensity = THREE.MathUtils.clamp(this.smoothedBass * 1.6 + this.smoothedMid * 0.6, 0, 1);
       if (this.isDeepFocus) {
-        // En Deep Focus, preservar carmesí intenso equilibrado con brillo en sRGB
-        const redR = 1.0;
-        const redG = (71 + speechIntensity * 28) / 255;
-        const redB = (77 + speechIntensity * 24) / 255;
-        this.targetColorTop.setRGB(redR, redG, redB, THREE.SRGBColorSpace);
+        this.targetColorTop.setRGB(1.0, (71 + speechIntensity * 28) / 255, (77 + speechIntensity * 24) / 255, THREE.SRGBColorSpace);
         this.targetColorBottom.setHex(0xb30a10);
-        this.bloomPass.strength = 0.88 + this.smoothedBass * 0.35;
+        if (this.bloomPass) this.bloomPass.strength = 0.88 + this.smoothedBass * 0.35;
       } else {
-        const redR = 1.0;
-        const redG = (92 + speechIntensity * 30) / 255;
-        const redB = (96 + speechIntensity * 26) / 255;
-        this.targetColorTop.setRGB(redR, redG, redB, THREE.SRGBColorSpace);
+        this.targetColorTop.setRGB(1.0, (92 + speechIntensity * 30) / 255, (96 + speechIntensity * 26) / 255, THREE.SRGBColorSpace);
         this.targetColorBottom.setHex(0xcc1016);
-        this.bloomPass.strength = 0.70 + this.smoothedBass * 0.40;
+        if (this.bloomPass) this.bloomPass.strength = 0.70 + this.smoothedBass * 0.40;
       }
-    } else {
+    } else if (this.bloomPass) {
       this.bloomPass.strength = THREE.MathUtils.lerp(this.bloomPass.strength, this.targetBloom, 0.08);
     }
 
-    // Reactividad sólo en estado SPEAKING
-    const maxDeformation = 0.38;
-    const noiseAmplitude = (this.state === 'SPEAKING') ? (this.smoothedBass * maxDeformation) : 0;
+    const noiseAmplitude = (this.state === 'SPEAKING') ? (this.smoothedBass * 0.38) : 0;
     const audioActivity = (this.state === 'SPEAKING') ? THREE.MathUtils.clamp(this.smoothedBass * 2.2, 0, 1) : 0;
+    const crownActive = (this.state !== 'WAITING' && this.state !== 'STANDBY');
+    const needDeform = (noiseAmplitude > 0) || this._hadDeformation;
+    const needColor = this._colorsDirty || colorMoved || (audioActivity > 0) || (crownActive !== this._lastCrownActive) || this._hadDeformation;
 
-    const positions = this.geometry.attributes.position.array;
-    const colors = this.geometry.attributes.color.array;
-
-    for (let i = 0; i < this.vertexCount; i++) {
-      const i3 = i * 3;
-      const ox = this.originalPositions[i3];
-      const oy = this.originalPositions[i3 + 1];
-      const oz = this.originalPositions[i3 + 2];
-
-      const ux = ox * 0.25;
-      const uy = oy * 0.25;
-      const uz = oz * 0.25;
-
-      let n = 0;
-      if (noiseAmplitude > 0 || audioActivity > 0) {
-        n = this.noise3D(ux * 1.15, uy * 1.15, uz * 1.15 + this.noiseTime);
+    if (needDeform || needColor) {
+      const positions = this.geometry.attributes.position.array;
+      const colors = this.geometry.attributes.color.array;
+      for (let i = 0; i < this.vertexCount; i++) {
+        const i3 = i * 3;
+        const ox = this.originalPositions[i3], oy = this.originalPositions[i3 + 1], oz = this.originalPositions[i3 + 2];
+        const ux = ox * 0.25, uy = oy * 0.25, uz = oz * 0.25;
+        let n = 0;
+        if (noiseAmplitude > 0) n = this.noise3D(ux * 1.15, uy * 1.15, uz * 1.15 + this.noiseTime);
+        if (needDeform) {
+          const scale = 1.0 + n * noiseAmplitude;
+          positions[i3] = ox * scale;
+          positions[i3 + 1] = oy * scale;
+          positions[i3 + 2] = oz * scale;
+        }
+        if (needColor) {
+          const valorY = THREE.MathUtils.clamp((uy + 1.0) * 0.5, 0, 1);
+          this.tempColor.lerpColors(this.currentColorBottom, this.currentColorTop, valorY);
+          const dynamicBloom = THREE.MathUtils.lerp(0.85, 1.25, (n + 1.0) * 0.5) + this.smoothedBass * 0.15;
+          const crownLift = crownActive ? Math.pow(valorY, 3.0) * 0.16 : 0;
+          const brightness = THREE.MathUtils.lerp(1.0, dynamicBloom, audioActivity) + crownLift;
+          colors[i3] = this.tempColor.r * brightness;
+          colors[i3 + 1] = this.tempColor.g * brightness;
+          colors[i3 + 2] = this.tempColor.b * brightness;
+        }
       }
+      if (needDeform) {
+        this.geometry.attributes.position.needsUpdate = true;
+        this._stats.positionUploads += 1;
+      }
+      if (needColor) {
+        this.geometry.attributes.color.needsUpdate = true;
+        this._stats.colorUploads += 1;
+        if (this.ambientParticles && this.ambientParticles.visible) this.updateParticleColors();
+      }
+    }
+    this._hadDeformation = noiseAmplitude > 0;
+    this._colorsDirty = false;
+    this._lastCrownActive = crownActive;
 
-      // Escala: si noiseAmplitude === 0 -> escala = 1.0 (esfera 100% redonda)
-      const scale = 1.0 + n * noiseAmplitude;
-      positions[i3] = ox * scale;
-      positions[i3 + 1] = oy * scale;
-      positions[i3 + 2] = oz * scale;
-
-      // Color vertical interpolado
-      const valorY = THREE.MathUtils.clamp((uy + 1.0) * 0.5, 0, 1);
-      this.tempColor.lerpColors(this.currentColorBottom, this.currentColorTop, valorY);
-
-      const crestFactor = (n + 1.0) * 0.5;
-      const dynamicBloom = THREE.MathUtils.lerp(0.85, 1.25, crestFactor) + this.smoothedBass * 0.15;
-      const crownLift = (this.state !== 'WAITING' && this.state !== 'STANDBY')
-        ? Math.pow(valorY, 3.0) * 0.16
-        : 0;
-      const brightness = THREE.MathUtils.lerp(1.0, dynamicBloom, audioActivity) + crownLift;
-
-      colors[i3] = this.tempColor.r * brightness;
-      colors[i3 + 1] = this.tempColor.g * brightness;
-      colors[i3 + 2] = this.tempColor.b * brightness;
+    const rotScale = Math.min(delta * 60, 3.0);
+    this.visualizerGroup.rotation.y += this.currentRotSpeed * rotScale;
+    if (this.ambientParticles && this.ambientParticles.visible) {
+      this.ambientParticles.rotation.y -= 0.0012 * rotScale;
+      this.ambientParticles.rotation.x += 0.0006 * rotScale;
     }
 
-    this.geometry.attributes.position.needsUpdate = true;
-    this.geometry.attributes.color.needsUpdate = true;
-
-    // Actualizar partículas con el color actual
-    this.updateParticleColors();
-
-    // Rotaciones
-    this.visualizerGroup.rotation.y += this.currentRotSpeed;
-    this.ambientParticles.rotation.y -= 0.0012;
-    this.ambientParticles.rotation.x += 0.0006;
-
-    this.composer.render();
+    if (this.qualityProfile.useBloom && this.composer) {
+      this.composer.render();
+      this._stats.composerRenders += 1;
+    } else {
+      this.renderer.render(this.scene, this.camera);
+      this._stats.directRenders += 1;
+    }
+    this._stats.framesRendered += 1;
   }
 
   _b64ToObjectUrl(b64Audio) {
@@ -1038,50 +1055,100 @@ class AkaiVisualizer {
     this.setState('WAITING');
   }
 
-  setMiniMode(isMini) {
-    this.isMini = !!isMini;
-    const w = this.isMini ? 88 : 210;
-    const h = this.isMini ? 88 : 210;
-    this.width = w;
-    this.height = h;
-
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.renderer.setPixelRatio(dpr);
-    this.renderer.setSize(w, h);
-    this.composer.setPixelRatio(dpr);
-    this.composer.setSize(w, h);
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
-
-    const oldGeo = this.geometry;
-    if (this.isMini) {
-      // Modo Mini (88x88 px): detail 6 (980 caras; proporción 7/17 = 0.412 equivalente a 88/210 = 0.419)
-      this.geometry = new THREE.IcosahedronGeometry(this.baseRadius, 6);
-      this.pointsMaterial.size = 0.095;
-      if (this.ambientParticles) {
-        this.ambientParticles.visible = false;
-      }
-    } else {
-      // Modo Normal (210x210 px): Icosahedron con detail 16 (5780 caras)
-      this.geometry = new THREE.IcosahedronGeometry(this.baseRadius, 16);
-      this.pointsMaterial.size = 0.08;
-      if (this.ambientParticles) {
-        this.ambientParticles.visible = true;
-      }
+  _syncContainerVisualState() {
+    if (this._vq) {
+      this._vq.setContainerState(this.state, this.isDeepFocus, this.effectiveQuality);
+    } else if (this.container) {
+      this.container.setAttribute('data-viz-state', this.state);
+      this.container.classList.toggle('is-deep-focus', !!this.isDeepFocus);
+      this.container.classList.toggle('viz-quality-low', this.effectiveQuality === 'low');
     }
+    if (this.container) {
+      this.container.classList.toggle('viz-no-bloom', !(this.qualityProfile.useBloom && this.composer));
+    }
+  }
 
+  _rebuildGeometry() {
+    const oldGeo = this.geometry;
+    const detail = this.isMini ? this.qualityProfile.miniDetail : this.qualityProfile.normalDetail;
+    this.baseDetail = detail;
+    this.geometry = new THREE.IcosahedronGeometry(this.baseRadius, detail);
+    this.pointsMaterial.size = this.isMini ? this.qualityProfile.pointsSizeMini : this.qualityProfile.pointsSizeNormal;
+    if (this.ambientParticles) {
+      this.activeParticleCount = Math.min(this.particleCount, this.qualityProfile.particleCount || this.particleCount);
+      if (this.particleGeometry) this.particleGeometry.setDrawRange(0, this.activeParticleCount);
+      this.ambientParticles.visible = !this.isMini && !!this.qualityProfile.showParticles;
+    }
     this.originalPositions = this.geometry.attributes.position.array.slice();
     this.vertexCount = this.geometry.attributes.position.count;
     this.colorAttributeArray = new Float32Array(this.vertexCount * 3);
     this.geometry.setAttribute('color', new THREE.BufferAttribute(this.colorAttributeArray, 3));
-
     this.coreMesh.geometry = this.geometry;
     this.wireframeMesh.geometry = this.geometry;
     this.pointsMesh.geometry = this.geometry;
+    this._colorsDirty = true;
+    this._hadDeformation = false;
+    if (oldGeo) oldGeo.dispose();
+  }
 
-    if (oldGeo) {
-      oldGeo.dispose();
+  _handleAutoDegrade(reason) {
+    if (this.qualityMode !== 'auto' || this.effectiveQuality !== 'high') return;
+    this._sessionDegradedReason = reason || 'fps_degraded';
+    this.setQualityMode('auto', { persist: false });
+  }
+
+  setQualityMode(mode, opts = {}) {
+    if (this._vq) {
+      if (opts.resetDegraded && this._fpsMonitor) { this._sessionDegradedReason = null; this._fpsMonitor.reset(); }
+      const r = this._vq.resolveEffectiveProfile(mode, this._detectedGpu, this._sessionDegradedReason);
+      this.qualityMode = r.mode; this.effectiveQuality = r.effectiveQuality; this.qualityReason = r.reason; this.qualityProfile = r.profile;
     }
+    const dpr = Math.min(window.devicePixelRatio || 1, this.qualityProfile.maxDpr);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(this.width, this.height);
+    if (this.qualityProfile.useBloom && this._ensureBloomComposer(dpr)) {
+      this._applyComposerSize(dpr);
+    }
+    this._rebuildGeometry();
+    this._lastFrameTime = 0;
+    this._syncContainerVisualState();
+    const diag = this.getQualityDiagnostics();
+    if (this._vq) this._vq.syncDomState(diag);
+    return diag;
+  }
+
+  getQualityDiagnostics() {
+    return {
+      mode: this.qualityMode,
+      effectiveQuality: this.effectiveQuality,
+      reason: this.qualityReason,
+      vertexCount: this.vertexCount || 0,
+      usesComposer: Boolean(this.qualityProfile.useBloom && this.composer),
+      bloomScale: this.qualityProfile.bloomScale || 1.0,
+      particlesVisible: Boolean(this.ambientParticles && this.ambientParticles.visible),
+      activeParticleCount: (this.ambientParticles && this.ambientParticles.visible) ? (this.activeParticleCount || 0) : 0,
+      idleFpsCap: this.qualityProfile.idleFpsCap || 0,
+      speakingFpsCap: this.qualityProfile.speakingFpsCap || 0,
+      dpr: this.renderer ? this.renderer.getPixelRatio() : 1,
+      isMini: Boolean(this.isMini),
+      state: this.state,
+      stats: { ...this._stats }
+    };
+  }
+
+  setMiniMode(isMini) {
+    this.isMini = !!isMini;
+    const size = this.isMini ? 88 : 210;
+    this.width = size;
+    this.height = size;
+    const dpr = Math.min(window.devicePixelRatio || 1, this.qualityProfile.maxDpr);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(size, size);
+    if (this.composer && this.qualityProfile.useBloom) this._applyComposerSize(dpr);
+    this.camera.aspect = 1;
+    this.camera.updateProjectionMatrix();
+    this._rebuildGeometry();
+    this._syncContainerVisualState();
   }
 
   setDeepFocusMode(enabled) {
@@ -1090,19 +1157,16 @@ class AkaiVisualizer {
       this.colorThinkingTop.copy(this.colorDeepFocusTop);
       this.colorThinkingBottom.copy(this.colorDeepFocusBottom);
       this.targetBloom = 0.92;
-      if (this.state === 'THINKING') {
-        this.targetColorTop.copy(this.colorDeepFocusTop);
-        this.targetColorBottom.copy(this.colorDeepFocusBottom);
-      }
     } else {
       this.colorThinkingTop.setHex(0xff5258);
       this.colorThinkingBottom.setHex(0xc40e14);
       this.targetBloom = 0.75;
-      if (this.state === 'THINKING') {
-        this.targetColorTop.copy(this.colorThinkingTop);
-        this.targetColorBottom.copy(this.colorThinkingBottom);
-      }
     }
+    if (this.state === 'THINKING') {
+      this.targetColorTop.copy(this.colorThinkingTop);
+      this.targetColorBottom.copy(this.colorThinkingBottom);
+    }
+    this._syncContainerVisualState();
   }
 }
 

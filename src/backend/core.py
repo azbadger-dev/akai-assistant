@@ -98,6 +98,7 @@ from media_controller import (
 )
 from onboarding_window import sync_onboarding_ui_scale
 import ui_scaling as _uis
+import visualizer_quality as _vq
 
 _REPO_ROOT = os.path.abspath(os.path.join(backend_dir, "..", ".."))
 
@@ -2748,6 +2749,12 @@ class AkaiApi:
     def reset_ui_scale(self) -> Dict[str, Any]:
         """Restablece la escala deseada al 100% (`1.0`)."""
         return self.set_ui_scale(_uis.DEFAULT_UI_SCALE)
+    def get_visualizer_quality_state(self) -> Dict[str, Any]:
+        mode, _ = _vq.load_visualizer_quality(repo_root=_REPO_ROOT)
+        return _vq.build_visualizer_quality_payload(mode, persisted=True)
+    def set_visualizer_quality(self, mode: str) -> Dict[str, Any]:
+        sanitized, persisted = _vq.save_visualizer_quality(mode, repo_root=_REPO_ROOT)
+        return _vq.build_visualizer_quality_payload(sanitized, persisted=persisted)
 
     def expand_to_large(self):
         """Transición de Previsualizador Compacto a Ventana Grande (RF-12, Spec 029)."""
@@ -4855,6 +4862,7 @@ def main():
                 _push_fastpath_state_to_ui()
                 dock_window.evaluate_js(f"if(typeof window.setConsumptionPresetState === 'function') window.setConsumptionPresetState({json.dumps(get_active_preset(repo_root))});")
                 dock_window.evaluate_js(f"if(typeof window.setUiScaleState === 'function') window.setUiScaleState({json.dumps(api.get_ui_scale_state())});")
+                dock_window.evaluate_js(f"if(typeof window.setVisualizerQualityState === 'function') window.setVisualizerQualityState({json.dumps(api.get_visualizer_quality_state())});")
             if is_standby:
                 set_window_visible(dock_window, False)
             if is_audio_fallback and dock_window:

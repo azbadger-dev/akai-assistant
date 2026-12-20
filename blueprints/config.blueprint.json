@@ -11,6 +11,7 @@
   "media_exclusions": [],
   "ui": {
     "scale": 1.0,
+    "visualizer_quality": "auto",
     "spatial_memory": {
       "expanded_window": {
         "x": null,

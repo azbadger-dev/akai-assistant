@@ -25,14 +25,13 @@
 
 ## Estado Actual del Proyecto
 *   **Fase:** Desarrollo activo en rama pública `develop` (`azbadger-dev/akai-assistant`); rama `main` pública en modo "Próximamente" (solo `README.md`) hasta primera release estable.
-*   **Punto Actual:** **`HF-029`** + **Spec 038 (`Setup Wizard`, Sec. 16)** completada y certificada (`22/22 PASS`, `158/158 unittest`, `Akai-Setup.exe` `58.89 MB`).
-*   **Qué estamos haciendo:** Avanzamos **secuencialmente spec por spec** en `docs/roadmap.md` (nueva **Sección 17** de modelos dinámicos añadida; `18–26` renumeradas).
-*   **Cola de Próximas Specs (orden de ejecución):**
-    1. **Sección 17 (Siguiente hito prioritario):** Resolución Dinámica de Modelos Antigravity (`17`, `/sdd-lite`).
-    2. **Alcance medio y largo plazo (`18`–`22` — solo Antigravity hasta `21`):** Controles SO/Apps (`18`), Voz Full-Duplex (`19`), Conexión Móvil (`20`), Framework Multi-Agente (`21`) y `AKAI Swarm & Station` (`22`, último hito).
+*   **Punto Actual:** **Spec 039 (`GPU/Low-Detail`, Sec. 17)** certificada (`13/13 PASS`, `171/171 unittest`) + **Spec 038 (`Setup Wizard`)**.
+*   **Qué estamos haciendo:** Cerrar `HF-030` Defender y recompilar `Akai-Setup.exe` con Spec 039; luego Sección `18`.
+*   **Cola Próxima:** `HF-030` (`/hotfix`, Sec. 1.10) → **`18`** Modelos dinámicos (`/sdd-lite`) → **`19–23`** Controles SO (`19`), Full-Duplex (`20`), Móvil (`21`), Multi-Agente (`22`), `AKAI Swarm` (`23`).
 *   **Estrategia de Cuota:** Abrir un **chat nuevo por cada spec**, usar `/sdd-lite` en specs de 3–6 archivos, `Model: "flash"` en `sdd-spec-writer`/`sdd-reviewer`/`sdd-qa`, y `/compact` en sesiones largas.
 
 ## Índice Resumido de Hitos (Detalle técnico en `docs/history.md` — On-Demand Only)
+*   **Spec 039 (`13/13 PASS`):** GPU/Modo Ligero Fiel: `auto`/`high`/`low` + `fpsMonitor` `<35 FPS/3s`, `detail 12` (`-41.5%`), Bloom `0.5×` + `dpr 1.0`, `500` partículas, objetivo `60 FPS`, *dirty flags* y Pág. 4 (`171/171 unittest`).
 *   **Spec 038 (`22/22 PASS`):** Setup Wizard Inno Setup 6 (`Akai-Setup.exe`, `58.89 MB`): payload limpio + `src/akai_brain/.git`, Python 3.11.9 `/passive` + VC++/WebView2 embebidos sin timeout fijo, anti-stub, `.venv`/OWW atómico, Git `main`, desinstalador dual sin `tasklist` (`158/158 unittest`).
 *   **Spec 037 (`11/11 PASS`):** Onboarding UX Polish: `[hidden]` estricto CSS, Paso 1 informativo, Paso 2 en cascada de 3 niveles sin sub-números, barra `agy` instalado + modal confirmación y `reinstall_agy_cli_windows()` con rollback, banner permanente cuota + botón discreto `Verificar (0 tokens)`, toggle `.ob-switch`, fallback `20s` navegador y `Personalización rápida` con chevron + resumen vivo (`143/143 unittest`).
 *   **Spec 036 (`13/13 PASA`):** `ui_scaling.py` (810L, 6 niveles `50%–175%`), `ZoomFactor` + geometría física Win32/`SetWindowRgn` en todas las ventanas, auto-ajuste `rcWork` con margen `>=24 px` sin sobrescribir `ui.scale`, Pág. 4 anti-salto (`ui_scale.*`), normalización `1.0x` sin deriva en Expandida, Tray `"Restablecer escala (100%)"` y fixes en `onboarding_window.py` (`WinDLL` aislado) + `bootstrap.py` (retry `WinError 5`). (`137/137 unittest`).

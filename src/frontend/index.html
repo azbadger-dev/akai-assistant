@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="settings_presets.css">
   <link rel="stylesheet" href="ui_scale.css">
+  <link rel="stylesheet" href="visualizer_quality.css">
   <link rel="stylesheet" href="libs/katex/katex.min.css">
   <link rel="stylesheet" href="markdown_rich.css">
   <script type="importmap">
@@ -248,6 +249,19 @@
                 <input id="ui-scale-slider" type="range" min="50" max="175" step="25" value="100" aria-label="Escala global de interfaz" aria-valuemin="50" aria-valuemax="175" aria-valuenow="100">
                 <span id="ui-scale-badge" aria-live="polite">100%</span>
               </div>
+              <div id="visualizer-quality-control" class="viz-quality-row" title="Calidad del orbe: Auto">
+                <span class="viz-quality-icon" aria-hidden="true">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="9"></circle>
+                    <path d="M12 3a9 9 0 0 1 0 18"></path>
+                  </svg>
+                </span>
+                <div class="viz-quality-segmented" role="group" aria-label="Calidad gráfica del visualizador 3D">
+                  <button id="btn-viz-quality-auto" class="viz-quality-btn is-active" type="button" data-quality="auto" aria-pressed="true">Auto</button>
+                  <button id="btn-viz-quality-high" class="viz-quality-btn" type="button" data-quality="high" aria-pressed="false">Alto</button>
+                  <button id="btn-viz-quality-low" class="viz-quality-btn" type="button" data-quality="low" aria-pressed="false">Ligero</button>
+                </div>
+              </div>
             </div>
           </div>
           <div id="settings-pagination-bar" role="navigation" aria-label="Páginas de utilidades">
@@ -339,6 +353,7 @@
   <script src="app.js"></script>
   <script src="settings_presets.js"></script>
   <script src="ui_scale.js"></script>
+  <script src="visualizer_quality.js"></script>
 
   <!-- Módulo Three.js 3D -->
   <script type="module">

@@ -1,0 +1,116 @@
+/* ==========================================================================
+   AKAI OS ASSISTANT — CALIDAD GPU DEL VISUALIZADOR 3D (Spec 039)
+   Estética Flat Matte Dark Surface Elevation + Regla del Rojo Puro
+   (sin backdrop-filter, sin borgoña)
+   ========================================================================== */
+
+.viz-quality-row {
+  width: 100%;
+  height: 26px;
+  min-height: 26px;
+  max-height: 26px;
+  padding: 0 3px 0 7px;
+  border-radius: 8px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-elevated);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  transition: background var(--duration-micro) var(--ease-cinematic),
+              border-color var(--duration-micro) var(--ease-cinematic);
+}
+
+.viz-quality-row:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+}
+
+.viz-quality-row:focus-within {
+  border-color: var(--accent-crimson-border);
+}
+
+#dock-container.dock-deep-focus .viz-quality-row {
+  background: var(--surface-recessed);
+  border-color: var(--border-default);
+}
+
+.viz-quality-icon {
+  color: var(--text-platinum);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.viz-quality-segmented {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  padding: 1px;
+  border-radius: 6px;
+  background: var(--surface-recessed);
+  border: 1px solid var(--border-subtle);
+}
+
+.viz-quality-btn {
+  flex: 1;
+  min-width: 0;
+  height: 18px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-base);
+  font-size: 0.58rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-micro) var(--ease-cinematic),
+              border-color var(--duration-micro) var(--ease-cinematic),
+              color var(--duration-micro) var(--ease-cinematic);
+}
+
+.viz-quality-btn:hover:not(.is-active) {
+  color: var(--text-white);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.viz-quality-btn.is-active {
+  background: var(--accent-crimson-tint);
+  border-color: var(--accent-crimson-border);
+  color: var(--text-white);
+}
+
+.viz-quality-btn:focus-visible {
+  outline: 1.5px solid var(--accent-crimson-bright);
+  outline-offset: 1px;
+}
+
+/* ==========================================================================
+   HALO CSS LIGERO (SOLO FALLBACK SI WEBGL BLOOM NO ESTÁ DISPONIBLE)
+   ========================================================================== */
+
+#visualizer-container.viz-no-bloom {
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.22));
+  transition: filter var(--duration-micro) var(--ease-cinematic);
+}
+
+#visualizer-container.viz-no-bloom[data-viz-state="WAITING"],
+#visualizer-container.viz-no-bloom[data-viz-state="STANDBY"] {
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.22));
+}
+
+#visualizer-container.viz-no-bloom[data-viz-state="LISTENING"],
+#visualizer-container.viz-no-bloom[data-viz-state="SPEAKING"] {
+  filter: drop-shadow(0 0 8px rgba(214, 11, 11, 0.44));
+}
+
+#visualizer-container.viz-no-bloom[data-viz-state="THINKING"],
+#visualizer-container.viz-no-bloom.is-deep-focus {
+  filter: drop-shadow(0 0 10px rgba(225, 29, 46, 0.54));
+}
