@@ -28,6 +28,9 @@ AppId={{A7C9E210-4D3B-4F8A-9C1E-6F2B8E5D0A38}
 AppName=A.K.A.I. OS Assistant
 AppVersion={#MyAppVersion}
 AppPublisher=azbadger-dev
+AppPublisherURL=https://github.com/azbadger-dev/akai-assistant
+AppSupportURL=https://github.com/azbadger-dev/akai-assistant/issues
+AppUpdatesURL=https://github.com/azbadger-dev/akai-assistant/releases
 DefaultDirName={localappdata}\Akai
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
@@ -39,14 +42,20 @@ SetupIconFile={#RepoRoot}\assets\akai.ico
 UninstallDisplayIcon={app}\assets\akai.ico
 UninstallDisplayName=A.K.A.I. OS Assistant
 UninstallFilesDir={app}\uninstall
-Compression=lzma2/normal
-SolidCompression=yes
+Compression=zip
+SolidCompression=no
 WizardStyle=modern
 CloseApplications=no
 RestartApplications=no
 UsePreviousAppDir=yes
-VersionInfoDescription=Instalador de A.K.A.I. OS Assistant
-VersionInfoVersion={#MyAppVersion}
+VersionInfoCompany=azbadger-dev
+VersionInfoProductName=A.K.A.I. OS Assistant
+VersionInfoDescription=Instalador oficial de A.K.A.I. OS Assistant
+VersionInfoVersion={#MyAppVersion}.0
+VersionInfoProductVersion={#MyAppVersion}.0
+VersionInfoTextVersion={#MyAppVersion}
+VersionInfoCopyright=Copyright (c) 2026 azbadger-dev
+VersionInfoOriginalFileName=Akai-Setup.exe
 
 [Languages]
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"

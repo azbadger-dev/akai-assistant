@@ -107,7 +107,7 @@ Este documento contiene la visión arquitectónica a mediano y largo plazo para 
      * Al recibir la respuesta corta del usuario (ej. *"Spotify"*, *"modo cine"*, *"la del monitor"*), combinarla localmente con la intención pendiente y ejecutar la acción vía Fast-Path en **< 150 ms**, sin pasar por Gemini. Si el usuario responde algo ajeno o cancela, limpiar el estado pendiente y enrutar normalmente.
 
 
-### 1.10. `[ ]` HF-030: Endurecimiento Anti-Falsos Positivos de Windows Defender en el Instalador (`Akai-Setup.exe`) (`/hotfix`)
+### 1.10. `[x]` HF-030: Endurecimiento Anti-Falsos Positivos de Windows Defender en el Instalador (`Akai-Setup.exe`) (Completado)
 
 * **Problema / Síntoma:** En computadoras limpias sin reputación previa del binario, Microsoft Defender Antivirus marca `Akai-Setup.exe` como amenaza heurística/ML y lo bloquea automáticamente, obligando al usuario a ir a *Seguridad de Windows → Protección contra virus y amenazas → Exclusiones* para poder ejecutarlo.
 * **Causa Raíz Identificada:**

@@ -298,9 +298,15 @@ class TestStaticContracts(unittest.TestCase):
         iss = raw_iss.decode("utf-8-sig")
         for token in (
             "AppName=A.K.A.I. OS Assistant",
+            "AppPublisherURL=https://github.com/azbadger-dev/akai-assistant",
             "PrivilegesRequired=lowest",
             "DefaultDirName={localappdata}\\Akai",
             "ArchitecturesAllowed=x64",
+            "Compression=zip",
+            "SolidCompression=no",
+            "VersionInfoCompany=azbadger-dev",
+            "VersionInfoProductName=A.K.A.I. OS Assistant",
+            "VersionInfoOriginalFileName=Akai-Setup.exe",
             "Flags: dontcopy",
             "CREATE_NO_WINDOW",
             "$08000000",

@@ -25,9 +25,9 @@
 
 ## Estado Actual del Proyecto
 *   **Fase:** Desarrollo activo en rama pública `develop` (`azbadger-dev/akai-assistant`); rama `main` pública en modo "Próximamente" (solo `README.md`) hasta primera release estable.
-*   **Punto Actual:** **Spec 039 (`GPU/Low-Detail`, Sec. 17)** certificada (`13/13 PASS`, `171/171 unittest`) + **Spec 038 (`Setup Wizard`)**.
-*   **Qué estamos haciendo:** Cerrar `HF-030` Defender y recompilar `Akai-Setup.exe` con Spec 039; luego Sección `18`.
-*   **Cola Próxima:** `HF-030` (`/hotfix`, Sec. 1.10) → **`18`** Modelos dinámicos (`/sdd-lite`) → **`19–23`** Controles SO (`19`), Full-Duplex (`20`), Móvil (`21`), Multi-Agente (`22`), `AKAI Swarm` (`23`).
+*   **Punto Actual:** **`HF-030`** (`Akai-Setup.exe` `60.98 MB`, Defender hardening + **Spec 039**) y **Spec 039 (`13/13 PASS`)** completados.
+*   **Qué estamos haciendo:** Validar nuevo instalador en laptop; siguiente hito **Sección `18`** (Modelos Dinámicos `/sdd-lite`).
+*   **Cola Próxima:** **`18`** Modelos dinámicos (`/sdd-lite`) → **`19–23`** Controles SO (`19`), Full-Duplex (`20`), Móvil (`21`), Multi-Agente (`22`), `AKAI Swarm` (`23`).
 *   **Estrategia de Cuota:** Abrir un **chat nuevo por cada spec**, usar `/sdd-lite` en specs de 3–6 archivos, `Model: "flash"` en `sdd-spec-writer`/`sdd-reviewer`/`sdd-qa`, y `/compact` en sesiones largas.
 
 ## Índice Resumido de Hitos (Detalle técnico en `docs/history.md` — On-Demand Only)
@@ -49,4 +49,4 @@
 *   **Specs 020–024:** Higiene Git + `blueprints/`/`bootstrap.py` (`020`), Panel `⚙` (`021`), Consola *Smoked-Glass* (`022`), pestaña `Tokens` + Fail-Safe `429` (`023`), Volumen de Voz pre-fader (`024`).
 *   **Specs 014–019:** `--continue` + `.dock-deep-focus` (`014`), MCP Magic Home TCP 5577 (`015`), PowerShell nativo sin Everything (`016`), `akai-screen-view` (`017`), Fast-Path `< 150 ms` (`018`), `Hydrogen High`/`Neon High` (`019`).
 *   **Specs 001–013:** MVP búsqueda/núcleo/UI/LTM (`001–006`), doble ventana + orbe 3D (`008`), Dual-Track Groq + Deep Brain (`009`), `"Oye Akai"` (`010`), `src/akai_brain/` (`011`), Mini-Widget `88×88` (`012`), v1.0.0 Mutex/Pipe/Tray (`013`).
-*   **Hotfixes `HF-001`–`HF-029`:** Tray Dark Mode (`HF-001`/`022`), Instant Ack, `Catalina -> Dalia`, Standby/VAD, pipes (`HF-010`), Deep Focus/`xml:lang`, supresión `LOW` (`HF-018`), DWM/malla Mini `detail=6` (`HF-019`/`020`), `dictation_pause` (`HF-021`), alineación cerebro/skills (`HF-023`), `$...$` GFM (`HF-024`), scrollbars KaTeX (`HF-025`), Tray `"Desplegar Akai"` + `"Abrir consola"` (`HF-026`), ducking Core Audio (`HF-027`), anclaje Dock principal (`HF-028`) y spinner rojo instalación `agy` (`HF-029`).
+*   **Hotfixes `HF-001`–`HF-030`:** Tray Dark Mode (`HF-001`/`022`), Instant Ack, `Catalina -> Dalia`, Standby/VAD, pipes (`HF-010`), Deep Focus/`xml:lang`, supresión `LOW` (`HF-018`), DWM/malla Mini `detail=6` (`HF-019`/`020`), `dictation_pause` (`HF-021`), alineación cerebro/skills (`HF-023`), `$...$` GFM (`HF-024`), scrollbars KaTeX (`HF-025`), Tray `"Desplegar Akai"` + `"Abrir consola"` (`HF-026`), ducking Core Audio (`HF-027`), anclaje Dock principal (`HF-028`), spinner rojo `agy` (`HF-029`) y hardening Defender/PE `Akai-Setup.exe` (`HF-030`).
