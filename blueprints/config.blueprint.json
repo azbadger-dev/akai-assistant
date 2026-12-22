@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "onboarding_completed": false,
+  "consumption_preset": "efficient",
+  "voice_volume": 1.0,
+  "max_dictation_segments": 15,
+  "mic_in_use_lock_enabled": true,
+  "mic_in_use_lock_exclusions": [],
+  "media_auto_pause_enabled": true,
+  "media_duck_volume": 0.15,
+  "media_exclusions": [],
+  "ui": {
+    "scale": 1.0,
+    "visualizer_quality": "auto",
+    "spatial_memory": {
+      "expanded_window": {
+        "x": null,
+        "y": null,
+        "width": 860,
+        "height": 520,
+        "monitor": null,
+        "has_custom_geometry": false
+      },
+      "mini_widget": {
+        "x": null,
+        "y": null,
+        "monitor": null,
+        "has_custom_position": false
+      }
+    }
+  },
+  "weather_location_cache": null
+}

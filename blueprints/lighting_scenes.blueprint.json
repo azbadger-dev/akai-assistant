@@ -1,0 +1,107 @@
+{
+  "default_scene": "modo_normal",
+  "scenes": {
+    "modo_normal": {
+      "name": "Modo normal",
+      "description": "Modo predeterminado de encendido: Monitor en rojo y cama en salmón suave",
+      "actions": {
+        "cama": {
+          "power": true,
+          "mode": "colour",
+          "brightness": 100,
+          "rgb": [
+            255,
+            150,
+            150
+          ],
+          "color_hex": "#FF9696"
+        },
+        "monitor": {
+          "power": true,
+          "mode": "colour",
+          "brightness": 100,
+          "rgb": [
+            255,
+            0,
+            0
+          ],
+          "color_hex": "#FF0000"
+        }
+      }
+    },
+    "modo_akai": {
+      "name": "Modo Akai",
+      "description": "Ambiente inmersivo con ambas luces en rojo distintivo de Akai (#D60B0B)",
+      "actions": {
+        "monitor": {
+          "power": true,
+          "mode": "colour",
+          "brightness": 100,
+          "rgb": [
+            214,
+            11,
+            11
+          ],
+          "color_hex": "#D60B0B"
+        },
+        "cama": {
+          "power": true,
+          "mode": "colour",
+          "brightness": 100,
+          "rgb": [
+            214,
+            11,
+            11
+          ],
+          "color_hex": "#D60B0B"
+        }
+      }
+    },
+    "modo_calido": {
+      "name": "Modo cálido",
+      "description": "Luz cálida relajante activando diodos de blanco cálido nativos (Monitor 15%, Cama 30%)",
+      "actions": {
+        "monitor": {
+          "power": true,
+          "mode": "white",
+          "brightness": 15,
+          "temperature": 0
+        },
+        "cama": {
+          "power": true,
+          "mode": "white",
+          "brightness": 30,
+          "temperature": 0
+        }
+      }
+    },
+    "modo_2022": {
+      "name": "Modo 2022",
+      "description": "Contraste temático con monitor en azul puro y cama en rojo vibrante",
+      "actions": {
+        "monitor": {
+          "power": true,
+          "mode": "colour",
+          "brightness": 100,
+          "rgb": [
+            0,
+            0,
+            255
+          ],
+          "color_hex": "#0000FF"
+        },
+        "cama": {
+          "power": true,
+          "mode": "colour",
+          "brightness": 100,
+          "rgb": [
+            255,
+            0,
+            0
+          ],
+          "color_hex": "#FF0000"
+        }
+      }
+    }
+  }
+}

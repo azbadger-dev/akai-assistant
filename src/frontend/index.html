@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Akai OS Assistant - Dock</title>
+  <link href="https://unpkg.com/boxicons@2.1.4/css/boxicons.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="settings_presets.css">
+  <link rel="stylesheet" href="ui_scale.css">
+  <link rel="stylesheet" href="visualizer_quality.css">
+  <link rel="stylesheet" href="libs/katex/katex.min.css">
+  <link rel="stylesheet" href="markdown_rich.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+        "simplex-noise": "https://cdn.jsdelivr.net/npm/simplex-noise@4.0.1/dist/esm/simplex-noise.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="dock-container" class="dock-emerging">
+    
+    <!-- Columna Izquierda: Previsualizador Compacto (260 × 324 px) -->
+    <div id="preview-module" class="flat-matte">
+      <button id="btn-expand-dock" class="btn-expand" title="Expandir a Ventana Grande (↖)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="17" y1="17" x2="7" y2="7"></line>
+          <polyline points="17 7 7 7 7 17"></polyline>
+        </svg>
+      </button>
+      <div id="preview-content"></div>
+    </div>
+
+    <!-- Columna Derecha Fija (210 × 324 px; 210 × 548 px con panel modular abierto) -->
+    <div id="right-column">
+      <!-- Fila 0 (Modular Desplegable): Panel de Configuración Rápida (210 × 212 px) -->
+      <div id="settings-module" class="flat-matte" role="region" aria-label="Panel de configuración modular">
+        <!-- Bloque 1: Estado Operativo y Perfil Cognitivo -->
+        <div id="settings-status-slot">
+          <div class="settings-status-row">
+            <span id="settings-status-dot" class="settings-status-dot dot-waiting" aria-hidden="true"></span>
+            <span id="settings-status-label">En espera</span>
+          </div>
+          <div id="settings-profile-label">Base</div>
+        </div>
+
+        <!-- Bloque 2: Accesos Rápidos (Logs y Config) -->
+        <div id="settings-actions-slot">
+          <button id="btn-open-logs" class="settings-action-btn" type="button" title="Abrir carpeta de registros (logs)">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="8" y1="13" x2="16" y2="13"></line>
+              <line x1="8" y1="17" x2="14" y2="17"></line>
+            </svg>
+            <span>Logs</span>
+          </button>
+          <button id="btn-open-config" class="settings-action-btn" type="button" title="Abrir carpeta de configuración">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+            </svg>
+            <span>Config</span>
+          </button>
+        </div>
+
+        <div class="settings-divider" aria-hidden="true"></div>
+
+        <!-- Bloque 3: Ranuras Modulares Paginadas (máx. 3 filas visibles + paginación minimalista) -->
+        <div id="settings-future-slots">
+          <div class="settings-slots-viewport">
+            <div class="settings-slots-page is-active" data-page="0" aria-hidden="false">
+              <button id="btn-open-live-console" class="settings-slot-btn" type="button" title="Abrir consola de diagnóstico en vivo">
+                <span class="settings-slot-left">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="4 17 10 11 4 5"></polyline>
+                    <line x1="12" y1="19" x2="20" y2="19"></line>
+                  </svg>
+                  <span class="settings-slot-title">Consola en vivo</span>
+                </span>
+                <span class="settings-slot-action">Abrir</span>
+              </button>
+              <div id="voice-volume-control" class="settings-volume-row" title="Volumen de voz de Akai">
+                <button id="btn-voice-mute" class="settings-volume-mute-btn" type="button" aria-label="Silenciar o reactivar voz" aria-pressed="false" title="Silenciar / Reactivar voz">
+                  <svg class="icon-volume-on" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                    <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                  </svg>
+                  <svg class="icon-volume-muted" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                    <line x1="23" y1="9" x2="17" y2="15"></line>
+                    <line x1="17" y1="9" x2="23" y2="15"></line>
+                  </svg>
+                </button>
+                <input id="voice-volume-slider" type="range" min="0" max="100" step="1" value="100" aria-label="Volumen de voz de Akai" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+                <span id="voice-volume-percent" aria-live="polite">100%</span>
+              </div>
+              <button id="btn-voice-replay" class="settings-slot-btn settings-replay-btn is-empty" type="button" disabled aria-pressed="false" title="Sin locución reciente para repetir">
+                <span class="settings-slot-left">
+                  <svg class="icon-replay" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="1 4 1 10 7 10"></polyline>
+                    <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+                  </svg>
+                  <svg class="icon-replay-stop" width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <rect x="5" y="5" width="14" height="14" rx="2.5"></rect>
+                  </svg>
+                  <span class="settings-slot-title">Repetir audio</span>
+                </span>
+                <span id="voice-replay-badge" class="settings-slot-action">Sin audio</span>
+              </button>
+            </div>
+            <div class="settings-slots-page" data-page="1" aria-hidden="true">
+              <div id="auto-pause-control" class="settings-auto-pause-row" role="group" aria-label="Controles de Auto-pausa">
+                <span class="settings-slot-left">
+                  <svg class="icon-auto-pause" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+                    <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+                  </svg>
+                  <span id="auto-pause-title" class="settings-slot-title">Auto-pausa</span>
+                </span>
+                <div class="auto-pause-switches">
+                  <button id="btn-mic-lock-toggle" class="auto-pause-switch is-active" type="button" aria-pressed="true" aria-label="Auto-pausa por uso de micrófono" title="Auto-pausa de micrófono activa: pausa escucha pasiva cuando otra app usa el micro">
+                    <svg class="icon-mic-lock" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                      <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                      <line x1="12" y1="19" x2="12" y2="23"></line>
+                      <line x1="8" y1="23" x2="16" y2="23"></line>
+                    </svg>
+                  </button>
+                  <button id="btn-media-lock-toggle" class="auto-pause-switch is-active" type="button" aria-pressed="true" aria-label="Auto-pausa de audio multimedia" title="Auto-pausa multimedia activa: pausa o atenúa audio externo cuando Akai escucha o habla">
+                    <svg class="icon-media-lock" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                      <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                      <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div id="preset-control" class="preset-control-stacked" role="group" aria-label="Preset de consumo">
+                <div class="preset-header-row">
+                  <span class="settings-slot-left">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="12" cy="12" r="3"></circle>
+                      <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"></path>
+                    </svg>
+                    <span class="settings-slot-title">Preset</span>
+                  </span>
+                  <button id="btn-preset-edit" class="preset-edit-btn" type="button" title="Editar modelos personalizados en el asistente" hidden>Editar</button>
+                </div>
+                <div class="preset-segmented">
+                  <button id="btn-preset-efficient" class="preset-seg-btn is-active" type="button" data-preset="efficient" aria-pressed="true" title="Modo ahorro de tokens">Eficiente</button>
+                  <button id="btn-preset-maximum" class="preset-seg-btn" type="button" data-preset="maximum" aria-pressed="false" title="Modo inteligencia máxima">Máximo</button>
+                  <button id="btn-preset-custom" class="preset-seg-btn" type="button" data-preset="custom" aria-pressed="false" title="Configuración personalizada de modelos">Custom</button>
+                </div>
+              </div>
+              <button id="btn-open-onboarding" class="settings-slot-btn" type="button" title="Abrir el asistente de configuración inicial">
+                <span class="settings-slot-left">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
+                    <path d="M2 17l10 5 10-5"></path>
+                    <path d="M2 12l10 5 10-5"></path>
+                  </svg>
+                  <span class="settings-slot-title">Asistente inicial</span>
+                </span>
+                <span class="settings-slot-action">Abrir</span>
+              </button>
+            </div>
+            <div class="settings-slots-page" data-page="2" aria-hidden="true">
+              <div id="fastpath-domains-row-1" class="settings-auto-pause-row" role="group" aria-label="Módulos Fast-Path de usuario">
+                <span class="settings-slot-left">
+                  <span class="settings-slot-title">Fast-Path</span>
+                </span>
+                <div class="auto-pause-switches">
+                  <button id="btn-fp-apps" class="auto-pause-switch fastpath-module-switch is-active" type="button" data-module="apps" aria-pressed="true" aria-label="Módulo de aplicaciones" title="Apps activo">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+                      <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+                      <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+                      <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+                    </svg>
+                  </button>
+                  <button id="btn-fp-datetime" class="auto-pause-switch fastpath-module-switch is-active" type="button" data-module="datetime" aria-pressed="true" aria-label="Módulo de fecha y hora" title="Fecha y hora activo">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9"></circle>
+                      <polyline points="12 7 12 12 15.5 14"></polyline>
+                    </svg>
+                  </button>
+                  <button id="btn-fp-weather" class="auto-pause-switch fastpath-module-switch is-active" type="button" data-module="weather" aria-pressed="true" aria-label="Módulo de clima local" title="Clima activo">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div id="fastpath-domains-row-2" class="settings-auto-pause-row" role="group" aria-label="Módulos Fast-Path de sistema y rutinas">
+                <span class="settings-slot-left">
+                  <span class="settings-slot-title">Sistema</span>
+                </span>
+                <div class="auto-pause-switches">
+                  <button id="btn-fp-telemetry" class="auto-pause-switch fastpath-module-switch is-active" type="button" data-module="telemetry" aria-pressed="true" aria-label="Módulo de telemetría PC" title="Telemetría activo">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+                    </svg>
+                  </button>
+                  <button id="btn-fp-lighting" class="auto-pause-switch fastpath-module-switch is-active" type="button" data-module="lighting" aria-pressed="true" aria-label="Módulo de iluminación" title="Luces activo">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M9 18h6"></path>
+                      <path d="M10 22h4"></path>
+                      <path d="M12 2a7 7 0 0 0-4 12.74V16h8v-1.26A7 7 0 0 0 12 2z"></path>
+                    </svg>
+                  </button>
+                  <button id="btn-fp-display" class="auto-pause-switch fastpath-module-switch is-active" type="button" data-module="display" aria-pressed="true" aria-label="Módulo de pantallas y brillo" title="Pantallas activo">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                      <line x1="8" y1="21" x2="16" y2="21"></line>
+                      <line x1="12" y1="17" x2="12" y2="21"></line>
+                    </svg>
+                  </button>
+                  <button id="btn-fp-routines" class="auto-pause-switch fastpath-module-switch is-active" type="button" data-module="routines" aria-pressed="true" aria-label="Módulo de rutinas" title="Rutinas activo">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <button id="fastpath-routines-summary" class="settings-slot-btn fastpath-routines-summary" type="button" title="Abrir gestor de rutinas en Consola">
+                <span class="settings-slot-left">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="8" y1="6" x2="21" y2="6"></line>
+                    <line x1="8" y1="12" x2="21" y2="12"></line>
+                    <line x1="8" y1="18" x2="21" y2="18"></line>
+                    <line x1="3" y1="6" x2="3.01" y2="6"></line>
+                    <line x1="3" y1="12" x2="3.01" y2="12"></line>
+                    <line x1="3" y1="18" x2="3.01" y2="18"></line>
+                  </svg>
+                  <span class="settings-slot-title">Rutinas</span>
+                </span>
+                <span id="fastpath-routines-badge" class="settings-slot-action">0 activas</span>
+              </button>
+            </div>
+            <div class="settings-slots-page" data-page="3" aria-hidden="true">
+              <div id="ui-scale-control" class="ui-scale-row" title="Escala global de la interfaz (50% - 175%)">
+                <button id="btn-ui-scale-reset" class="ui-scale-reset-btn" type="button" aria-label="Restablecer escala al 100%" title="Restablecer escala al 100%">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+                    <polyline points="15 9 9 9 9 15"></polyline>
+                  </svg>
+                </button>
+                <input id="ui-scale-slider" type="range" min="50" max="175" step="25" value="100" aria-label="Escala global de interfaz" aria-valuemin="50" aria-valuemax="175" aria-valuenow="100">
+                <span id="ui-scale-badge" aria-live="polite">100%</span>
+              </div>
+              <div id="visualizer-quality-control" class="viz-quality-row" title="Calidad del orbe: Auto">
+                <span class="viz-quality-icon" aria-hidden="true">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="9"></circle>
+                    <path d="M12 3a9 9 0 0 1 0 18"></path>
+                  </svg>
+                </span>
+                <div class="viz-quality-segmented" role="group" aria-label="Calidad gráfica del visualizador 3D">
+                  <button id="btn-viz-quality-auto" class="viz-quality-btn is-active" type="button" data-quality="auto" aria-pressed="true">Auto</button>
+                  <button id="btn-viz-quality-high" class="viz-quality-btn" type="button" data-quality="high" aria-pressed="false">Alto</button>
+                  <button id="btn-viz-quality-low" class="viz-quality-btn" type="button" data-quality="low" aria-pressed="false">Ligero</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div id="settings-pagination-bar" role="navigation" aria-label="Páginas de utilidades">
+            <button id="btn-settings-prev-page" class="settings-page-arrow is-hidden" type="button" aria-label="Página anterior" title="Página anterior" aria-hidden="true" tabindex="-1">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="15 18 9 12 15 6"></polyline>
+              </svg>
+            </button>
+            <div id="settings-pagination-dots" class="settings-pagination-dots">
+              <button class="settings-page-dot is-active" type="button" data-page="0" aria-label="Página 1 de 4" aria-current="page" title="Página 1"></button>
+              <button class="settings-page-dot" type="button" data-page="1" aria-label="Página 2 de 4" title="Página 2"></button>
+              <button class="settings-page-dot" type="button" data-page="2" aria-label="Página 3 de 4" title="Página 3"></button>
+              <button class="settings-page-dot" type="button" data-page="3" aria-label="Página 4 de 4" title="Página 4"></button>
+            </div>
+            <button id="btn-settings-next-page" class="settings-page-arrow" type="button" aria-label="Página siguiente" title="Página siguiente" aria-hidden="false" tabindex="0">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="9 18 15 12 9 6"></polyline>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="preset-restart-prompt" role="dialog" aria-label="Reinicio requerido para aplicar preset" hidden>
+          <div class="preset-prompt-header">
+            <span class="preset-prompt-dot" aria-hidden="true"></span>
+            <span class="preset-prompt-title">Reinicio recomendado</span>
+          </div>
+          <p id="preset-restart-desc" class="preset-prompt-body">Preset guardado. Reinicia Akai para aplicar los cambios.</p>
+          <div class="preset-prompt-actions">
+            <button id="btn-preset-restart-now" class="preset-prompt-btn is-primary" type="button">Reiniciar ahora</button>
+            <button id="btn-preset-restart-later" class="preset-prompt-btn" type="button">Aplicar después</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Fila 1: Visualizador 3D (210 × 210 px) -->
+      <div id="visualizer-module" class="flat-matte">
+        <!-- Botón de Configuración Modular (⚙) -->
+        <button id="btn-settings-dock" class="btn-dock-action" type="button" title="Configuración y utilidades" aria-expanded="false" aria-controls="settings-module">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+
+        <!-- Botón de Minimizar a modo compacto (—) -->
+        <button id="btn-minimize-dock" class="btn-dock-action" title="Minimizar a modo compacto (—)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+        </button>
+
+        <!-- Botón de Cierre / Standby (✕) -->
+        <button id="btn-close-dock" class="btn-dock-action" title="Pasar a Standby / Reposo">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+
+        <!-- Tirador de Arrastre para Modo Mini (• • •) -->
+        <div id="mini-drag-handle" class="mini-drag-handle" title="Arrastrar mini-visualizador">
+          <span class="dot"></span>
+          <span class="dot"></span>
+          <span class="dot"></span>
+        </div>
+
+        <div id="visualizer-container"></div>
+      </div>
+
+      <!-- Fila 2: Módulo de Estado / Texto Orbe (210 × 102 px) -->
+      <div id="status-module" class="flat-matte">
+        <div class="status-header-row">
+          <div id="status-title">AKAI</div>
+          <span id="status-neon-pill" class="neon-pill" aria-hidden="true">PRO</span>
+        </div>
+        <div id="status-orb-text">Esperando llamado...</div>
+      </div>
+    </div>
+
+  </div>
+
+  <audio id="akai-voice-audio" preload="auto"></audio>
+
+  <!-- Script base resiliente sin módulos para comunicación infalible con pywebview -->
+  <script src="libs/katex/katex.min.js"></script>
+  <script src="libs/katex/auto-render.min.js"></script>
+  <script src="markdown_enhancer.js"></script>
+  <script src="app.js"></script>
+  <script src="settings_presets.js"></script>
+  <script src="ui_scale.js"></script>
+  <script src="visualizer_quality.js"></script>
+
+  <!-- Módulo Three.js 3D -->
+  <script type="module">
+    import './visualizer.js';
+    function bootVisualizer() {
+      if (typeof window.initThreeVisualizer === 'function') {
+        const viz = window.initThreeVisualizer('visualizer-container');
+        if (viz && window.onVisualizerReady) {
+          window.onVisualizerReady(viz);
+        }
+      }
+    }
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', bootVisualizer);
+    } else {
+      bootVisualizer();
+    }
+  </script>
+</body>
+</html>

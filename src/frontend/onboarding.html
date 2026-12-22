@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Akai OS Assistant — Asistente Inicial</title>
+  <link rel="stylesheet" href="onboarding.css">
+</head>
+<body>
+  <div id="onboarding-shell" class="ob-shell">
+    <!-- Barra superior arrastrable + cierre abrupto X (no sella onboarding_completed) -->
+    <header id="ob-titlebar" class="ob-titlebar">
+      <div class="ob-brand">
+        <span class="ob-brand-dot" aria-hidden="true"></span>
+        <span class="ob-brand-title">AKAI OS ASSISTANT</span>
+        <span class="ob-brand-sub">Asistente de Primer Inicio</span>
+      </div>
+      <div class="ob-titlebar-actions">
+        <div class="ob-step-pills" role="tablist" aria-label="Pasos del asistente">
+          <button id="tab-step-1" class="ob-step-pill is-active" type="button" data-step="1" role="tab" aria-selected="true">
+            1. Requisitos
+          </button>
+          <button id="tab-step-2" class="ob-step-pill" type="button" data-step="2" role="tab" aria-selected="false">
+            2. Conexión y Perfil
+          </button>
+        </div>
+        <button id="btn-close-abrupt" class="ob-close-btn" type="button" title="Cerrar sin finalizar (volverá a mostrarse en el próximo inicio)" aria-label="Cerrar asistente">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Contenido principal desplazable -->
+    <main id="ob-content" class="ob-content">
+      <!-- PARTE 1: Guía informativa de requisitos y auditoría en vivo -->
+      <section id="step-1" class="ob-step is-active" aria-labelledby="tab-step-1">
+        <div class="ob-hero">
+          <h1>Prepara tu entorno en dos minutos</h1>
+          <p>Akai verificará tu equipo aquí y te guiará paso a paso en la pestaña de Conexión sin editar archivos manualmente.</p>
+        </div>
+
+        <div class="ob-card">
+          <div class="ob-card-header">
+            <div>
+              <h2>Guía rápida de requisitos</h2>
+              <p class="ob-muted">Esto es lo único que necesitas para activar el cerebro de Akai:</p>
+            </div>
+            <button id="btn-reaudit" class="ob-btn ob-btn-secondary" type="button">
+              Re-auditar
+            </button>
+          </div>
+
+          <ol class="ob-prereq-list">
+            <li><strong>Google Antigravity CLI (<code>agy</code>):</strong> requisito obligatorio; es el motor inteligente para respuestas, búsqueda profunda y rutinas.</li>
+            <li><strong>Cuenta Google vinculada (gratuita o Pro):</strong> si usas una cuenta nueva, Google puede pedirte una <em>verificación gratuita</em> única mediante enlace; aquí mismo te mostraremos el botón para hacerlo.</li>
+            <li><strong>Conectividad a internet:</strong> necesaria para validar tu sesión y consultar los modelos en la nube.</li>
+            <li><strong>Stack de voz local:</strong> OpenWakeWord (<code>oye_akai.onnx</code>) y Edge-TTS incluidos en el proyecto.</li>
+          </ol>
+        </div>
+
+        <div class="ob-card">
+          <div class="ob-card-header">
+            <h2>Auditoría del entorno actual</h2>
+            <span id="audit-summary-badge" class="ob-badge ob-badge-neutral">Analizando...</span>
+          </div>
+          <div id="audit-list" class="ob-audit-list" aria-live="polite"></div>
+          <div id="audit-error-slot" class="ob-error-slot"></div>
+        </div>
+      </section>
+
+      <!-- PARTE 2: Flujo progresivo en cascada -->
+      <section id="step-2" class="ob-step" aria-labelledby="tab-step-2" hidden>
+        <!-- Bloque A: Antigravity CLI (requisito base) -->
+        <div id="card-agy-cli" class="ob-card">
+          <div class="ob-card-header">
+            <div>
+              <h2>Antigravity CLI (<code>agy</code>) <span class="ob-req-tag">Requisito base</span></h2>
+              <p class="ob-muted">Motor local necesario para autenticar tu cuenta Google y ejecutar Akai.</p>
+            </div>
+            <span id="agy-cli-badge" class="ob-badge ob-badge-neutral">Sin verificar</span>
+          </div>
+
+          <div id="agy-install-view" class="ob-install-box">
+            <div class="ob-install-title">Falta Google Antigravity CLI (<code>agy</code>) — Instálalo con un clic</div>
+            <ol class="ob-install-steps">
+              <li>Pulsa <strong>Instalar Antigravity CLI automáticamente</strong> (no abre ventanas negras y Akai lo detectará al instante al terminar).</li>
+              <li>Si prefieres instalarlo manualmente, usa el comando de PowerShell o abre la web oficial.</li>
+            </ol>
+            <div class="ob-btn-row">
+              <button id="btn-install-agy-2" class="ob-btn ob-btn-primary" type="button">Instalar Antigravity CLI automáticamente</button>
+              <button class="ob-btn ob-btn-secondary ob-btn-open-url" type="button" data-url="https://antigravity.google">Abrir antigravity.google</button>
+              <button class="ob-btn ob-btn-ghost ob-btn-open-url" type="button" data-url="https://github.com/google-antigravity/antigravity-cli">Guía GitHub</button>
+            </div>
+            <div class="ob-cmd-row">
+              <code id="agy-install-cmd-2" class="ob-cmd-code">irm https://antigravity.google/cli/install.ps1 | iex</code>
+              <button class="ob-btn ob-btn-secondary ob-btn-copy-cmd" type="button" data-copy-target="agy-install-cmd-2">Copiar</button>
+            </div>
+          </div>
+
+          <div id="agy-installed-bar" class="ob-installed-bar" hidden>
+            <div class="ob-installed-info">
+              <span class="ob-status-dot-ok" aria-hidden="true"></span>
+              <span>Antigravity CLI instalado y detectado</span>
+              <span class="ob-badge ob-badge-ready">Listo</span>
+            </div>
+            <button id="btn-open-reinstall-modal" class="ob-btn ob-btn-ghost ob-btn-compact" type="button">Reinstalar Antigravity CLI</button>
+          </div>
+
+          <div id="install-status-2" class="ob-install-status" hidden></div>
+          <div id="agy-cli-error-slot" class="ob-error-slot"></div>
+        </div>
+
+        <!-- Bloque B: Sesión de Google y Conexión (depende de agy instalado) -->
+        <div id="card-agy-auth" class="ob-card is-locked" aria-disabled="true">
+          <div class="ob-card-header">
+            <div>
+              <h2>Sesión de Google y Conexión <span class="ob-req-tag">Obligatorio</span></h2>
+              <p class="ob-muted">Inicia sesión con tu cuenta Google (sin consolas) y valida tu cuota con <strong>0 tokens</strong>.</p>
+            </div>
+            <span id="agy-status-badge" class="ob-badge ob-badge-neutral">Sin verificar</span>
+          </div>
+
+          <div id="auth-lock-notice" class="ob-lock-notice">
+            Instala Antigravity CLI arriba para habilitar la conexión con Google.
+          </div>
+
+          <div class="ob-conn-bar">
+            <div id="agy-connection-banner" class="ob-conn-banner">
+              <span class="ob-conn-dot" aria-hidden="true"></span>
+              <span id="agy-connection-text">Sin conexión activa · Sin datos de cuota que mostrar</span>
+            </div>
+            <button id="btn-agy-verify" class="ob-btn ob-btn-secondary ob-btn-compact" type="button" title="Consultar estado y cuota sin consumir tokens">
+              <svg class="ob-refresh-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+              </svg>
+              <span>Verificar (0 tokens)</span>
+            </button>
+          </div>
+
+          <div class="ob-auth-actions">
+            <button id="btn-agy-login" class="ob-btn ob-btn-primary" type="button">Iniciar sesión con Google</button>
+            <div id="manual-mode-wrap" class="ob-switch-wrap">
+              <button id="btn-no-browser-toggle" class="ob-switch" type="button" role="switch" aria-checked="false" aria-labelledby="lbl-manual-mode" title="Despliega el enlace y código de autorización manual de inmediato">
+                <span class="ob-switch-thumb"></span>
+              </button>
+              <label id="lbl-manual-mode" class="ob-switch-label" for="btn-no-browser-toggle">Modo enlace manual</label>
+            </div>
+          </div>
+
+          <div id="manual-mode-hint" class="ob-inline-hint" hidden>
+            Usará enlace y código de autorización manual si el navegador no regresa solo.
+          </div>
+
+          <!-- Panel interactivo de código OAuth y verificación de cuenta Google -->
+          <div id="agy-interactive-panel" class="ob-interactive-panel" hidden>
+            <div id="agy-interactive-msg" class="ob-interactive-msg">Iniciando autenticación con Google...</div>
+
+            <div id="agy-code-box" class="ob-interactive-sub" hidden>
+              <div class="ob-btn-row">
+                <button id="btn-open-auth-url" class="ob-btn ob-btn-secondary" type="button">Abrir enlace de Google en navegador</button>
+              </div>
+              <div class="ob-input-group">
+                <input id="input-agy-code" class="ob-input" type="text" placeholder="Pega aquí el código de autorización (o URL callback)" autocomplete="off" spellcheck="false">
+                <button id="btn-submit-agy-code" class="ob-btn ob-btn-primary" type="button">Enviar código</button>
+              </div>
+            </div>
+
+            <div id="agy-verify-box" class="ob-interactive-sub" hidden>
+              <p class="ob-muted">Google solicita verificar tu cuenta gratuitamente antes de activar tu plan personal. Ábrelo, complétalo y luego pulsa Reintentar:</p>
+              <div class="ob-btn-row">
+                <button id="btn-open-verify-url" class="ob-btn ob-btn-primary" type="button">Verificar mi cuenta en Google</button>
+                <button id="btn-retry-verify" class="ob-btn ob-btn-secondary" type="button">Ya verifiqué — Reintentar</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="agy-error-slot" class="ob-error-slot"></div>
+        </div>
+
+        <!-- Bloque C: Preset de Consumo (depende de agy + Google verificados) -->
+        <div id="card-preset" class="ob-card is-locked" aria-disabled="true">
+          <div class="ob-card-header">
+            <div>
+              <h2>Preset de consumo de inteligencia</h2>
+              <p class="ob-muted">Puedes cambiar este modo en cualquier momento desde Configuración (⚙).</p>
+            </div>
+          </div>
+
+          <div id="preset-lock-notice" class="ob-lock-notice">
+            Completa la conexión con Google para habilitar este bloque.
+          </div>
+
+          <div class="ob-preset-grid" role="radiogroup" aria-label="Preset de consumo">
+            <button id="preset-card-efficient" class="ob-preset-card is-selected" type="button" data-preset="efficient" role="radio" aria-checked="true">
+              <div class="ob-preset-title-row">
+                <span class="ob-preset-name">Eficiente</span>
+                <span class="ob-preset-pill">Recomendado</span>
+              </div>
+              <p id="preset-desc-efficient" class="ob-preset-desc">Ahorra cuota con el modelo base y MCPs opcionales apagados.</p>
+            </button>
+            <button id="preset-card-maximum" class="ob-preset-card" type="button" data-preset="maximum" role="radio" aria-checked="false">
+              <div class="ob-preset-title-row">
+                <span class="ob-preset-name">Máximo</span>
+              </div>
+              <p id="preset-desc-maximum" class="ob-preset-desc">Usa el modelo más capaz en análisis profundo con iluminación MCP activa.</p>
+            </button>
+            <button id="preset-card-custom" class="ob-preset-card" type="button" data-preset="custom" role="radio" aria-checked="false">
+              <div class="ob-preset-title-row">
+                <span class="ob-preset-name">Custom</span>
+              </div>
+              <p id="preset-desc-custom" class="ob-preset-desc">Elige manualmente familia, esfuerzo y herramientas MCP de iluminación.</p>
+            </button>
+          </div>
+
+          <div id="custom-models-panel" class="ob-custom-panel" hidden>
+            <div class="ob-custom-header">
+              <span class="ob-custom-title">Configuración personalizada</span>
+              <button id="btn-refresh-models" class="ob-btn ob-btn-ghost ob-btn-xs" type="button">Actualizar lista</button>
+            </div>
+            <div class="ob-custom-grid">
+              <div class="ob-custom-group">
+                <span class="ob-custom-role">Modelo Base (LOW)</span>
+                <div class="ob-custom-selects">
+                  <select id="select-base-family" class="ob-select" aria-label="Familia del modelo base"></select>
+                  <select id="select-base-effort" class="ob-select" aria-label="Esfuerzo del modelo base"></select>
+                </div>
+              </div>
+              <div class="ob-custom-group">
+                <span class="ob-custom-role">Modelo Avanzado (HIGH)</span>
+                <div class="ob-custom-selects">
+                  <select id="select-adv-family" class="ob-select" aria-label="Familia del modelo avanzado"></select>
+                  <select id="select-adv-effort" class="ob-select" aria-label="Esfuerzo del modelo avanzado"></select>
+                </div>
+              </div>
+            </div>
+            <div id="custom-validation-banner" class="ob-custom-banner" role="status" hidden></div>
+            <div class="ob-custom-mcp-row">
+              <span class="ob-custom-mcp-label">Habilitar herramientas MCP de iluminación</span>
+              <button id="switch-custom-mcp" class="ob-switch" type="button" role="switch" aria-checked="false" aria-label="Habilitar MCP de iluminación">
+                <span class="ob-switch-thumb" aria-hidden="true"></span>
+              </button>
+            </div>
+            <div id="custom-refresh-status" class="ob-custom-refresh-hint" hidden></div>
+          </div>
+        </div>
+
+        <!-- Bloque D: Personalización Opcional Colapsable -->
+        <details id="ob-optional-profile" class="ob-card ob-details is-locked" aria-disabled="true">
+          <summary class="ob-details-summary">
+            <span class="ob-details-title">
+              <span>Personalización rápida</span>
+              <span class="ob-opt-tag">Opcional</span>
+            </span>
+            <span class="ob-details-right">
+              <span id="profile-summary-meta" class="ob-details-meta">7 módulos · 0 apps</span>
+              <span class="ob-details-cta">
+                <span class="ob-cta-open">Configurar</span>
+                <span class="ob-cta-close">Ocultar</span>
+                <svg class="ob-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </span>
+            </span>
+          </summary>
+
+          <div id="profile-lock-notice" class="ob-lock-notice">
+            Completa la conexión con Google para habilitar este bloque.
+          </div>
+
+          <div class="ob-details-body">
+            <div class="ob-field">
+              <label for="input-user-name">¿Cómo prefieres que Akai te llame?</label>
+              <input id="input-user-name" class="ob-input" type="text" placeholder="Ej. Alex (opcional, se guarda en tu memoria LTM)">
+            </div>
+            <div class="ob-field">
+              <label>Módulos Fast-Path (0 tokens):</label>
+              <div id="ob-modules-grid" class="ob-chips-wrap"></div>
+            </div>
+            <div class="ob-field">
+              <label>Aplicaciones favoritas detectadas:</label>
+              <div id="ob-apps-grid" class="ob-chips-wrap"></div>
+              <div class="ob-custom-app-row">
+                <input id="input-custom-app-name" class="ob-input" type="text" placeholder="Nombre (ej. Notion)">
+                <input id="input-custom-app-path" class="ob-input" type="text" placeholder="Ruta o ejecutable (ej. notion.exe)">
+                <button id="btn-add-custom-app" class="ob-btn ob-btn-secondary" type="button">Añadir</button>
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <div id="complete-status-box" class="ob-status-box" hidden></div>
+        <div id="complete-error-slot" class="ob-error-slot"></div>
+      </section>
+    </main>
+
+    <!-- Barra inferior fija -->
+    <footer class="ob-footer">
+      <div class="ob-footer-left">
+        <button id="btn-back-step1" class="ob-btn ob-btn-ghost" type="button" hidden>← Requisitos</button>
+        <span id="finish-requirement-hint" class="ob-footer-hint">Requiere Antigravity CLI y cuenta Google activa para finalizar</span>
+      </div>
+      <div class="ob-footer-right">
+        <button id="btn-next-step2" class="ob-btn ob-btn-primary" type="button">Continuar a Conexión →</button>
+        <button id="btn-finish-onboarding" class="ob-btn ob-btn-primary" type="button" disabled hidden>Finalizar y comenzar</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Modal de confirmación para reinstalar Antigravity CLI -->
+  <div id="reinstall-modal" class="ob-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="reinstall-modal-title" hidden>
+    <div class="ob-modal">
+      <h3 id="reinstall-modal-title" class="ob-modal-title">¿Reinstalar Antigravity CLI?</h3>
+      <p class="ob-modal-text">
+        Se reemplazará tu instalación actual de <code>agy</code> descargando de nuevo el binario oficial.
+      </p>
+      <p class="ob-modal-warn">
+        <strong>Advertencia:</strong> requiere conexión a internet estable y puede interrumpir sesiones activas de <code>agy</code>. Akai respaldará automáticamente tu binario previo para restaurarlo si la descarga falla.
+      </p>
+      <div class="ob-modal-actions">
+        <button id="btn-cancel-reinstall" class="ob-btn ob-btn-secondary" type="button">Cancelar</button>
+        <button id="btn-confirm-reinstall" class="ob-btn ob-btn-primary" type="button">Sí, reinstalar ahora</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="onboarding_models.js"></script>
+  <script src="onboarding.js"></script>
+</body>
+</html>

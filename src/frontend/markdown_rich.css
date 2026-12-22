@@ -1,0 +1,570 @@
+/* ==========================================================================
+   AKAI OS ASSISTANT — RICH MARKDOWN & KATEX STYLES (FLAT MATTE DARK)
+   Spec 030: Paridad visual Dock (#preview-content) y Expanded (#expanded-content)
+   ========================================================================== */
+
+/* Contención horizontal estricta para contenido enriquecido */
+#preview-content .akai-table-wrap,
+#expanded-content .akai-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  margin: 10px 0;
+  border-radius: 10px;
+  background: var(--surface-recessed);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--surface-specular);
+}
+
+#preview-content .akai-table-wrap {
+  margin: 7px 0;
+  border-radius: 8px;
+}
+
+.akai-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+  line-height: 1.4;
+  color: var(--text-platinum);
+}
+
+#preview-content .akai-table {
+  font-size: 0.74rem;
+  line-height: 1.35;
+}
+
+.akai-table th,
+.akai-table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  border-right: 1px solid rgba(255, 255, 255, 0.04);
+  vertical-align: top;
+  user-select: text;
+}
+
+#preview-content .akai-table th,
+#preview-content .akai-table td {
+  padding: 5px 8px;
+}
+
+.akai-table th:last-child,
+.akai-table td:last-child {
+  border-right: none;
+}
+
+.akai-table thead th {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-white);
+  font-weight: 600;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.akai-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.akai-table tbody tr:nth-child(even) {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.akai-table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.akai-align-left {
+  text-align: left;
+}
+
+.akai-align-center {
+  text-align: center;
+}
+
+.akai-align-right {
+  text-align: right;
+}
+
+/* ==========================================================================
+   BLOQUES DE CÓDIGO INTERACTIVOS CON BOTÓN COPIAR
+   ========================================================================== */
+#preview-content .code-block,
+#expanded-content .code-block {
+  max-width: 100%;
+  background: var(--surface-recessed);
+  border: 1px solid var(--border-subtle);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+#preview-content .code-header,
+#expanded-content .code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.code-lang {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.code-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 68px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-elevated);
+  color: var(--text-platinum);
+  font-family: var(--font-base);
+  font-size: 0.68rem;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0.1px;
+  cursor: pointer;
+  flex-shrink: 0;
+  user-select: none;
+  transition: background var(--duration-micro) var(--ease-cinematic),
+              border-color var(--duration-micro) var(--ease-cinematic),
+              color var(--duration-micro) var(--ease-cinematic);
+}
+
+#preview-content .code-copy-btn {
+  min-width: 62px;
+  height: 20px;
+  padding: 0 6px;
+  font-size: 0.65rem;
+}
+
+.code-copy-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+  color: var(--text-white);
+}
+
+.code-copy-btn.is-copied {
+  background: var(--accent-crimson-tint);
+  border-color: var(--accent-crimson-border);
+  color: var(--text-white);
+}
+
+.code-copy-btn.is-copied .code-copy-icon {
+  color: var(--accent-crimson-bright);
+}
+
+.code-copy-icon {
+  width: 13px;
+  height: 13px;
+  display: block;
+  flex-shrink: 0;
+}
+
+#preview-content .code-content,
+#expanded-content .code-content {
+  margin: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
+  font-family: var(--font-mono);
+  color: var(--text-platinum);
+  user-select: text;
+}
+
+#preview-content .code-content code,
+#expanded-content .code-content code {
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font-size: inherit;
+  user-select: text;
+}
+
+/* ==========================================================================
+   CALLOUTS (FLAT MATTE DARK + REGLA DEL ROJO PURO)
+   ========================================================================== */
+.akai-callout {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-default);
+  border-left: 3px solid rgba(229, 228, 226, 0.55);
+  box-shadow: var(--surface-specular);
+  color: var(--text-platinum);
+}
+
+#preview-content .akai-callout {
+  margin: 7px 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+}
+
+.callout-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 5px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.35px;
+  color: var(--text-white);
+}
+
+#preview-content .callout-header {
+  font-size: 0.72rem;
+  margin-bottom: 4px;
+}
+
+.callout-icon {
+  width: 14px;
+  height: 14px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.callout-body {
+  font-size: 0.86rem;
+  line-height: 1.48;
+  color: var(--text-platinum);
+}
+
+#preview-content .callout-body {
+  font-size: 0.77rem;
+  line-height: 1.4;
+}
+
+.callout-body > :first-child {
+  margin-top: 0;
+}
+
+.callout-body > :last-child {
+  margin-bottom: 0;
+}
+
+.callout-note {
+  background: var(--surface-elevated);
+  border-color: var(--border-default);
+  border-left-color: rgba(229, 228, 226, 0.55);
+}
+
+.callout-note .callout-header,
+.callout-note .callout-icon {
+  color: var(--text-platinum);
+}
+
+.callout-tip {
+  background: var(--surface-elevated);
+  border-color: var(--border-default);
+  border-left-color: var(--text-white);
+}
+
+.callout-tip .callout-header,
+.callout-tip .callout-icon {
+  color: var(--text-white);
+}
+
+.callout-important {
+  background: rgba(214, 11, 11, 0.08);
+  border-color: rgba(214, 11, 11, 0.34);
+  border-left-color: var(--accent-crimson);
+}
+
+.callout-important .callout-icon {
+  color: var(--accent-crimson-bright);
+}
+
+.callout-important .callout-title {
+  color: var(--text-white);
+}
+
+.callout-warning {
+  background: rgba(214, 11, 11, 0.11);
+  border-color: rgba(225, 29, 46, 0.42);
+  border-left-color: var(--accent-crimson-bright);
+}
+
+.callout-warning .callout-header,
+.callout-warning .callout-icon {
+  color: var(--accent-crimson-bright);
+}
+
+.callout-caution {
+  background: rgba(158, 8, 8, 0.16);
+  border-color: var(--accent-crimson-border);
+  border-left-color: var(--accent-crimson-deep);
+}
+
+.callout-caution .callout-icon {
+  color: var(--accent-crimson-bright);
+}
+
+.callout-caution .callout-title {
+  color: var(--text-white);
+}
+
+/* ==========================================================================
+   CITAS AGRUPADAS, LISTAS ANIDADAS Y CHECKLISTS INTERACTIVOS
+   ========================================================================== */
+#preview-content .akai-quote {
+  border-left: 3px solid var(--accent-crimson);
+  padding: 6px 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 0 7px 7px 0;
+  margin: 7px 0;
+  color: var(--text-secondary);
+  font-style: italic;
+}
+
+#preview-content ul ul,
+#preview-content ul ol,
+#preview-content ol ul,
+#preview-content ol ol,
+#expanded-content ul ul,
+#expanded-content ul ol,
+#expanded-content ol ul,
+#expanded-content ol ol {
+  margin: 4px 0 2px 0;
+}
+
+#preview-content ul ul,
+#expanded-content ul ul {
+  list-style-type: circle;
+}
+
+#preview-content ul ul ul,
+#expanded-content ul ul ul {
+  list-style-type: square;
+}
+
+#preview-content ul.akai-checklist,
+#expanded-content ul.akai-checklist {
+  list-style: none;
+  padding-left: 2px;
+}
+
+.akai-check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.akai-check-btn {
+  position: relative;
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid var(--border-hover);
+  background: var(--surface-recessed);
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background var(--duration-micro) var(--ease-cinematic),
+              border-color var(--duration-micro) var(--ease-cinematic);
+}
+
+#preview-content .akai-check-btn {
+  width: 13px;
+  height: 13px;
+  margin-top: 3px;
+}
+
+.akai-check-item:hover .akai-check-btn {
+  border-color: var(--text-platinum);
+}
+
+.akai-check-item.is-checked .akai-check-btn,
+.akai-check-btn[aria-checked="true"] {
+  background: var(--accent-crimson);
+  border-color: var(--accent-crimson-bright);
+}
+
+.akai-check-item.is-checked .akai-check-btn::after,
+.akai-check-btn[aria-checked="true"]::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--text-white);
+  border-width: 0 1.8px 1.8px 0;
+  transform: rotate(45deg);
+}
+
+#preview-content .akai-check-item.is-checked .akai-check-btn::after,
+#preview-content .akai-check-btn[aria-checked="true"]::after {
+  left: 3px;
+  top: 0.5px;
+  width: 3.5px;
+  height: 7px;
+}
+
+.akai-check-label {
+  flex: 1;
+  min-width: 0;
+  transition: color var(--duration-micro) var(--ease-cinematic);
+}
+
+.akai-check-item.is-checked .akai-check-label {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+/* ==========================================================================
+   KATEX OFFLINE (FLAT MATTE DARK)
+   ========================================================================== */
+.katex {
+  color: var(--text-white);
+  font-size: 1.02em;
+}
+
+#preview-content .katex {
+  font-size: 0.94em;
+}
+
+.katex-display {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  margin: 10px 0;
+  padding: 6px 4px;
+  text-align: center;
+}
+
+#preview-content .katex-display {
+  margin: 6px 0;
+  padding: 4px 2px;
+}
+
+.akai-inline-math {
+  display: inline;
+  vertical-align: baseline;
+}
+
+.akai-inline-math.is-scrollable {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  vertical-align: middle;
+  padding: 3px 3px 5px 1px;
+}
+
+/* ==========================================================================
+   SELECCIÓN DE TEXTO LEGIBLE EN PREVIEW COMPACTO
+   ========================================================================== */
+#preview-content,
+#preview-content * {
+  user-select: text;
+}
+
+#preview-content .code-copy-btn,
+#preview-content .code-copy-btn *,
+#preview-content .akai-check-btn,
+#preview-content .card-index {
+  user-select: none;
+}
+
+/* ==========================================================================
+   SCROLLBARS COMPACTOS MATE (TABLAS, CÓDIGO, FÓRMULAS Y PREVIEW)
+   ========================================================================== */
+#preview-content::-webkit-scrollbar,
+.akai-table-wrap::-webkit-scrollbar,
+#preview-content .code-content::-webkit-scrollbar,
+#expanded-content .code-content::-webkit-scrollbar,
+.katex-display::-webkit-scrollbar,
+.akai-inline-math.is-scrollable::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+#preview-content::-webkit-scrollbar-track,
+.akai-table-wrap::-webkit-scrollbar-track,
+#preview-content .code-content::-webkit-scrollbar-track,
+#expanded-content .code-content::-webkit-scrollbar-track,
+.katex-display::-webkit-scrollbar-track,
+.akai-inline-math.is-scrollable::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+#preview-content::-webkit-scrollbar-thumb,
+.akai-table-wrap::-webkit-scrollbar-thumb,
+#preview-content .code-content::-webkit-scrollbar-thumb,
+#expanded-content .code-content::-webkit-scrollbar-thumb,
+.katex-display::-webkit-scrollbar-thumb,
+.akai-inline-math.is-scrollable::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+}
+
+#preview-content::-webkit-scrollbar-thumb:hover,
+.akai-table-wrap::-webkit-scrollbar-thumb:hover,
+#preview-content .code-content::-webkit-scrollbar-thumb:hover,
+#expanded-content .code-content::-webkit-scrollbar-thumb:hover,
+.katex-display::-webkit-scrollbar-thumb:hover,
+.akai-inline-math.is-scrollable::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+/* ==========================================================================
+   DEEP FOCUS (NEON HIGH) — DOCK & VENTANA EXPANDIDA
+   ========================================================================== */
+#dock-container.dock-deep-focus #preview-content .akai-table-wrap,
+#expanded-window.dock-deep-focus #expanded-content .akai-table-wrap,
+#dock-container.dock-deep-focus #preview-content .code-block,
+#expanded-window.dock-deep-focus #expanded-content .code-block {
+  background: var(--surface-recessed);
+  border-color: var(--border-default);
+}
+
+#dock-container.dock-deep-focus #preview-content .callout-note,
+#dock-container.dock-deep-focus #preview-content .callout-tip,
+#expanded-window.dock-deep-focus #expanded-content .callout-note,
+#expanded-window.dock-deep-focus #expanded-content .callout-tip {
+  background: var(--surface-deep-focus);
+  border-color: var(--border-default);
+}
+
+#dock-container.dock-deep-focus #preview-content .code-copy-btn,
+#expanded-window.dock-deep-focus #expanded-content .code-copy-btn {
+  background: var(--surface-deep-focus);
+  border-color: var(--border-default);
+}
+
+#dock-container.dock-deep-focus #preview-content .code-copy-btn.is-copied,
+#expanded-window.dock-deep-focus #expanded-content .code-copy-btn.is-copied {
+  background: var(--accent-crimson-tint);
+  border-color: var(--accent-crimson-border);
+}
+
+/* ==========================================================================
+   ACCESIBILIDAD: MOVIMIENTO REDUCIDO
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  #preview-content,
+  .akai-inline-math,
+  .code-copy-btn,
+  .akai-check-btn,
+  .akai-check-label {
+    transition-duration: 0ms !important;
+  }
+}
