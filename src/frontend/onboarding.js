@@ -16,6 +16,7 @@
   const state = {
     step: 1,
     preset: 'efficient',
+    customModelsValid: true,
     agyInstalled: false,
     agyVerified: false,
     loginFlowActive: false,
@@ -129,35 +130,22 @@
     setLockedState('card-preset', 'preset-lock-notice', canCustomize);
     setLockedState('ob-optional-profile', 'profile-lock-notice', canCustomize);
 
-    const optDetails = el('ob-optional-profile');
-    if (optDetails && !canCustomize) optDetails.open = false;
-
-    const loginBtn = el('btn-agy-login');
-    if (loginBtn) {
-      loginBtn.disabled = !canAuth || state.busy;
-      loginBtn.className = state.agyVerified ? 'ob-btn ob-btn-secondary' : 'ob-btn ob-btn-primary';
-      loginBtn.textContent = state.agyVerified ? 'Re-autenticar / Cambiar cuenta' : 'Iniciar sesión con Google';
-    }
-
-    const verifyBtn = el('btn-agy-verify');
-    if (verifyBtn) {
-      verifyBtn.disabled = !canAuth || state.busy;
-      const icon = verifyBtn.querySelector('.ob-refresh-icon');
-      if (icon) icon.classList.toggle('is-spinning', state.verifyingConnection);
-    }
-
-    const showManualToggle = Boolean(canAuth && (!state.agyVerified || state.loginFlowActive));
-    hideEl('manual-mode-wrap', !showManualToggle);
-    hideEl('manual-mode-hint', !showManualToggle || !state.manualLinkMode);
-
+    const opt = el('ob-optional-profile');
+    if (opt && !canCustomize) opt.open = false;
+    const lb = el('btn-agy-login');
+    if (lb) { lb.disabled = !canAuth || state.busy; lb.className = state.agyVerified ? 'ob-btn ob-btn-secondary' : 'ob-btn ob-btn-primary'; lb.textContent = state.agyVerified ? 'Re-autenticar / Cambiar cuenta' : 'Iniciar sesión con Google'; }
+    const vb = el('btn-agy-verify');
+    if (vb) { vb.disabled = !canAuth || state.busy; const ic = vb.querySelector('.ob-refresh-icon'); if (ic) ic.classList.toggle('is-spinning', state.verifyingConnection); }
+    const showManual = Boolean(canAuth && (!state.agyVerified || state.loginFlowActive));
+    hideEl('manual-mode-wrap', !showManual);
+    hideEl('manual-mode-hint', !showManual || !state.manualLinkMode);
     setDisabled('btn-no-browser-toggle', !canAuth || state.busy);
     setDisabled('btn-install-agy-2', state.busy);
     setDisabled('btn-open-reinstall-modal', !canAuth || state.busy);
     setDisabled('btn-confirm-reinstall', state.busy);
-
     const finishBtn = el('btn-finish-onboarding');
     if (finishBtn) {
-      finishBtn.disabled = !canCustomize || state.busy;
+      finishBtn.disabled = !canCustomize || state.busy || (state.preset === 'custom' && !state.customModelsValid);
       finishBtn.textContent = state.isExistingSetup ? 'Guardar' : 'Finalizar y comenzar';
     }
 
@@ -319,13 +307,26 @@
   }
 
   function selectPreset(preset) {
-    state.preset = preset === 'maximum' ? 'maximum' : 'efficient';
-    [['preset-card-efficient', 'efficient'], ['preset-card-maximum', 'maximum']].forEach(function (pair) {
+    state.preset = (preset === 'maximum' || preset === 'custom') ? preset : 'efficient';
+    [['preset-card-efficient', 'efficient'], ['preset-card-maximum', 'maximum'], ['preset-card-custom', 'custom']].forEach(function (pair) {
       const card = el(pair[0]);
       const active = state.preset === pair[1];
       if (card) { card.classList.toggle('is-selected', active); card.setAttribute('aria-checked', String(active)); }
     });
+    if (window.AkaiOnboardingModels) window.AkaiOnboardingModels.setPanelVisible(state.preset === 'custom');
+    syncAgyControls();
   }
+
+  window.focusOnboardingSection = function (section, openCustom) {
+    if (section === 'preset' || openCustom) {
+      setStep(2);
+      if (openCustom) selectPreset('custom');
+      const target = el('card-preset');
+      if (target && typeof target.scrollIntoView === 'function') {
+        setTimeout(function () { target.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 60);
+      }
+    }
+  };
 
   function renderModulesChips() {
     const grid = el('ob-modules-grid');
@@ -652,6 +653,7 @@
 
   async function finishOnboarding() {
     if (!hasApi('complete_onboarding') || state.busy || !state.agyVerified) return;
+    if (state.preset === 'custom' && !state.customModelsValid) return;
     state.busy = true;
     clearErrorCard('complete-error-slot');
     syncAgyControls();
@@ -661,6 +663,9 @@
     try {
       const res = await window.pywebview.api.complete_onboarding({
         preset: state.preset,
+        custom_models: (state.preset === 'custom' && window.AkaiOnboardingModels)
+          ? window.AkaiOnboardingModels.getPayload()
+          : null,
         user_name: userName || null,
         enabled_modules: state.enabledModules,
         selected_apps: selectedApps,
@@ -718,7 +723,16 @@
       const init = await window.pywebview.api.get_initial_state();
       state.isExistingSetup = Boolean(init && (init.onboarding_completed || init.has_saved_config));
       if (init && init.audit) renderAuditReport(init.audit);
+      if (window.AkaiOnboardingModels && init) {
+        window.AkaiOnboardingModels.hydrate(init.models_catalog, init.custom_models, init.preset_summary, function (ok) {
+          state.customModelsValid = Boolean(ok);
+          syncAgyControls();
+        });
+      }
       if (init && init.preset) selectPreset(init.preset);
+      if (init && (init.initial_focus || init.open_custom)) {
+        window.focusOnboardingSection(init.initial_focus, Boolean(init.open_custom));
+      }
       if (init && init.profile) {
         if (init.profile.name && el('input-user-name')) el('input-user-name').value = String(init.profile.name);
         if (init.profile.enabled_modules && Object.keys(init.profile.enabled_modules).length) {
@@ -765,6 +779,7 @@
       ['btn-finish-onboarding', finishOnboarding],
       ['preset-card-efficient', function () { selectPreset('efficient'); }],
       ['preset-card-maximum', function () { selectPreset('maximum'); }],
+      ['preset-card-custom', function () { selectPreset('custom'); }],
       ['btn-open-auth-url', function () { openExternal(state.dynamicAuthUrl); }],
       ['btn-open-verify-url', function () { openExternal(state.dynamicVerifyUrl); }],
       ['btn-no-browser-toggle', toggleManualLinkMode],
@@ -782,33 +797,21 @@
     });
 
     const reinstallModal = el('reinstall-modal');
-    if (reinstallModal) {
-      reinstallModal.addEventListener('click', function (e) {
-        if (e.target === reinstallModal && !state.busy) closeReinstallModal();
-      });
-    }
-    document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && state.reinstallModalOpen && !state.busy) closeReinstallModal();
-    });
+    if (reinstallModal) reinstallModal.addEventListener('click', function (e) { if (e.target === reinstallModal && !state.busy) closeReinstallModal(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && state.reinstallModalOpen && !state.busy) closeReinstallModal(); });
     el('input-agy-code').addEventListener('keydown', function (e) { if (e.key === 'Enter') submitAgyCode(); });
-
-    document.querySelectorAll('.ob-btn-open-url').forEach(function (btn) {
-      btn.addEventListener('click', function () { openExternal(btn.getAttribute('data-url')); });
-    });
-
+    document.querySelectorAll('.ob-btn-open-url').forEach(function (btn) { btn.addEventListener('click', function () { openExternal(btn.getAttribute('data-url')); }); });
     document.querySelectorAll('.ob-btn-copy-cmd').forEach(function (btn) {
       btn.addEventListener('click', function () {
         const targetId = btn.getAttribute('data-copy-target');
         const codeNode = targetId ? el(targetId) : null;
         if (!codeNode || !navigator.clipboard) return;
         navigator.clipboard.writeText(codeNode.textContent.trim()).then(function () {
-          const prev = btn.textContent;
-          btn.textContent = 'Copiado';
+          const prev = btn.textContent; btn.textContent = 'Copiado';
           setTimeout(function () { btn.textContent = prev; }, 1400);
         }).catch(function () {});
       });
     });
-
     el('ob-titlebar').addEventListener('mousedown', function (e) {
       if (e.button !== 0 || e.target.closest('button')) return;
       if (hasApi('start_drag_onboarding')) window.pywebview.api.start_drag_onboarding();
@@ -817,6 +820,12 @@
 
   document.addEventListener('DOMContentLoaded', function () {
     bindEvents();
+    if (window.AkaiOnboardingModels) {
+      window.AkaiOnboardingModels.bind(function (ok) {
+        state.customModelsValid = Boolean(ok);
+        syncAgyControls();
+      });
+    }
     setManualLinkMode(false);
     setStep(1);
     if (window.pywebview && window.pywebview.api) {

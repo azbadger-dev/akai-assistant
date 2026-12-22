@@ -197,17 +197,54 @@
           <div class="ob-preset-grid" role="radiogroup" aria-label="Preset de consumo">
             <button id="preset-card-efficient" class="ob-preset-card is-selected" type="button" data-preset="efficient" role="radio" aria-checked="true">
               <div class="ob-preset-title-row">
-                <span class="ob-preset-name">Eficiente (Ahorro de Tokens)</span>
+                <span class="ob-preset-name">Eficiente</span>
                 <span class="ob-preset-pill">Recomendado</span>
               </div>
-              <p class="ob-preset-desc">Usa <code>Hydrogen Low</code> como base y <code>Hydrogen High</code> en consultas complejas, con MCPs opcionales apagados para ahorrar cuota.</p>
+              <p id="preset-desc-efficient" class="ob-preset-desc">Ahorra cuota con el modelo base y MCPs opcionales apagados.</p>
             </button>
             <button id="preset-card-maximum" class="ob-preset-card" type="button" data-preset="maximum" role="radio" aria-checked="false">
               <div class="ob-preset-title-row">
-                <span class="ob-preset-name">Máximo (Inteligencia Extendida)</span>
+                <span class="ob-preset-name">Máximo</span>
               </div>
-              <p class="ob-preset-desc">Usa <code>Hydrogen High</code> como base y <code>Neon High</code> en análisis profundo, con herramientas completas de iluminación MCP activas.</p>
+              <p id="preset-desc-maximum" class="ob-preset-desc">Usa el modelo más capaz en análisis profundo con iluminación MCP activa.</p>
             </button>
+            <button id="preset-card-custom" class="ob-preset-card" type="button" data-preset="custom" role="radio" aria-checked="false">
+              <div class="ob-preset-title-row">
+                <span class="ob-preset-name">Custom</span>
+              </div>
+              <p id="preset-desc-custom" class="ob-preset-desc">Elige manualmente familia, esfuerzo y herramientas MCP de iluminación.</p>
+            </button>
+          </div>
+
+          <div id="custom-models-panel" class="ob-custom-panel" hidden>
+            <div class="ob-custom-header">
+              <span class="ob-custom-title">Configuración personalizada</span>
+              <button id="btn-refresh-models" class="ob-btn ob-btn-ghost ob-btn-xs" type="button">Actualizar lista</button>
+            </div>
+            <div class="ob-custom-grid">
+              <div class="ob-custom-group">
+                <span class="ob-custom-role">Modelo Base (LOW)</span>
+                <div class="ob-custom-selects">
+                  <select id="select-base-family" class="ob-select" aria-label="Familia del modelo base"></select>
+                  <select id="select-base-effort" class="ob-select" aria-label="Esfuerzo del modelo base"></select>
+                </div>
+              </div>
+              <div class="ob-custom-group">
+                <span class="ob-custom-role">Modelo Avanzado (HIGH)</span>
+                <div class="ob-custom-selects">
+                  <select id="select-adv-family" class="ob-select" aria-label="Familia del modelo avanzado"></select>
+                  <select id="select-adv-effort" class="ob-select" aria-label="Esfuerzo del modelo avanzado"></select>
+                </div>
+              </div>
+            </div>
+            <div id="custom-validation-banner" class="ob-custom-banner" role="status" hidden></div>
+            <div class="ob-custom-mcp-row">
+              <span class="ob-custom-mcp-label">Habilitar herramientas MCP de iluminación</span>
+              <button id="switch-custom-mcp" class="ob-switch" type="button" role="switch" aria-checked="false" aria-label="Habilitar MCP de iluminación">
+                <span class="ob-switch-thumb" aria-hidden="true"></span>
+              </button>
+            </div>
+            <div id="custom-refresh-status" class="ob-custom-refresh-hint" hidden></div>
           </div>
         </div>
 
@@ -290,6 +327,7 @@
     </div>
   </div>
 
+  <script src="onboarding_models.js"></script>
   <script src="onboarding.js"></script>
 </body>
 </html>

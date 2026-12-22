@@ -1,0 +1,25 @@
+# Planilla de Certificación QA — Spec 040: Resolución Dinámica de Modelos y Preset Custom
+
+**Estado:** APROBADA (`13/13 PASS` — 100%)
+**Métricas verificadas:** `qa_baseline.py --all` PASS (`180` tests OK, `model_resolver.py` = `662/850` líneas, caché en caliente = `0.246 ms < 5 ms`, `0` procesos zombi, `config.json` y `src/akai_brain/` intactos)
+
+## Paso 1 — Harness Base Obligatorio
+- [x] **QA-01:** Ejecutar `./.venv/Scripts/python.exe tools/qa_baseline.py --all` y verificar resultado global `PASS` (incluyendo compilación, modularidad, privacidad, higiene Git, recursos y suite `unittest`: `180 tests OK`).
+
+## Paso 2 — Lógica Pura y Contratos (`unittest`)
+- [x] **QA-02:** Verificar parseo de salida real de `agy models` (CLI vivo `['neon', 'carbon', 'helium', 'hydrogen']` + `test_parse_real_agy_output_excludes_orchestrators_and_claude`, incluyendo `gemini-helium-*` sin `4-`, exclusión de `Orchestrator` y `Claude`).
+- [x] **QA-03:** Verificar resolución automática de roles (`Neon` = Avanzado, `Helium` = Base sobre legacy `Hydrogen`) y escenario futuro hipotético donde `Hydrogen` y `Neon` son retirados (`test_auto_roles_and_presets_with_current_catalog`, `test_future_catalog_renames_and_partial_efforts`, `test_single_family_catalog_fallback`).
+- [x] **QA-04:** Verificar presets `efficient`, `maximum` y `custom` (MCP on/off), escritura atómica de `AGENTS.md` y `mcp_config.json`, y preservación íntegra (SHA-256) de `long_term_memory.json` y `last_session_context.json` en entorno aislado y en `test_custom_preset_materialization_mcp_toggle_and_reject_invalid`.
+- [x] **QA-05:** Verificar validación jerárquica en `model_resolver.py` y `presets_manager.py`: `Avanzado > Base` (`ok`), `Avanzado == Base` (`ok` con `warning`), `Avanzado < Base` misma familia (`ok=False`), `Avanzado < Base` distinta familia (`ok=False`), ID inexistente (`ok=False`) (`test_hierarchy_cases`).
+- [x] **QA-06:** Verificar caché local `24h` (`models_cache.json` ignorado en Git, carga promedio `0.246 ms`), fallback ante `agy models` fallido/timeout/salida corrupta sin excepciones no controladas, y migración silenciosa de IDs legacy (`gemini-4-hydrogen-*` -> `gemini-helium-low` / `gemini-4-neon-high`).
+- [x] **QA-07:** Verificar `fail_gracefully.py` (`MODEL_NOT_ALLOWED` genérico sin requerir `"neon"`, `build_model_fallback_notice` con nombres dinámicos) y `antigravity_daemon._resolve_reasoning_mode()` sin comparaciones fijas (`test_labels_summaries_fallback_and_onboarding_api`, `test_daemon_dynamic_profiles_and_model_not_allowed_classification`).
+
+## Paso 3 — Auditoría de No-Hardcodeo y Modularidad
+- [x] **QA-08:** Auditar con búsqueda en `src/` que no queden nombres fijos (`Hydrogen`/`Neon`/`Helium`) en etiquetas visibles de UI, avisos de degradación ni lógica de inferencia de modo (solo permitido en migración/fallback aislado en `model_resolver.py`, wrapper compat `build_neon_fallback_notice` en `fail_gracefully.py` y nombres de clases/IDs CSS internos; los valores `Hydrogen`/`Neon` en `src/akai_brain/AGENTS.md` corresponden al archivo en disco previo a re-materialización y `presets_manager.py` usa placeholders `{{LOW_MODEL_ID}}` / `{{HIGH_MODEL_ID}}`).
+- [x] **QA-09:** Verificar que `src/backend/model_resolver.py` tiene `662` líneas (`<= 850`) y `tools/qa_baseline.py --check-modularity` retorna `PASS` (sin inflar `core.py` con lógica de negocio).
+
+## Paso 4 — Pruebas Visuales y Funcionales Reales en PyWebView
+- [x] **QA-10:** Verificar en PyWebView real el Dock compacto (`index.html`, `#settings-module` Página 2 `data-page="1"`): bloque **Preset** en 2 filas apiladas, segmentado `Eficiente | Máximo | Custom` sin recorte horizontal (`scrollW=52 <= clientW=52`, sin solapamiento), botón `#btn-preset-edit` oculto en `efficient`/`maximum` y visible en `custom`, `#settings-profile-label` dinámico (`Base · Helium` / `Avanzado · Neon`), píldora `#status-neon-pill` dinámica (`NEON`) y llamada `open_onboarding('preset', true)`.
+- [x] **QA-11:** Verificar en PyWebView real la Ventana Expandida (`expanded.html`): píldora `#expanded-neon-pill` dinámica (`HELIUM` / `NEON` tras `setModelLabelsState`) y subtítulo de pestaña **Tokens** neutro (`Ventanas compartidas de modelos Gemini`).
+- [x] **QA-12:** Verificar en PyWebView real el Onboarding (`onboarding.html`): 3 tarjetas dinámicas (`Eficiente`, `Máximo`, `Custom`), panel inline `#custom-models-panel` oculto en `efficient`/`maximum` y visible en `custom`, esfuerzos filtrados dinámicamente por familia (`carbon` -> `['low', 'medium', 'high']`), bloqueo real cuando `Avanzado < Base` (`#btn-finish-onboarding.disabled === true` + banner rojo `is-error`), aviso informativo cuando `Avanzado == Base` (`disabled === false` + banner `is-warning`), switch MCP iluminación (`aria-checked="true"` + actualización de resumen) y apertura directa enfocada en `Custom` (`window.focusOnboardingSection('preset', true)`).
+- [x] **QA-13:** Verificar con `Get-Process` que no quedan procesos `python`/`pythonw` de prueba (`0` procesos zombi), eliminar `scratch/` y comprobar que `config.json` y `src/akai_brain/` reales permanecen intactos.

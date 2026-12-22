@@ -133,8 +133,8 @@ class TestFailGracefullyCatalog(unittest.TestCase):
             self.assertNotIn("gsk_supersecret12345", log_text)
 
         voz, mod = build_neon_fallback_notice("Aquí tienes tu respuesta.", "### Detalle")
-        self.assertIn("Hydrogen", voz)
-        self.assertIn("Cambio automático a Hydrogen", mod or "")
+        self.assertIn("perfil base", voz)
+        self.assertIn("Cambio automático al perfil base", mod or "")
 
 
 class TestPresetsAndMemoryPreservation(unittest.TestCase):
@@ -149,12 +149,12 @@ class TestPresetsAndMemoryPreservation(unittest.TestCase):
 
     def test_reasoning_profiles_and_blueprint_materialization_preserve_ltm_sha256(self) -> None:
         self.assertEqual(
-            get_reasoning_profiles("efficient"),
-            {"LOW": ("gemini-4-hydrogen-low", "low"), "HIGH": ("gemini-4-hydrogen-high", "high")},
+            get_reasoning_profiles("efficient", repo_root=str(self.root)),
+            {"LOW": ("gemini-helium-low", "low"), "HIGH": ("gemini-helium-high", "high")},
         )
         self.assertEqual(
-            get_reasoning_profiles("maximum"),
-            {"LOW": ("gemini-4-hydrogen-high", "high"), "HIGH": ("gemini-4-neon-high", "high")},
+            get_reasoning_profiles("maximum", repo_root=str(self.root)),
+            {"LOW": ("gemini-helium-high", "high"), "HIGH": ("gemini-4-neon-high", "high")},
         )
 
         # Sembrar memoria y sesión real antes de aplicar o cambiar presets
@@ -180,8 +180,8 @@ class TestPresetsAndMemoryPreservation(unittest.TestCase):
 
         agents_eff = (self.root / "src" / "akai_brain" / "AGENTS.md").read_text(encoding="utf-8")
         mcp_eff = json.loads((self.root / "src" / "akai_brain" / "mcp_config.json").read_text(encoding="utf-8"))
-        self.assertIn("Hydrogen Low", agents_eff)
-        self.assertIn("Hydrogen High", agents_eff)
+        self.assertIn("Helium Low", agents_eff)
+        self.assertIn("Helium High", agents_eff)
         self.assertNotIn("Herramientas de Iluminación Local", agents_eff)
         self.assertEqual(mcp_eff, {"mcpServers": {}})
         self.assertEqual(_sha256_bytes(ltm_path), ltm_sha_before)
@@ -469,14 +469,14 @@ class TestQuotaFreeTierAndDaemonFallback(unittest.TestCase):
 
             daemon_eff = AntigravityDaemon(workspace_dir=str(root))
             try:
-                self.assertEqual(daemon_eff.current_model, "gemini-4-hydrogen-low")
-                self.assertEqual(daemon_eff._resolve_reasoning_mode("gemini-4-hydrogen-high"), "HIGH")
+                self.assertEqual(daemon_eff.current_model, "gemini-helium-low")
+                self.assertEqual(daemon_eff._resolve_reasoning_mode("gemini-helium-high"), "HIGH")
                 daemon_eff.current_reasoning_mode = "HIGH"
-                self.assertIn("Hydrogen High", daemon_eff._format_reasoning_mode_banner())
+                self.assertIn("Helium High", daemon_eff._format_reasoning_mode_banner())
 
                 apply_consumption_preset("maximum", repo_root=str(root))
                 daemon_max = AntigravityDaemon(workspace_dir=str(root))
-                self.assertEqual(daemon_max.current_model, "gemini-4-hydrogen-high")
+                self.assertEqual(daemon_max.current_model, "gemini-helium-high")
                 daemon_max.current_reasoning_mode = "HIGH"
                 daemon_max.current_model = "gemini-4-neon-high"
                 self.assertIn("Neon High", daemon_max._format_reasoning_mode_banner())

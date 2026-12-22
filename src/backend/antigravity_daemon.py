@@ -13,10 +13,7 @@ from quota_monitor import is_quota_exhausted_text
 from user_profile import get_user_profile
 
 
-REASONING_PROFILES: Dict[str, Tuple[str, str]] = {
-    "LOW": ("gemini-4-hydrogen-high", "high"),
-    "HIGH": ("gemini-4-neon-high", "high"),
-}
+REASONING_PROFILES: Dict[str, Tuple[str, str]] = get_reasoning_profiles()
 BASE_REASONING_MODE: str = "LOW"
 DEFAULT_BASE_MODEL, DEFAULT_BASE_EFFORT = REASONING_PROFILES[BASE_REASONING_MODE]
 HIGH_REASONING_MODEL, HIGH_REASONING_EFFORT = REASONING_PROFILES["HIGH"]
@@ -117,14 +114,14 @@ class AntigravityDaemon:
         high_model = profiles["HIGH"][0].lower()
         low_model = profiles["LOW"][0].lower()
         model_lower = (model or "").strip().lower()
-        if model_lower == high_model or "neon" in model_lower:
+        if model_lower == high_model:
             return "HIGH"
-        if model_lower == low_model or "hydrogen" in model_lower:
+        if model_lower == low_model:
             return "LOW"
         return BASE_REASONING_MODE
 
     def _format_reasoning_mode_banner(self) -> str:
-        """Genera un encabezado inequívoco del modo de razonamiento activo para agy.exe (HF-018 / Spec 035)."""
+        """Genera un encabezado inequívoco del modo de razonamiento activo para agy.exe (HF-018 / Spec 040)."""
         labels = get_preset_display_labels(preset=self._active_preset, repo_root=self.workspace_dir)
         if self.current_reasoning_mode == "HIGH":
             return (

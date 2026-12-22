@@ -590,9 +590,27 @@ def complete_onboarding(
                 "error": auth_err or build_error_card("GOOGLE_AUTH_REQUIRED"),
             }
 
-    preset_res = apply_consumption_preset(preset, repo_root=resolved, persist_config=True)
+    custom_models = data.get("custom_models") if preset == "custom" else None
+    preset_res = apply_consumption_preset(
+        preset, repo_root=resolved, persist_config=True, custom_models=custom_models
+    )
     if not preset_res.get("ok"):
-        return {"ok": False, "onboarding_completed": False, "preset": preset, "error": build_error_card("ENV_WRITE_ERROR", preset_res.get("error"))}
+        err_card = (
+            {
+                "code": "MODEL_VALIDATION_ERROR",
+                "title": "Selección de modelos inválida",
+                "cause": preset_res.get("error") or "Revisa la combinación Base / Avanzado.",
+                "steps": [
+                    "Asegúrate de elegir modelos disponibles en el catálogo actual.",
+                    "El modelo Avanzado debe ser igual o superior al modelo Base.",
+                ],
+                "actions": ["retry"],
+                "orb_text": "Revisa los modelos",
+            }
+            if preset_res.get("validation")
+            else build_error_card("ENV_WRITE_ERROR", preset_res.get("error"))
+        )
+        return {"ok": False, "onboarding_completed": False, "preset": preset, "error": err_card}
 
     raw_groq = data.get("groq_key")
     if isinstance(raw_groq, str) and raw_groq.strip():
@@ -603,7 +621,14 @@ def complete_onboarding(
     save_user_name_to_ltm(data.get("user_name"), repo_root=resolved)
     save_fastpath_preferences(enabled_modules=data.get("enabled_modules"), selected_apps=data.get("selected_apps"), repo_root=resolved)
     sealed = mark_onboarding_completed(repo_root=resolved)
-    return {"ok": sealed, "onboarding_completed": sealed, "preset": preset, "error": None if sealed else build_error_card("ENV_WRITE_ERROR")}
+    return {
+        "ok": sealed,
+        "onboarding_completed": sealed,
+        "preset": preset,
+        "custom_models": preset_res.get("custom_models"),
+        "labels": preset_res.get("labels"),
+        "error": None if sealed else build_error_card("ENV_WRITE_ERROR"),
+    }
 
 
 def defer_onboarding(repo_root: Optional[str] = None) -> Dict[str, Any]:

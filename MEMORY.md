@@ -10,7 +10,7 @@
 *   **Shell y Preferencias del Desarrollador:** Git Bash (MSYS2). Ver [ENVIRONMENT.md](ENVIRONMENT.md) para sintaxis POSIX, escape de flags Windows (`//F //IM`), control de Mutex y cortacircuitos anti-cuelgue.
 
 ## Decisiones Arquitectónicas Clave
-*   **Procesamiento LLM:** Nube vía Antigravity (`agy.exe`: `LOW = gemini-4-hydrogen-high`, `HIGH = gemini-4-neon-high`) y Groq para acuses instantáneos. API Keys en `.env` (ignorado en Git; plantilla `.env.example`).
+*   **Procesamiento LLM:** Nube vía Antigravity (`agy.exe`, catálogo dinámico `model_resolver.py` + presets `efficient`/`maximum`/`custom`) y Groq para acuses instantáneos. API Keys en `.env` (ignorado en Git; plantilla `.env.example`).
 *   **Framework de Interfaz:** **PyWebView** (HTML/CSS/JS nativo, *Flat Matte Dark Surface Elevation* `~88%` neutro / `94%` Deep Focus con acento rojo puro `#D60B0B` / `#E11D2E`, Boxicons). Prohibido migrar a Electron/Tauri/PyQt.
 *   **Búsqueda y Audio:** Búsqueda nativa PowerShell (Everything purgado en Spec 016), **OpenWakeWord** (`models/oye_akai.onnx`) y **Edge-TTS** (`Catalina -> Dalia`, `xml:lang='es-ES'`).
 *   **Persistencia y Blueprints:** Estado dinámico desacoplado de Git (`config.json`, `.env`, `long_term_memory.json`, `last_session_context.json`, `lighting_devices.json`, `lighting_scenes.json`, `fast_path_config.json`, `assets/cached_fastpath/`) e inicializado por `blueprints/` + `src/backend/bootstrap.py` (`< 11 ms`).
@@ -25,12 +25,13 @@
 
 ## Estado Actual del Proyecto
 *   **Fase:** Desarrollo activo en rama pública `develop` (`azbadger-dev/akai-assistant`); rama `main` pública en modo "Próximamente" (solo `README.md`) hasta primera release estable.
-*   **Punto Actual:** **`HF-030`** (`Akai-Setup.exe` `60.98 MB`, Defender hardening + **Spec 039**) y **Spec 039 (`13/13 PASS`)** completados.
-*   **Qué estamos haciendo:** Validar nuevo instalador en laptop; siguiente hito **Sección `18`** (Modelos Dinámicos `/sdd-lite`).
-*   **Cola Próxima:** **`18`** Modelos dinámicos (`/sdd-lite`) → **`19–23`** Controles SO (`19`), Full-Duplex (`20`), Móvil (`21`), Multi-Agente (`22`), `AKAI Swarm` (`23`).
+*   **Punto Actual:** **Spec 040 (`13/13 PASS`, `180/180 unittest`)** completada (`model_resolver.py` + preset `Custom`).
+*   **Qué estamos haciendo:** Validación manual de Spec 040 y `Akai-Setup.exe` (`HF-030`); siguiente hito **Sección `19`** (Wi-Fi / Bluetooth `/sdd-lite`).
+*   **Cola Próxima:** **`19`** Controles SO / Apps → **`20`** Full-Duplex → **`21`** Móvil → **`22`** Multi-Agente → **`23`** `AKAI Swarm`.
 *   **Estrategia de Cuota:** Abrir un **chat nuevo por cada spec**, usar `/sdd-lite` en specs de 3–6 archivos, `Model: "flash"` en `sdd-spec-writer`/`sdd-reviewer`/`sdd-qa`, y `/compact` en sesiones largas.
 
 ## Índice Resumido de Hitos (Detalle técnico en `docs/history.md` — On-Demand Only)
+*   **Spec 040 (`13/13 PASS`):** `model_resolver.py` (662L): `agy models` dinámico, caché `24h` (`0.25ms`), `efficient`/`maximum`/`custom` (UI 2 filas + Onboarding `#custom-models-panel`, validación `Avanzado >= Base`, MCP switch), fallback y etiquetas dinámicas (`180/180 unittest`).
 *   **Spec 039 (`13/13 PASS`):** GPU/Modo Ligero Fiel: `auto`/`high`/`low` + `fpsMonitor` `<35 FPS/3s`, `detail 12` (`-41.5%`), Bloom `0.5×` + `dpr 1.0`, `500` partículas, objetivo `60 FPS`, *dirty flags* y Pág. 4 (`171/171 unittest`).
 *   **Spec 038 (`22/22 PASS`):** Setup Wizard Inno Setup 6 (`Akai-Setup.exe`, `58.89 MB`): payload limpio + `src/akai_brain/.git`, Python 3.11.9 `/passive` + VC++/WebView2 embebidos sin timeout fijo, anti-stub, `.venv`/OWW atómico, Git `main`, desinstalador dual sin `tasklist` (`158/158 unittest`).
 *   **Spec 037 (`11/11 PASS`):** Onboarding UX Polish: `[hidden]` estricto CSS, Paso 1 informativo, Paso 2 en cascada de 3 niveles sin sub-números, barra `agy` instalado + modal confirmación y `reinstall_agy_cli_windows()` con rollback, banner permanente cuota + botón discreto `Verificar (0 tokens)`, toggle `.ob-switch`, fallback `20s` navegador y `Personalización rápida` con chevron + resumen vivo (`143/143 unittest`).

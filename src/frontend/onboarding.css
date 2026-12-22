@@ -487,12 +487,12 @@ code {
 .ob-error-card-steps { margin: 0; padding-left: 16px; font-size: 11.5px; color: var(--ob-text-secondary); display: flex; flex-direction: column; gap: 3px; }
 .ob-error-card-actions { display: flex; gap: 8px; margin-top: 2px; }
 
-/* Presets de consumo */
-.ob-preset-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+/* Presets de consumo (Spec 040: 3 tarjetas + panel inline Custom) */
+.ob-preset-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
 
 .ob-preset-card {
   text-align: left;
-  padding: 12px;
+  padding: 11px 12px;
   border-radius: 8px;
   border: 1px solid var(--ob-border-default);
   background: var(--ob-surface-recessed);
@@ -501,7 +501,7 @@ code {
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   transition: background 150ms ease, border-color 150ms ease;
 }
 
@@ -511,16 +511,123 @@ code {
 .ob-preset-name { font-size: 12.5px; font-weight: 700; color: var(--ob-text-white); }
 
 .ob-preset-pill {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
-  padding: 1px 7px;
+  padding: 1px 6px;
   border-radius: 999px;
   border: 1px solid var(--ob-border-hover);
   background: rgba(255, 255, 255, 0.08);
   color: var(--ob-text-white);
+  white-space: nowrap;
 }
 
-.ob-preset-desc { margin: 0; font-size: 11.5px; color: var(--ob-text-secondary); }
+.ob-preset-desc { margin: 0; font-size: 11px; line-height: 1.38; color: var(--ob-text-secondary); }
+
+.ob-custom-panel {
+  margin-top: 2px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ob-border-default);
+  background: var(--ob-surface-recessed);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ob-custom-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ob-custom-title { font-size: 11.5px; font-weight: 700; color: var(--ob-text-white); }
+.ob-btn-xs { height: 24px; padding: 0 9px; font-size: 11px; }
+
+.ob-custom-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ob-custom-group { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.ob-custom-role { font-size: 11px; font-weight: 600; color: var(--ob-text-secondary); }
+.ob-custom-selects { display: grid; grid-template-columns: 1.25fr 1fr; gap: 6px; }
+
+.ob-select {
+  height: 30px;
+  width: 100%;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ob-border-default);
+  background: var(--ob-surface);
+  color: var(--ob-text-white);
+  font-family: var(--ob-font);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.ob-select:hover { border-color: var(--ob-border-hover); }
+.ob-select:focus-visible { outline: 1.5px solid var(--ob-border-hover); outline-offset: 1px; }
+.ob-select option { background: #1B1B20; color: #FFFFFF; }
+
+.ob-custom-banner {
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  border: 1px solid var(--ob-border-subtle);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ob-text-platinum);
+}
+
+.ob-custom-banner.is-error {
+  border-color: var(--ob-red-border);
+  background: var(--ob-red-tint);
+  color: var(--ob-text-white);
+}
+
+.ob-custom-banner.is-warning {
+  border-color: var(--ob-border-hover);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ob-text-platinum);
+}
+
+.ob-custom-mcp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 2px;
+  border-top: 1px solid var(--ob-border-subtle);
+}
+
+.ob-custom-mcp-label { font-size: 11.5px; color: var(--ob-text-platinum); }
+
+.ob-switch {
+  position: relative;
+  width: 34px;
+  height: 18px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--ob-border-default);
+  background: var(--ob-surface);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+
+.ob-switch.is-active {
+  background: var(--ob-red);
+  border-color: var(--ob-red-bright);
+}
+
+.ob-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--ob-text-platinum);
+  transition: transform 150ms ease, background 150ms ease;
+}
+
+.ob-switch.is-active .ob-switch-thumb {
+  transform: translateX(16px);
+  background: var(--ob-text-white);
+}
+
+.ob-custom-refresh-hint { font-size: 10.5px; color: var(--ob-text-muted); }
 
 /* Bloque opcional colapsable */
 .ob-opt-tag {

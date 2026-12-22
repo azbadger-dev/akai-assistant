@@ -481,7 +481,9 @@
 
     const profileEl = getSettingsProfileLabel();
     if (profileEl) {
-      profileEl.textContent = profileLabelOverride || (isDeepFocusActive ? 'Avanzado · Neon' : 'Base · Hydrogen');
+      const ml = window.__akaiModelLabels || {};
+      const fallbackLbl = isDeepFocusActive ? (ml.profile_high || 'Avanzado') : (ml.profile_low || 'Base');
+      profileEl.textContent = profileLabelOverride || fallbackLbl;
     }
     refreshReplayButtonUI();
   }
@@ -776,6 +778,15 @@
     if (!state || typeof state !== 'object') {
       return;
     }
+    if (state.preset_labels && typeof state.preset_labels === 'object') {
+      window.setModelLabelsState(state.preset_labels);
+    } else if (state.advanced_badge) {
+      window.setModelLabelsState({
+        advanced_badge: state.advanced_badge,
+        profile_low: state.base_family_label ? ('Base · ' + state.base_family_label) : undefined,
+        profile_high: state.advanced_family_label ? ('Avanzado · ' + state.advanced_family_label) : undefined,
+      });
+    }
     if (typeof state.reasoning_mode === 'string') {
       isDeepFocusActive = (state.reasoning_mode === 'HIGH');
       const container = getDockContainer();
@@ -977,6 +988,21 @@
       viz.setState(desiredVizState, desiredVizOptions);
     }
     refreshReplayButtonUI();
+  };
+
+  window.setModelLabelsState = function(labels) {
+    if (!labels || typeof labels !== 'object') return;
+    window.__akaiModelLabels = Object.assign({}, window.__akaiModelLabels || {}, labels);
+    const pill = document.getElementById('status-neon-pill');
+    if (pill && labels.advanced_badge) {
+      pill.textContent = String(labels.advanced_badge).toUpperCase();
+    }
+    const profileEl = getSettingsProfileLabel();
+    if (profileEl) {
+      const ml = window.__akaiModelLabels;
+      const next = isDeepFocusActive ? ml.profile_high : ml.profile_low;
+      if (next) profileEl.textContent = next;
+    }
   };
 
   // Control del Modo de Razonamiento Extendido (Deep Focus) (Spec 014 / Spec 029)

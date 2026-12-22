@@ -45,7 +45,7 @@
             <span id="settings-status-dot" class="settings-status-dot dot-waiting" aria-hidden="true"></span>
             <span id="settings-status-label">En espera</span>
           </div>
-          <div id="settings-profile-label">Base · Hydrogen</div>
+          <div id="settings-profile-label">Base</div>
         </div>
 
         <!-- Bloque 2: Accesos Rápidos (Logs y Config) -->
@@ -140,17 +140,21 @@
                   </button>
                 </div>
               </div>
-              <div id="preset-control" class="settings-auto-pause-row" role="group" aria-label="Preset de consumo">
-                <span class="settings-slot-left">
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <circle cx="12" cy="12" r="3"></circle>
-                    <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"></path>
-                  </svg>
-                  <span class="settings-slot-title">Preset</span>
-                </span>
+              <div id="preset-control" class="preset-control-stacked" role="group" aria-label="Preset de consumo">
+                <div class="preset-header-row">
+                  <span class="settings-slot-left">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="12" cy="12" r="3"></circle>
+                      <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"></path>
+                    </svg>
+                    <span class="settings-slot-title">Preset</span>
+                  </span>
+                  <button id="btn-preset-edit" class="preset-edit-btn" type="button" title="Editar modelos personalizados en el asistente" hidden>Editar</button>
+                </div>
                 <div class="preset-segmented">
-                  <button id="btn-preset-efficient" class="preset-seg-btn is-active" type="button" data-preset="efficient" aria-pressed="true" title="Modo ahorro de tokens (Hydrogen Low / High)">Eficiente</button>
-                  <button id="btn-preset-maximum" class="preset-seg-btn" type="button" data-preset="maximum" aria-pressed="false" title="Modo inteligencia máxima (Hydrogen High / Neon High)">Máximo</button>
+                  <button id="btn-preset-efficient" class="preset-seg-btn is-active" type="button" data-preset="efficient" aria-pressed="true" title="Modo ahorro de tokens">Eficiente</button>
+                  <button id="btn-preset-maximum" class="preset-seg-btn" type="button" data-preset="maximum" aria-pressed="false" title="Modo inteligencia máxima">Máximo</button>
+                  <button id="btn-preset-custom" class="preset-seg-btn" type="button" data-preset="custom" aria-pressed="false" title="Configuración personalizada de modelos">Custom</button>
                 </div>
               </div>
               <button id="btn-open-onboarding" class="settings-slot-btn" type="button" title="Abrir el asistente de configuración inicial">
@@ -336,7 +340,7 @@
       <div id="status-module" class="flat-matte">
         <div class="status-header-row">
           <div id="status-title">AKAI</div>
-          <span id="status-neon-pill" class="neon-pill" aria-hidden="true">NEON</span>
+          <span id="status-neon-pill" class="neon-pill" aria-hidden="true">PRO</span>
         </div>
         <div id="status-orb-text">Esperando llamado...</div>
       </div>

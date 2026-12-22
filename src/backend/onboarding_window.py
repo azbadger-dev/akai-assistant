@@ -31,7 +31,13 @@ from agy_auth_session import (
 )
 from bootstrap import load_config, resolve_repo_root
 from fail_gracefully import log_technical_error, mask_secret_value
-from presets_manager import get_active_preset
+from model_resolver import (
+    build_preset_summaries,
+    get_models_catalog,
+    refresh_models_catalog_now,
+    validate_custom_selection,
+)
+from presets_manager import get_active_preset, get_custom_models
 from ui_scaling import (
     compute_onboarding_geometry,
     load_requested_ui_scale,
@@ -302,10 +308,14 @@ class OnboardingApi:
         repo_root: Optional[str] = None,
         on_preset_changed: Optional[Callable[[str], None]] = None,
         on_completed_restart: Optional[Callable[[], None]] = None,
+        focus_section: Optional[str] = None,
+        open_custom: bool = False,
     ):
         self.repo_root = resolve_repo_root(repo_root)
         self._on_preset_changed = on_preset_changed
         self._on_completed_restart = on_completed_restart
+        self._initial_focus: Optional[str] = str(focus_section).strip().lower() if focus_section else None
+        self._open_custom: bool = bool(open_custom)
 
     def get_initial_state(self) -> Dict[str, Any]:
         import onboarding_manager as om
@@ -351,11 +361,22 @@ class OnboardingApi:
         cfg = load_config(self.repo_root)
         onboarding_completed = bool(cfg.get("onboarding_completed", False)) if isinstance(cfg, dict) else False
         has_saved_config = bool(onboarding_completed or bool(user_name) or bool(registered_apps))
+        catalog = get_models_catalog(self.repo_root)
+        custom_models = get_custom_models(self.repo_root)
+        preset_summary = build_preset_summaries(catalog, custom_models, repo_root=self.repo_root)
+        initial_focus, open_custom = self._initial_focus, self._open_custom
+        self._initial_focus = None
+        self._open_custom = False
 
         return {
             "ok": True,
             "audit": audit,
             "preset": preset,
+            "models_catalog": catalog,
+            "custom_models": custom_models,
+            "preset_summary": preset_summary,
+            "initial_focus": initial_focus,
+            "open_custom": open_custom,
             "onboarding_completed": onboarding_completed,
             "has_saved_config": has_saved_config,
             "groq_configured": bool(groq_val),
@@ -367,6 +388,31 @@ class OnboardingApi:
                 "suggested_apps": suggested_apps,
             },
         }
+
+    def refresh_models_catalog(self) -> Dict[str, Any]:
+        """Refresca el catálogo desde `agy models` y devuelve resúmenes actualizados."""
+        res = refresh_models_catalog_now(self.repo_root)
+        catalog = res.get("catalog") or get_models_catalog(self.repo_root)
+        custom_models = get_custom_models(self.repo_root)
+        return {
+            "ok": bool(res.get("ok")),
+            "updated": bool(res.get("updated")),
+            "source": res.get("source"),
+            "catalog": catalog,
+            "custom_models": custom_models,
+            "preset_summary": build_preset_summaries(catalog, custom_models, repo_root=self.repo_root),
+            "error": res.get("error"),
+        }
+
+    def validate_custom_models(self, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Valida jerarquía `Avanzado >= Base` para la selección inline de Custom."""
+        data = payload if isinstance(payload, dict) else {}
+        catalog = get_models_catalog(self.repo_root)
+        return validate_custom_selection(
+            catalog,
+            str(data.get("base_model") or "").strip(),
+            str(data.get("advanced_model") or "").strip(),
+        )
 
     def run_environment_audit(self) -> Dict[str, Any]:
         import onboarding_manager as om
@@ -504,6 +550,8 @@ def open_onboarding_window(
     icon_path: Optional[str] = None,
     on_preset_changed: Optional[Callable[[str], None]] = None,
     on_completed_restart: Optional[Callable[[], None]] = None,
+    focus_section: Optional[str] = None,
+    open_custom: bool = False,
 ) -> Dict[str, Any]:
     """Abre o enfoca la ventana singleton independiente de Onboarding en PyWebView."""
     global _onboarding_window
@@ -511,6 +559,14 @@ def open_onboarding_window(
     with _WINDOW_LOCK:
         if _onboarding_window is not None:
             _focus_existing_window(_onboarding_window)
+            if focus_section or open_custom:
+                try:
+                    _onboarding_window.evaluate_js(
+                        f"if(typeof window.focusOnboardingSection === 'function') "
+                        f"window.focusOnboardingSection({json.dumps(focus_section)}, {str(bool(open_custom)).lower()});"
+                    )
+                except Exception:
+                    pass
             return {"ok": True, "focused_existing": True}
 
         import webview
@@ -520,6 +576,8 @@ def open_onboarding_window(
             repo_root=resolved,
             on_preset_changed=on_preset_changed,
             on_completed_restart=on_completed_restart,
+            focus_section=focus_section,
+            open_custom=open_custom,
         )
         requested_scale, _ = load_requested_ui_scale(resolved)
         init_work, init_dpi = _get_monitor_work_and_dpi(0)

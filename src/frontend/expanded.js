@@ -587,7 +587,7 @@
       tokensGroupTitle.textContent = data.group_name ? String(data.group_name) : 'Gemini Models';
     }
     if (tokensGroupSubtitle) {
-      tokensGroupSubtitle.textContent = 'Ventanas compartidas de Hydrogen y Neon';
+      tokensGroupSubtitle.textContent = 'Ventanas compartidas de modelos Gemini';
     }
 
     const bucketsObj = (data.buckets && typeof data.buckets === 'object') ? data.buckets : {};
@@ -1272,6 +1272,14 @@
         expandedWindow.classList.add('window-emerging');
       }
     }, 650);
+  };
+
+  window.setModelLabelsState = function(labels) {
+    if (!labels || typeof labels !== 'object' || !labels.advanced_badge) return;
+    const neonPill = document.getElementById('expanded-neon-pill');
+    if (neonPill) {
+      neonPill.textContent = String(labels.advanced_badge).toUpperCase();
+    }
   };
 
   // Sincronización del Modo Deep Focus en Ventana Grande (Spec 014 / Spec 029)

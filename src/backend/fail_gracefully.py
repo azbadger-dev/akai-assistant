@@ -40,7 +40,7 @@ _MODEL_NOT_ALLOWED_RE = re.compile(
     r"|invalid\s+model"
     r"|not\s+available\s+on\s+(?:your|this)\s+plan"
     r"|insufficient\s+(?:tier|plan|permission).*model"
-    r"|neon[^\n]{0,80}(?:not\s+allowed|unauthorized|forbidden|permission|403|unavailable))",
+    r"|gemini-[a-z0-9._-]+[^\n]{0,80}(?:not\s+allowed|unauthorized|forbidden|permission|403|unavailable))",
     re.IGNORECASE,
 )
 
@@ -167,14 +167,14 @@ ERROR_CATALOG: Dict[str, Dict[str, Any]] = {
         "title": "Modelo avanzado no habilitado en tu cuenta",
         "cause": "Tu cuenta actual de Antigravity no tiene acceso al modelo extendido solicitado.",
         "steps": [
-            "Akai cambia automáticamente al perfil seguro Hydrogen para no interrumpir tu turno.",
-            "Para evitar este aviso en futuros turnos, selecciona el preset Eficiente en Configuración.",
+            "Akai cambia automáticamente al perfil base vigente para no interrumpir tu turno.",
+            "Para evitar este aviso en futuros turnos, ajusta el preset desde Configuración.",
         ],
         "actions": ["retry", "show_guide"],
-        "orb_text": "Usando perfil Hydrogen",
+        "orb_text": "Usando perfil base",
         "voice_text": (
             "Tu cuenta no tiene habilitado el modelo extendido en este momento, "
-            "así que usaré el perfil base Hydrogen."
+            "así que usaré el perfil base disponible."
         ),
     },
     "AGY_OUTPUT_INVALID": {
@@ -328,25 +328,46 @@ def format_runtime_dock_payload(code: str, extra_note: str = "") -> Dict[str, An
     }
 
 
-def build_neon_fallback_notice(
+def build_model_fallback_notice(
     voz: str,
     modulo_izquierdo: Optional[str],
+    failed_label: str = "el modelo avanzado",
+    base_label: str = "el perfil base",
 ) -> Tuple[str, Optional[str]]:
-    """Agrega un aviso breve de degradación segura Neon -> Hydrogen en voz y tarjeta visual."""
-    notice_voice = "Tu cuenta no tiene acceso a Neon en este momento, así que lo resolví con Hydrogen."
+    """Agrega un aviso dinámico de degradación segura Avanzado -> Base en voz y tarjeta visual."""
+    failed_clean = str(failed_label or "el modelo avanzado").strip()
+    base_clean = str(base_label or "el perfil base").strip()
+    base_target = f"a{base_clean[1:]}" if base_clean.lower().startswith("el ") else f"a {base_clean}"
+    notice_voice = (
+        f"Tu cuenta no tiene acceso a {failed_clean} en este momento, "
+        f"así que lo resolví con {base_clean}."
+    )
     clean_voz = (voz or "").strip()
     updated_voz = f"{notice_voice} {clean_voz}".strip() if clean_voz else notice_voice
 
     callout = (
         "> [!NOTE]\n"
-        "> **Cambio automático a Hydrogen:** Tu cuenta no habilita el modelo `Neon` ahora mismo. "
-        "Puedes ajustar el preset a **Eficiente** desde **Configuración (⚙)**."
+        f"> **Cambio automático {base_target}:** Tu cuenta no habilita `{failed_clean}` ahora mismo. "
+        "Puedes ajustar el preset desde **Configuración (⚙)**."
     )
     if modulo_izquierdo and str(modulo_izquierdo).strip():
         updated_mod = f"{callout}\n\n{str(modulo_izquierdo).strip()}"
     else:
         updated_mod = callout
     return updated_voz, updated_mod
+
+
+def build_neon_fallback_notice(
+    voz: str,
+    modulo_izquierdo: Optional[str],
+) -> Tuple[str, Optional[str]]:
+    """Wrapper retrocompatible que delega en `build_model_fallback_notice()`."""
+    return build_model_fallback_notice(
+        voz,
+        modulo_izquierdo,
+        failed_label="el modelo avanzado",
+        base_label="el perfil base",
+    )
 
 
 def log_technical_error(

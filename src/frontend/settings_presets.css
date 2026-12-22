@@ -1,31 +1,77 @@
 /* ==========================================================================
-   AKAI OS ASSISTANT — PRESETS DE CONSUMO & ONBOARDING EN PANEL ⚙ (Spec 035)
+   AKAI OS ASSISTANT — PRESETS DE CONSUMO & ONBOARDING EN PANEL ⚙ (Spec 035 / 040)
    Estética Flat Matte Dark Surface Elevation (cero halos, cero borgoña)
    ========================================================================== */
 
+.preset-control-stacked {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 5px 7px;
+  border-radius: 7px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.preset-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.preset-edit-btn {
+  height: 16px;
+  padding: 0 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-base);
+  font-size: 0.56rem;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--duration-micro) var(--ease-cinematic),
+              border-color var(--duration-micro) var(--ease-cinematic),
+              color var(--duration-micro) var(--ease-cinematic);
+}
+
+.preset-edit-btn:hover {
+  color: var(--text-white);
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border-hover);
+}
+
+.preset-edit-btn[hidden] {
+  display: none !important;
+}
+
 .preset-segmented {
-  display: inline-flex;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
   align-items: center;
   gap: 2px;
+  width: 100%;
   background: var(--surface-recessed);
   border: 1px solid var(--border-subtle);
   border-radius: 6px;
-  padding: 1px;
-  flex-shrink: 0;
-  margin-left: auto;
+  padding: 2px;
+  box-sizing: border-box;
 }
 
 .preset-seg-btn {
-  height: 18px;
-  padding: 0 6px;
+  height: 19px;
+  padding: 0 4px;
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-base);
-  font-size: 0.59rem;
+  font-size: 0.58rem;
   font-weight: 600;
   line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
   transition: background var(--duration-micro) var(--ease-cinematic),
               border-color var(--duration-micro) var(--ease-cinematic),

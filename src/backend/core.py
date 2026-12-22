@@ -82,13 +82,16 @@ from single_instance import SingleInstanceManager
 from tray_manager import TrayManager
 from quota_monitor import QuotaMonitor
 from intent_filters import is_standby_command
-from fail_gracefully import build_neon_fallback_notice, format_runtime_dock_payload, log_technical_error
+from fail_gracefully import build_model_fallback_notice, format_runtime_dock_payload, log_technical_error
 from onboarding_manager import (
     build_onboarding_payload, build_refreshed_env, cancel_onboarding_tts_watchdog,
     check_internet_fast, destroy_onboarding_window, open_onboarding_window,
     run_first_run_sequence, run_post_onboarding_welcome, schedule_open_onboarding_after_pause,
 )
-from presets_manager import apply_consumption_preset, ensure_brain_artifacts_for_preset, get_active_preset
+from presets_manager import (
+    apply_consumption_preset, build_settings_model_fields, get_active_preset,
+    get_preset_display_labels, init_model_catalog_on_startup, refresh_models_for_fallback,
+)
 from media_controller import (
     MediaController,
     DEFAULT_MEDIA_DUCK_VOLUME,
@@ -2269,13 +2272,9 @@ class AkaiApi:
         return {
             "open": bool(is_settings_open and not is_minimized and not is_standby),
             "reasoning_mode": current_reasoning_mode,
-            "profile_label": "Avanzado · Neon" if current_reasoning_mode == "HIGH" else "Base · Hydrogen",
             "engine_status": current_engine_status,
             "status_label": _format_engine_status_label(
-                current_engine_status,
-                is_audio_fallback,
-                is_mic_in_use_locked,
-                mic_lock_app_name,
+                current_engine_status, is_audio_fallback, is_mic_in_use_locked, mic_lock_app_name,
             ),
             "is_fallback": bool(is_audio_fallback),
             "fallback_reason": audio_fallback_reason or "",
@@ -2289,7 +2288,7 @@ class AkaiApi:
             "media_lock_mode": str(media_snapshot["mode"]),
             "media_lock_app": str(media_snapshot["app"]),
             "fastpath": self.get_fastpath_state(),
-            "consumption_preset": get_active_preset(os.path.abspath(os.path.join(backend_dir, "..", ".."))),
+            **build_settings_model_fields(current_reasoning_mode, _REPO_ROOT),
         }
 
     def get_fastpath_state(self) -> Dict[str, Any]:
@@ -2709,27 +2708,20 @@ class AkaiApi:
         except Exception:
             return False
 
-    def open_onboarding(self) -> Dict[str, Any]:
-        """Abre o enfoca la ventana independiente del Asistente Inicial (Spec 035)."""
-        return _open_onboarding_window_from_core()
+    def open_onboarding(self, focus_section: Optional[str] = None, open_custom: bool = False) -> Dict[str, Any]:
+        """Abre o enfoca la ventana independiente del Asistente Inicial (Spec 035 / Spec 040)."""
+        return _open_onboarding_window_from_core(focus_section=focus_section, open_custom=open_custom)
 
     def get_consumption_preset(self) -> Dict[str, Any]:
-        """Retorna el preset de consumo activo ('efficient' | 'maximum')."""
-        root = os.path.abspath(os.path.join(backend_dir, "..", ".."))
-        return {"ok": True, "preset": get_active_preset(root)}
+        """Retorna el preset de consumo activo ('efficient' | 'maximum' | 'custom') y sus etiquetas."""
+        active = get_active_preset(_REPO_ROOT)
+        return {"ok": True, "preset": active, "labels": get_preset_display_labels(active, repo_root=_REPO_ROOT)}
 
-    def set_consumption_preset(self, preset: str) -> Dict[str, Any]:
+    def set_consumption_preset(self, preset: str, custom_models: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Guarda el preset en config.json y materializa AGENTS.md + mcp_config.json."""
-        root = os.path.abspath(os.path.join(backend_dir, "..", ".."))
-        res = apply_consumption_preset(preset, repo_root=root, persist_config=True)
-        if res.get("ok") and dock_window:
-            try:
-                dock_window.evaluate_js(
-                    f"if(typeof window.setConsumptionPresetState === 'function') "
-                    f"window.setConsumptionPresetState({json.dumps(res['preset'])});"
-                )
-            except Exception:
-                pass
+        res = apply_consumption_preset(preset, repo_root=_REPO_ROOT, persist_config=True, custom_models=custom_models)
+        if res.get("ok"):
+            _push_preset_to_dock(res["preset"])
         return res
 
     def get_ui_scale_state(self) -> Dict[str, Any]:
@@ -2837,6 +2829,7 @@ class AkaiApi:
         """Oculta expanded_window inmediatamente tras finalizar su fade-out GPU (Spec 029)."""
         if epoch and epoch != _current_transition_epoch():
             return False
+        _push_preset_to_dock(get_active_preset(repo_root))
         if not is_expanded_open:
             set_window_visible(expanded_window, False)
         return True
@@ -3796,17 +3789,14 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
                 print(f"[Backend] Interacción #{current_id} descartada por nueva orden durante Deep Brain.")
                 return
 
-            neon_fallback_applied = False
+            model_fallback_pair: Optional[Tuple[str, str]] = None
             if response.get("error_code"):
                 err_code = str(response["error_code"])
-                repo_root_local = os.path.abspath(os.path.join(backend_dir, "..", ".."))
-                log_technical_error(
-                    "Core", err_code, response.get("error_detail") or response.get("voz") or err_code, repo_root=repo_root_local
-                )
-                if err_code == "MODEL_NOT_ALLOWED" and "neon" in str(response.get("failed_model") or "").lower():
-                    current_reasoning_mode = "LOW"
-                    is_reasoning_run = False
-                    awaiting_reasoning_confirmation = False
+                log_technical_error("Core", err_code, response.get("error_detail") or response.get("voz") or err_code, repo_root=_REPO_ROOT)
+                if err_code == "MODEL_NOT_ALLOWED" and (response.get("failed_model") or current_reasoning_mode == "HIGH"):
+                    failed_lbl, base_lbl = refresh_models_for_fallback(_REPO_ROOT, response.get("failed_model"))
+                    _push_preset_to_dock(get_active_preset(_REPO_ROOT))
+                    current_reasoning_mode, is_reasoning_run, awaiting_reasoning_confirmation = "LOW", False, False
                     set_deep_focus_ui(False)
                     if tray_manager_instance:
                         tray_manager_instance.update_status("THINKING")
@@ -3815,8 +3805,7 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
                     if global_interaction_id != current_id:
                         return
                     if not retry_resp.get("error_code") and not retry_resp.get("quota_exceeded"):
-                        neon_fallback_applied = True
-                        response = retry_resp
+                        model_fallback_pair, response = (failed_lbl, base_lbl), retry_resp
                     elif retry_resp.get("quota_exceeded"):
                         response = retry_resp
                     else:
@@ -3853,8 +3842,8 @@ def on_command_detected(texto: str, daemon: AntigravityDaemon, audio: AudioEngin
                 voz = f"El modo avanzado no respondió a tiempo, así que lo resolví con el modelo base. {voz}"
             texto_orbe = sanitize_orb_text(response.get("texto_orbe", "").strip())
             modulo_izquierdo = response.get("modulo_izquierdo")
-            if neon_fallback_applied and not is_quota_exceeded_turn:
-                voz, modulo_izquierdo = build_neon_fallback_notice(voz, modulo_izquierdo)
+            if model_fallback_pair and not is_quota_exceeded_turn:
+                voz, modulo_izquierdo = build_model_fallback_notice(voz, modulo_izquierdo, *model_fallback_pair)
             espera = response.get("espera_respuesta", False)
             recovered = response.get("recovered", False)
             last_espera_respuesta = espera
@@ -4185,22 +4174,24 @@ def _wait_for_internet_connection(timeout_seconds: float = 2.0) -> bool:
     return check_internet_fast(timeout_seconds=timeout_seconds)
 
 def _push_preset_to_dock(preset: str) -> None:
-    if dock_window:
-        try:
+    labels_js = json.dumps(get_preset_display_labels(preset, repo_root=_REPO_ROOT))
+    preset_js = json.dumps(preset)
+    try:
+        if dock_window:
             dock_window.evaluate_js(
-                f"if(typeof window.setConsumptionPresetState === 'function') "
-                f"window.setConsumptionPresetState({json.dumps(preset)});"
+                f"if(typeof window.setModelLabelsState === 'function') window.setModelLabelsState({labels_js});"
+                f"if(typeof window.setConsumptionPresetState === 'function') window.setConsumptionPresetState({preset_js}, {labels_js});"
             )
-        except Exception:
-            pass
+        if expanded_window:
+            expanded_window.evaluate_js(f"if(typeof window.setModelLabelsState === 'function') window.setModelLabelsState({labels_js});")
+    except Exception:
+        pass
 
-def _open_onboarding_window_from_core() -> Dict[str, Any]:
+def _open_onboarding_window_from_core(focus_section: Optional[str] = None, open_custom: bool = False) -> Dict[str, Any]:
     """Abre o enfoca la 3.ª ventana de Onboarding delegando en onboarding_manager."""
-    root = os.path.abspath(os.path.join(backend_dir, "..", ".."))
     return open_onboarding_window(
-        repo_root=root,
-        icon_path=os.path.join(root, "assets", "akai.ico"),
-        on_preset_changed=_push_preset_to_dock,
+        repo_root=_REPO_ROOT, icon_path=os.path.join(_REPO_ROOT, "assets", "akai.ico"),
+        on_preset_changed=_push_preset_to_dock, focus_section=focus_section, open_custom=open_custom,
         on_completed_restart=lambda: threading.Thread(target=restart_akai, args=(["--post-onboarding"],), daemon=True).start(),
     )
 
@@ -4604,7 +4595,7 @@ def main():
 
     # Auto-Bootstrap temprano y Sondeo Pre-Bootstrap (< 20 ms) antes de instanciar servicios (Spec 020)
     bootstrap_result = run_bootstrap(repo_root=repo_root)
-    ensure_brain_artifacts_for_preset(repo_root=repo_root)
+    init_model_catalog_on_startup(repo_root=repo_root, on_updated=_push_preset_to_dock)
     onboarding_pending = bootstrap_result.is_first_run
     _dock_loaded_event.clear()
     logging.info(
@@ -4860,7 +4851,7 @@ def main():
                 _push_mic_lock_state_to_ui()
                 _push_media_lock_state_to_ui()
                 _push_fastpath_state_to_ui()
-                dock_window.evaluate_js(f"if(typeof window.setConsumptionPresetState === 'function') window.setConsumptionPresetState({json.dumps(get_active_preset(repo_root))});")
+                _push_preset_to_dock(get_active_preset(repo_root))
                 dock_window.evaluate_js(f"if(typeof window.setUiScaleState === 'function') window.setUiScaleState({json.dumps(api.get_ui_scale_state())});")
                 dock_window.evaluate_js(f"if(typeof window.setVisualizerQualityState === 'function') window.setVisualizerQualityState({json.dumps(api.get_visualizer_quality_state())});")
             if is_standby:
@@ -4889,6 +4880,7 @@ def main():
         remove_from_taskbar(hwnd)
         apply_win32_icon(hwnd, icon_path)
         _apply_webview_zoom_factor(expanded_window, current_effective_expanded_scale)
+        _push_preset_to_dock(get_active_preset(repo_root))
         if not is_expanded_open:
             set_window_visible(expanded_window, False)
 

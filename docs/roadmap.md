@@ -511,7 +511,7 @@ Incorporar explícitamente las lecciones detectadas en pruebas limpias sobre Win
 
 ---
 
-## 18. `[ ]` Resolución Dinámica de Modelos de Antigravity (Razonamiento Base vs. Avanzado — Anti-Renombres) (`/sdd-lite`)
+## 18. `[x]` Resolución Dinámica de Modelos de Antigravity (Razonamiento Base vs. Avanzado — Anti-Renombres) (Completado — Spec 040, `13/13 PASS`)
 
 > **Visión y Objetivo:** Eliminar la dependencia de nombres/títulos de modelos hardcodeados (`Hydrogen`, `Neon`, etc.) en código, presets, blueprints y UI para que A.K.A.I. sobreviva automáticamente a futuros renombres o cambios de catálogo de Google en Antigravity CLI (por ejemplo, la transición de `Hydrogen` a `Helium` o futuros reemplazos de `Neon`).
 

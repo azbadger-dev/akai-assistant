@@ -37,8 +37,11 @@ src/akai_brain/fast_path_config.json
 src/akai_brain/fast_path_config.json.bak
 assets/cached_fastpath/
 
-# Spec 035: MCP config materializado dinámicamente según preset (efficient/maximum)
+# Spec 035: MCP config materializado dinámicamente según preset (efficient/maximum/custom)
 src/akai_brain/mcp_config.json
+
+# Spec 040: Caché local del catálogo dinámico de modelos de agy
+src/akai_brain/models_cache.json
 
 # Perfil personal del desarrollador y mapa de historial archivado (solo locales)
 USER.md
