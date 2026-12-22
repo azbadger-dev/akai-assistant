@@ -1,0 +1,48 @@
+A.K.A.I. OS Assistant (Azbadger's Kernel Automated Intelligence)
+Copyright (c) 2026 azbadger-dev
+All Rights Reserved.
+
+Personal & Non-Commercial Use License
+-------------------------------------
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this repository, source code, documentation, and official release binaries
+(including `Akai-Setup.exe`) (collectively, the "Software"), solely to view the
+source code and to install, execute, and use the Software for PERSONAL,
+NON-COMMERCIAL PURPOSES on devices owned or controlled by that person.
+
+Restrictions
+------------
+Without the prior written authorization of the copyright holder (azbadger-dev),
+you may NOT:
+
+1. Redistribute, mirror, resell, sublicense, rent, or lease the Software or its
+   official installer binaries, in whole or in part.
+2. Use the Software, in whole or in part, for commercial, enterprise, or
+   revenue-generating purposes.
+3. Rebrand, remove copyright or attribution notices, or present the Software as
+   your own work.
+4. Publish modified versions or derivative works of the Software publicly.
+
+Local modifications solely for your own personal, private use are permitted,
+provided that they are not redistributed or published.
+
+Third-Party Components
+----------------------
+Third-party libraries, runtimes, fonts, icons, and models referenced, downloaded,
+or bundled at build/install time (such as Python, PyWebView, Three.js, KaTeX,
+OpenWakeWord, Edge-TTS, WebView2, Visual C++ Redistributable, and dependencies
+listed in `requirements.txt`) remain subject to their respective upstream
+licenses.
+
+Disclaimer of Warranty
+----------------------
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHOR OR COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+For commercial licensing, redistribution, or collaboration inquiries, contact
+the author via https://github.com/azbadger-dev/akai-assistant.

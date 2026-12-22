@@ -24,10 +24,10 @@
 *   **Gobernanza de Lectura Selectiva:** Leer siempre `AGENTS.md`, `MEMORY.md`, `ENVIRONMENT.md` y `docs/constitution.md`. Prohibido auto-leer `docs/roadmap.md`, `docs/history.md`, `specs/` cerradas, `hotfixes/`, `USER.md` o `.git-archive-log.md` salvo petición explícita del usuario o lectura acotada por rango autorizada.
 
 ## Estado Actual del Proyecto
-*   **Fase:** Desarrollo activo en rama pública `develop` (`azbadger-dev/akai-assistant`); rama `main` pública en modo "Próximamente" (solo `README.md`) hasta primera release estable.
-*   **Punto Actual:** **Spec 040 (`13/13 PASS`, `180/180 unittest`)** completada (`model_resolver.py` + preset `Custom`).
-*   **Qué estamos haciendo:** Validación manual de Spec 040/`HF-031` y `Akai-Setup.exe`; **Sección `19`** sin Wi-Fi/BT (planes de energía + apps a futuro).
-*   **Cola Próxima:** **`19`** Controles SO / Apps → **`20`** Full-Duplex → **`21`** Móvil → **`22`** Multi-Agente → **`23`** `AKAI Swarm`.
+*   **Fase:** **Release `v1.0.0`** en `main` (`tag v1.0.0`, `README`/`LICENSE`/`CHANGELOG`/`Akai-Setup.exe`); desarrollo continuo en `develop`.
+*   **Punto Actual:** `v1.0.0` local hasta **Spec 040 (`13/13 PASS`) + `HF-031`** (`180/180 unittest`).
+*   **Qué estamos haciendo:** Revisión pre-push `v1.0.0` (`main`/`develop`/tag + Release `Akai-Setup.exe`).
+*   **Cola Próxima:** **`19`** Controles SO/Apps (incl. planes energía a futuro) → **`20`** Full-Duplex → **`21`** Móvil → **`22`** Multi-Agente → **`23`** `AKAI Swarm`.
 *   **Estrategia de Cuota:** Abrir un **chat nuevo por cada spec**, usar `/sdd-lite` en specs de 3–6 archivos, `Model: "flash"` en `sdd-spec-writer`/`sdd-reviewer`/`sdd-qa`, y `/compact` en sesiones largas.
 
 ## Índice Resumido de Hitos (Detalle técnico en `docs/history.md` — On-Demand Only)

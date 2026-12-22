@@ -37,6 +37,8 @@ PAYLOAD_INCLUDE: Tuple[str, ...] = (
     ".env.example",
     ".gitignore",
     "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
     "docs/constitution.md",
 )
 
