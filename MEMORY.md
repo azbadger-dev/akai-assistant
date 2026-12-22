@@ -26,7 +26,7 @@
 ## Estado Actual del Proyecto
 *   **Fase:** Desarrollo activo en rama pública `develop` (`azbadger-dev/akai-assistant`); rama `main` pública en modo "Próximamente" (solo `README.md`) hasta primera release estable.
 *   **Punto Actual:** **Spec 040 (`13/13 PASS`, `180/180 unittest`)** completada (`model_resolver.py` + preset `Custom`).
-*   **Qué estamos haciendo:** Validación manual de Spec 040 y `Akai-Setup.exe` (`HF-030`); siguiente hito **Sección `19`** (Wi-Fi / Bluetooth `/sdd-lite`).
+*   **Qué estamos haciendo:** Validación manual de Spec 040/`HF-031` y `Akai-Setup.exe`; **Sección `19`** sin Wi-Fi/BT (planes de energía + apps a futuro).
 *   **Cola Próxima:** **`19`** Controles SO / Apps → **`20`** Full-Duplex → **`21`** Móvil → **`22`** Multi-Agente → **`23`** `AKAI Swarm`.
 *   **Estrategia de Cuota:** Abrir un **chat nuevo por cada spec**, usar `/sdd-lite` en specs de 3–6 archivos, `Model: "flash"` en `sdd-spec-writer`/`sdd-reviewer`/`sdd-qa`, y `/compact` en sesiones largas.
 
