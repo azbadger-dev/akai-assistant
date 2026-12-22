@@ -12,7 +12,7 @@ from single_instance import SingleInstanceManager
 _early_sim = SingleInstanceManager()
 if not _early_sim.acquire_mutex():
     # Proceso secundario detectado: si no es arranque silencioso, avisar a la instancia primaria y salir
-    if "--startup" not in sys.argv and "--standby" not in sys.argv and "--test-greeting" not in sys.argv:
+    if "--startup" not in sys.argv and "--standby" not in sys.argv and "--test-greeting" not in sys.argv and "--deploy" not in sys.argv:
         _early_sim.send_wake_signal()
     sys.exit(0)
 
@@ -4192,7 +4192,7 @@ def _open_onboarding_window_from_core(focus_section: Optional[str] = None, open_
     return open_onboarding_window(
         repo_root=_REPO_ROOT, icon_path=os.path.join(_REPO_ROOT, "assets", "akai.ico"),
         on_preset_changed=_push_preset_to_dock, focus_section=focus_section, open_custom=open_custom,
-        on_completed_restart=lambda: threading.Thread(target=restart_akai, args=(["--post-onboarding"],), daemon=True).start(),
+        on_completed_restart=lambda is_first=True: threading.Thread(target=restart_akai, args=(["--post-onboarding"] if is_first else ["--deploy"],), daemon=True).start(),
     )
 
 def _set_onboarding_ui_state(speaking: bool, html_rendered: Optional[str] = None, espera_respuesta: bool = False) -> None:
@@ -4501,7 +4501,7 @@ def restart_akai(extra_args: Optional[List[str]] = None):
         CREATE_NO_WINDOW = 0x08000000
 
         subprocess.Popen(
-            [target_py, core_path, *(extra_args or ["--standby"])],
+            [target_py, core_path, *(extra_args or ["--deploy"])],
             cwd=repo_root,
             env=build_refreshed_env(),
             creationflags=CREATE_NO_WINDOW,
@@ -4579,11 +4579,12 @@ def main():
     parser.add_argument("--test-greeting", action="store_true", help="Prueba inmediata del saludo de inicio con logs en vivo")
     parser.add_argument("--onboarding", action="store_true", help="Abre el Asistente Inicial de Onboarding")
     parser.add_argument("--post-onboarding", action="store_true", help="Despliega Akai tras completar Onboarding")
+    parser.add_argument("--deploy", action="store_true", help="Despliega Akai en espera pasiva (WAITING) sin escuchar")
     cli_args, _ = parser.parse_known_args()
 
     start_in_wake_mode = cli_args.wake or (
         not cli_args.startup and not cli_args.standby and not cli_args.test_greeting
-        and not cli_args.onboarding and not cli_args.post_onboarding
+        and not cli_args.onboarding and not cli_args.post_onboarding and not cli_args.deploy
     )
 
     # 1. Instancia Única principal (Mutex ya adquirido tempranamente con latencia cero)
@@ -4929,6 +4930,10 @@ def main():
             target=lambda: run_post_onboarding_welcome(on_fallback_wake_fn=wake_up_to_listening, **_onboarding_dock_hooks(True)),
             daemon=True,
         ).start()
+    elif cli_args.deploy:
+        is_standby = True
+        _sync_idle_tray_and_mic_lock_status()
+        threading.Thread(target=lambda: (_dock_loaded_event.wait(timeout=8.0), deploy_akai_idle(preserve_split=False)), daemon=True).start()
     elif start_in_wake_mode:
         if onboarding_pending:
             is_standby = True

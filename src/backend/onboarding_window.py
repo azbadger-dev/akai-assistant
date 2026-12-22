@@ -307,7 +307,7 @@ class OnboardingApi:
         self,
         repo_root: Optional[str] = None,
         on_preset_changed: Optional[Callable[[str], None]] = None,
-        on_completed_restart: Optional[Callable[[], None]] = None,
+        on_completed_restart: Optional[Callable[[bool], None]] = None,
         focus_section: Optional[str] = None,
         open_custom: bool = False,
     ):
@@ -458,10 +458,32 @@ class OnboardingApi:
         import onboarding_manager as om
         return {"ok": True, "suggestions": om.detect_windows_apps()}
 
+    def _has_existing_setup(self) -> bool:
+        """Indica si Akai ya tenía onboarding sellado o datos guardados antes de este guardado."""
+        cfg = load_config(self.repo_root)
+        if isinstance(cfg, dict) and bool(cfg.get("onboarding_completed", False)):
+            return True
+        try:
+            ltm_path = os.path.join(self.repo_root, "src", "akai_brain", "long_term_memory.json")
+            if get_user_profile(ltm_path=ltm_path).name:
+                return True
+            fp_path = os.path.join(self.repo_root, "src", "akai_brain", "fast_path_config.json")
+            if os.path.exists(fp_path):
+                with open(fp_path, "r", encoding="utf-8") as f:
+                    custom_apps = ((json.load(f).get("apps") or {}).get("custom_apps") or {})
+                if isinstance(custom_apps, dict) and bool(custom_apps):
+                    return True
+        except Exception:
+            pass
+        return False
+
     def complete_onboarding(self, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         import onboarding_manager as om
+        was_existing_setup = self._has_existing_setup()
         res = om.complete_onboarding(payload, repo_root=self.repo_root)
         if res.get("ok"):
+            is_first_completion = not was_existing_setup
+            res["is_first_completion"] = is_first_completion
             if self._on_preset_changed:
                 try:
                     self._on_preset_changed(res["preset"])
@@ -470,7 +492,7 @@ class OnboardingApi:
             _schedule_destroy_onboarding_window()
             if self._on_completed_restart:
                 res["restarting"] = True
-                t = threading.Timer(0.22, self._on_completed_restart)
+                t = threading.Timer(0.22, self._on_completed_restart, args=(is_first_completion,))
                 t.daemon = True
                 t.start()
         return res
@@ -549,7 +571,7 @@ def open_onboarding_window(
     repo_root: Optional[str] = None,
     icon_path: Optional[str] = None,
     on_preset_changed: Optional[Callable[[str], None]] = None,
-    on_completed_restart: Optional[Callable[[], None]] = None,
+    on_completed_restart: Optional[Callable[[bool], None]] = None,
     focus_section: Optional[str] = None,
     open_custom: bool = False,
 ) -> Dict[str, Any]:
